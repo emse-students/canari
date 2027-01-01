@@ -98,9 +98,7 @@ maybe('the last member manager against PostgreSQL', () => {
       unused,
       unused,
       unused,
-      unused,
       {} as never,
-      unused,
       unused,
       unused,
       { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier

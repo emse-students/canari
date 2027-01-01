@@ -467,6 +467,36 @@ class GalleryPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    @InvokeArg
+    class CacheGroupPictureArgs {
+        lateinit var mediaId: String
+        lateinit var data: String
+    }
+
+    /**
+     * Writes the DECRYPTED picture of an encrypted group into the notification path's file cache
+     * (`GroupPictures.store`), under the media id the page states for the group: the push path has
+     * no key, the page has. Answers how many bytes were kept as `held` (0 when refused, said).
+     */
+    @Command
+    fun cacheGroupPicture(invoke: Invoke) {
+        val args = invoke.parseArgs(CacheGroupPictureArgs::class.java)
+        Log.d(TAG, "cacheGroupPicture: ${args.data.length} base64 chars")
+        shareTargetsThread.execute {
+            try {
+                val bytes = android.util.Base64.decode(args.data, android.util.Base64.DEFAULT)
+                if (!GroupPictures.store(activity, args.mediaId, bytes)) {
+                    invoke.reject("cacheGroupPicture: not stored")
+                    return@execute
+                }
+                invoke.resolve(JSObject().put("held", 1))
+            } catch (e: Exception) {
+                Log.e(TAG, "cacheGroupPicture failed", e) // log-safe: message of a system or native call (Exception); this try parses and names no user input
+                invoke.reject("cacheGroupPicture failed: ${e.message}")
+            }
+        }
+    }
+
     /** Removes every conversation this app suggested to the share sheet (`ShareTargets.clear`). */
     @Command
     fun clearShareTargets(invoke: Invoke) {

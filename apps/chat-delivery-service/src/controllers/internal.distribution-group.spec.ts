@@ -174,6 +174,7 @@ describe('InternalController - the community distribution group', () => {
         { provide: getRepositoryToken(QueuedMessage), useValue: queuedMessageRepo },
         { provide: getRepositoryToken(PinVerifier), useValue: {} },
         { provide: getRepositoryToken(RevokedDevice), useValue: {} },
+        { provide: getRepositoryToken(RevokedDeviceGroup), useValue: {} },
         { provide: getRepositoryToken(GroupInvite), useValue: {} },
         { provide: getRepositoryToken(GroupMembershipInterval), useValue: {} },
         { provide: 'REDIS_CLIENT', useValue: redis },
@@ -685,6 +686,7 @@ describe('InternalController - the community distribution group', () => {
           distributionWorkspaceId: null,
           distributionChannelId: null,
           imageMediaId: null,
+          imageSealed: false,
         }
       );
     });

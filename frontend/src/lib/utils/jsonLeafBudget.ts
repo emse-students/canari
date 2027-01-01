@@ -48,7 +48,7 @@ export function countJsonLeaves(value: unknown, stopAfter = Number.POSITIVE_INFI
 }
 
 /** True when `value`, sent as a JSON body, stays within {@link JSON_BODY_LEAF_BUDGET}. */
-export function fitsLeafBudget(value: unknown): boolean {
+function fitsLeafBudget(value: unknown): boolean {
   return countJsonLeaves(value, JSON_BODY_LEAF_BUDGET) <= JSON_BODY_LEAF_BUDGET;
 }
 

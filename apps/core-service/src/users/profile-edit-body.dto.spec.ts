@@ -18,6 +18,24 @@ describe('SetProfileBodyDto (PUT users/:id/profile)', () => {
     await expect(parseBody(SetProfileBodyDto, profile)).resolves.toBeDefined();
   });
 
+  it('accepts a campus on each cursus entry, as the client CursusEntry sends it', async () => {
+    const withCampus = {
+      ...profile,
+      cursus: [
+        { formation: 'ISMIN', promo: 2026, campus: 'gardanne' },
+        { formation: 'ICM', promo: 2021, campus: 'saint-etienne' },
+      ],
+    };
+    const out = await parseBody(SetProfileBodyDto, withCampus);
+    expect(JSON.parse(JSON.stringify(out))).toEqual(withCampus);
+    await expect(
+      parseBody(SetProfileBodyDto, {
+        ...profile,
+        cursus: [{ formation: 'ISMIN', promo: 2026, campus: 'x'.repeat(257) }],
+      })
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it('refuses a stray key, also inside a cursus entry', async () => {
     await expect(parseBody(SetProfileBodyDto, { ...profile, admin: true })).rejects.toBeInstanceOf(
       BadRequestException

@@ -2,7 +2,7 @@
 
 target: 1.12.6
 
-Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). **Built:** slices 1 to 3, the first half of slice 4 (moderation, results), the ordering, slider, word cloud, open answer and scale question types and the account-bound characters ([module page](../frontend/modules/canaquiz.md), which holds the mechanism, moderation, results and the dev readings). **Left:** the other question types of slice 4 (pin, brainstorm) and images, each BLOCKED on an owner question (below), slice 5 (load), the readings that close it, and the production switch (below). Still owed from the characters and the game screens: a look at the art on a phone.
+Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). **Built:** slices 1 to 4 (moderation, results, the ordering, slider, word cloud, open answer, scale, pin, drop-pin and brainstorm types, the account-bound characters, the question image and one image per answer choice) and the load tool of slice 5 ([module page](../frontend/modules/canaquiz.md), [pin and brainstorm](../frontend/modules/canaquiz-pin-brainstorm.md), [load tool](../../../tools/canaquiz-load/README.md)). The pin circle, the brainstorm steps and the load steps were decided on the recommended option by the lead during the owner's absence, 2026-12-31 ([decision](../decisions/2026-12-31/canaquiz-pin-and-brainstorm.md)). **Load run taken 2026-12-31** ([measurement](../frontend/modules/canaquiz-load-run.md)): the first limit is the answer path (answers serialised on the game row lock, p95 3.8 s at 50 players, 16.7 s at 100); the fix is in the same PR and is owed a RE-RUN of the 50 and 100 steps on dev from the next pre-release, a 250 re-run to explain 120 refused connections, and the 500 step with the per-address join bound lifted. **Left, readings only:** those re-runs, the readings that close it (the question and answer images, a pin question and a brainstorm on a phone and on the projector, the erased author's quiz), a look at the art on a phone, and the production switch (below).
 It is a live quiz built the Canari way: a host runs it, the players answer from their phones, they
 score on correctness and speed, and a ranking shows between the questions. **It is our own
 design**: no other product's name, branding, layout or look is reused.
@@ -80,11 +80,8 @@ re-engagement push, and a player is notified only of a game they joined.
 
 **Slicing plan** (each slice names its tests):
 
-4. **The other question types** still to build (pin, brainstorm) and images, one family at a time. Ordering, slider, word cloud, open answer and scale are built. **Blocked, each on a question for the owner** (recommended option first):
-   - *Images* (a question image, image answers, and the base of the pin types): where does the file live? Recommended: the existing media-service upload as a PUBLIC (unencrypted) asset owned by the quiz author, referenced by id in the question config, deleted with the quiz; the game's 30-day sweep never touches it.
-   - *Pin on an image* and *drop a pin*: need images first; the correct area is a circle (centre and radius as shares of the image) rather than a free polygon, scored like the slider (accuracy 80 %, speed 20 %).
-   - *Brainstorm*: the phases are not written (collect, group, vote). Recommended: three timed steps run by the host (each player sends up to 5 ideas, the server groups near-identical ones by lowercase, accent-stripped Levenshtein distance 1 for words of 5 letters or more, the host fixes groups by hand, each player gets 3 votes), and the 3 most voted ideas earn their authors 1,000 points each.
-5. **Load measurement.** The measured steps of the player ceiling, naming the first limit hit.
+4. **The question types**: all built (pin, drop pin and brainstorm are the last, see the page above).
+5. **Load measurement.** Taken once (reading 1, 2026-12-31, [result](../frontend/modules/canaquiz-load-run.md)); the lock fix is built, its re-run on dev is the reading owed.
 
 **Closed when** a game with each question type has been played end to end on dev:
 - by a member and by a guest;

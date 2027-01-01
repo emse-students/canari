@@ -388,7 +388,7 @@ describe('every refusal of the associations area', () => {
     );
     for (const [code, [status]] of rows) {
       expect(sharedCodes.has(code)).toBe(false);
-      expect([400, 403, 404, 409, 413, 500, 503]).toContain(status);
+      expect([400, 403, 404, 409, 410, 413, 500, 503]).toContain(status);
     }
   });
 });

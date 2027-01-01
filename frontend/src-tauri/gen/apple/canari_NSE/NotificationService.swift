@@ -565,6 +565,11 @@ class NotificationService: UNNotificationServiceExtension {
         Self.localized("notif.event.pending_coorganiser.title", locale: locale),
         Self.localizedFormat("notif.event.pending_coorganiser.body", arg, locale: locale)
       )
+    case "event_pending_spaces":
+      composed = (
+        Self.localized("notif.event.pending_spaces.title", locale: locale),
+        Self.localizedFormat("notif.event.pending_spaces.body", arg, locale: locale)
+      )
     case "event_coorganiser_accepted":
       composed = (
         Self.localized("notif.event.coorganiser_accepted.title", locale: locale),

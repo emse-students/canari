@@ -42,8 +42,12 @@ export async function notifyMediaRetentionChanged(
   }
 }
 
-/** The two durations media-service stamps, as it reports holding them. */
-export type MediaHeldRetention = { chatReelDays: number; idleFileDays: number };
+/** The three durations media-service stamps, as it reports holding them. */
+export type MediaHeldRetention = {
+  chatReelDays: number;
+  idleFileDays: number;
+  mediaTombstoneDays: number;
+};
 
 /**
  * Why media-service ANSWERED without the durations it holds - an answer, never a transport failure
@@ -105,7 +109,14 @@ export async function readMediaRetentionHeld(
     return { kind: 'unreachable', cause: transportCause(e) };
   }
   let body:
-    | { held?: { chatReelDays?: unknown; idleFileDays?: unknown } | null; readAt?: unknown }
+    | {
+        held?: {
+          chatReelDays?: unknown;
+          idleFileDays?: unknown;
+          mediaTombstoneDays?: unknown;
+        } | null;
+        readAt?: unknown;
+      }
     | undefined;
   try {
     body = JSON.parse(text) as typeof body;
@@ -117,12 +128,21 @@ export async function readMediaRetentionHeld(
   const readAt = typeof body.readAt === 'string' ? body.readAt : null;
   const { held } = body;
   if (held === null) return { kind: 'held', held: null, readAt };
-  if (!held || typeof held.chatReelDays !== 'number' || typeof held.idleFileDays !== 'number') {
+  if (
+    !held ||
+    typeof held.chatReelDays !== 'number' ||
+    typeof held.idleFileDays !== 'number' ||
+    typeof held.mediaTombstoneDays !== 'number'
+  ) {
     return malformed;
   }
   return {
     kind: 'held',
-    held: { chatReelDays: held.chatReelDays, idleFileDays: held.idleFileDays },
+    held: {
+      chatReelDays: held.chatReelDays,
+      idleFileDays: held.idleFileDays,
+      mediaTombstoneDays: held.mediaTombstoneDays,
+    },
     readAt,
   };
 }
@@ -149,7 +169,8 @@ export function retentionAppliedState(
   if (
     held &&
     held.chatReelDays === configured.chatReelDays &&
-    held.idleFileDays === configured.idleFileDays
+    held.idleFileDays === configured.idleFileDays &&
+    held.mediaTombstoneDays === configured.mediaTombstoneDays
   ) {
     return 'applied';
   }

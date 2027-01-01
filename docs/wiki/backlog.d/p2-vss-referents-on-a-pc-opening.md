@@ -10,10 +10,28 @@ changed in the same slice. **Slice 4a (the pairing core of mls-core) is built, s
 which carries slice 0, has served dev and both stores.** Decisions:
 [decision](../decisions/2026-12-23/vss-referents-on-a-pc.md).
 
-**Slice 3 is built, with no caller until this slice** (the gesture and the web opening): the pairing mailbox routes
-`POST /api/vss/pairing/:address/claim` (the PC claims its address before it draws the QR),
-`POST /api/vss/pairing/:address`, `GET /api/vss/pairing/:address` and `POST /api/vss/pairing/:address/ack`
-are declared `built-ahead` in the route-callers gate, which reads THIS entry: delete the four declarations and this
-paragraph when slice 4 ships. Slice 4 also owes the e2e round trip (see [the slices page](../protocols/vss-referent-pc-slices.md)).
+**Built since (this entry's second pull request, 2026-12-31)**: the phone's two native commands
+(`vss_referent_pc_offer`, `vss_referent_pc_anchor`) and the `add-own-web-device` request kind of the core, the phone's
+orchestration (`phonePairing.ts`), the browser mailbox client (`pairingMailbox.ts`), the PC's coordinator
+(`pcPairing.ts`, with its real wiring `pcPairingDeps.ts`) and the browser core's pairing exports. The four mailbox
+routes have callers, so their `built-ahead` declarations are gone. Details: [slices page](../protocols/vss-referent-pc-slices.md#slice-4b-built-2026-12-31-the-gesture-logic-no-screen-yet).
 
-_2026-12-25: the first entry (slices 0 to 3 and 5, target `1.12.3`) was deleted: all five slices are built and `1.12.3` shipped; the route evidence moved here._
+**Left, in this order, none of it blocked on the owner**:
+
+1. **The PC screen and the phone's scan screen** (UI, Paraglide strings): the QR (a QR image library is not yet a
+   dependency of the web build, check `qr.ts` and the phone's scanner first), the single confirmation sentence "Cet
+   ordinateur pourra lire tous les dossiers", the passkey creation order (passkey first, then `s`, then the QR), the
+   re-pairing that removes the old PC device first, and the (i) texts. The logic they call is built and tested.
+2. **The browser backend of `referentSession`** (the largest part): the WASM does not mirror the Tauri commands
+   (`vss_referent_chain`, `_chain_write`, `_dossier`, `_dossier_write`, `_notes`, `_identity`, the forget ledger), so the web
+   needs its own held logs in IndexedDB (never taken shorter or different, the expected head, the `not-anchored` rule
+   fed by `runPcPairing`'s anchor) over the same core functions. Every decrypted view must be dropped by `onClosed`.
+3. **Opening `/vss/referents` on the web** and, in the same PR, the phone-only sentences of
+   [vss-dossiers](../protocols/vss-dossiers.md), [vss-referents-space](../vss-referents-space.md), the "WEB version"
+   bullet and promise of [vss-reporting](../vss-reporting.md#what-we-promise-and-what-we-do-not), and the in-app privacy text.
+4. **The e2e round trip** browser to phone through the mailbox (test of the slices page).
+
+**Reading owed, gating 3**: [the PC reading](p2-pc-reading-before-opening.md) (Windows Hello with Chrome, Touch ID with Safari).
+**Refused until `1.12.3`'s stable, which carries slice 0, has served dev and both stores** (it has).
+
+_2026-12-25: the first entry (slices 0 to 3 and 5, target `1.12.3`) was deleted: all five slices are built and `1.12.3` shipped._

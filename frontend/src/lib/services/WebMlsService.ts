@@ -20,6 +20,7 @@ import type {
 import { getClientAppVersion } from '$lib/utils/appVersion';
 import { gatewaySocketUrl } from '$lib/mls-client/frameDelivery';
 import { noteSuspensionFromCloseCode } from '$lib/stores/accountSuspension';
+import { handlePresencePushFrame, isPresencePushFrame } from '$lib/stores/presencePush';
 import type { GatewaySocketOpen } from '$lib/mls-client/gatewaySocketOpen';
 import { createMlsCryptoWorkerSession } from '$lib/mls-client/mlsCryptoWorkerSession';
 import { sealWebMlsState } from '$lib/mls-client/mlsEncryptWorkerSession';
@@ -453,7 +454,7 @@ export class WebMlsService extends BaseMlsService {
    * `open.onAbandon`, so a pause settles this open at once instead of leaving it to the deadline.
    */
   protected override async openGatewaySocket(open: GatewaySocketOpen): Promise<void> {
-    const { deviceId, token, ticket } = open;
+    const { deviceId, ticket } = open;
     this.clearHeartbeat();
     // Close existing socket before creating a new one
     if (this.ws) {
@@ -513,12 +514,17 @@ export class WebMlsService extends BaseMlsService {
       });
     }
 
-    // Same-origin cookie often works; passing JWT in the query matches Tauri and
-    // fixes upgrades where `canari_ws_token` is not forwarded (proxies, ITP).
+    // The single-use ticket carries the credential; with none the same-origin cookie does. The access
+    // token is never put in the URL.
     const wsUrl = this.baseUrl.replace(/^https?:/, (match) =>
       match === 'https:' ? 'wss:' : 'ws:'
     );
-    const { url: fullWsUrl, redacted: logUrl } = gatewaySocketUrl(wsUrl, deviceId, token, ticket);
+    const { url: fullWsUrl, redacted: logUrl } = gatewaySocketUrl(
+      wsUrl,
+      deviceId,
+      undefined,
+      ticket
+    );
 
     return new Promise((resolve, reject) => {
       console.log(`[WS] Opening connection → ${logUrl}`);
@@ -622,6 +628,16 @@ export class WebMlsService extends BaseMlsService {
           const msg = JSON.parse(text);
           const frameType = typeof msg.type === 'string' ? msg.type : '';
           if (isHeartbeatFrame(frameType)) return;
+          // Presence push: applied at once, never held behind the MLS inbound gate. A closed
+          // socket refuses the send, which is how the store learns to poll again.
+          if (isPresencePushFrame(frameType)) {
+            handlePresencePushFrame(msg, (frame) => {
+              if (socket.readyState !== WebSocket.OPEN) return false;
+              socket.send(frame);
+              return true;
+            });
+            return;
+          }
           await this.deliverFrame(msg, frameType);
         } catch (e) {
           console.error('[WS RCV] Failed to process WebSocket message:', e);

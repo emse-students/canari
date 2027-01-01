@@ -9,6 +9,8 @@ import {
 } from '$lib/mls-client/mlsHost/mlsHostCheckpoint';
 import { setTabSignalTransport } from '$lib/mls-client/tabSignalRelay';
 import { createWorkerServiceEnvironment } from '$lib/mls-client/mlsHost/workerServiceEnvironment';
+import { PresenceBridge } from '$lib/mls-client/mlsHost/workerPresenceBridge';
+import { registerPresenceSink } from '$lib/stores/presenceSink';
 import { readServedVersion } from '$lib/utils/staleBuild';
 import {
   MLS_HOST_CHANNEL,
@@ -68,6 +70,17 @@ function hostCore(): MlsHostCore | null {
   }
   // Some generated WASM glue references `window`; a shared worker scope has none.
   aliasWindowToGlobal();
+  // THE WORKER HOLDS THE GATEWAY SOCKET AND NO PRESENCE STORE: the bridge is the sink its push
+  // frames reach, and hands them to every tab (`workerPresenceBridge.ts`). Registered before the
+  // service exists, so no frame of the first hello is dropped.
+  const presenceBridge = new PresenceBridge({
+    log: (line) => console.log(line),
+    broadcast: (event) => {
+      if (core) core.broadcastPresence(event);
+      else console.error('[MLS-HOST] ERROR a presence event was produced with no host to tell');
+    },
+  });
+  registerPresenceSink(presenceBridge.sink());
   core = new MlsHostCore({
     locks,
     log: (line) => console.log(line),
@@ -78,6 +91,7 @@ function hostCore(): MlsHostCore | null {
     channel: new BroadcastChannel(MLS_HOST_CHANNEL) as unknown as HostChannel,
     // The same fact the stale-build recovery reads: the build the server serves now.
     readServedBuild: () => readServedVersion(fetch, '/_app/version.json'),
+    presence: presenceBridge,
     service: createMlsHostServiceRunner({
       // Imported at the first `mls` call, once this worker owns the state: loading this script, and
       // a worker that only waits for the lock, never evaluate the client's module graph.

@@ -220,6 +220,8 @@ screen recording; the script reads which side of the screen is lit):
 | this mechanism: the page's SIZE, then the frame, rotation required | 16 | 0 | - (the old picture held 268-368 ms, then the turn) |
 | `1.12.5-alpha.2`, forced over adb, JavaScript bridge `canariTurn` | 20 | 0 | - (the page at the new size after a median 288.5 ms, 267-328; its frame ready after a median 422.5 ms, 365-474; read 2026-12-29, the baseline a port must not lengthen) |
 
+**Acceptance of the port (2026-12-29).** The size report now rides the message port. Read on the Mi 9T with two builds of one commit (the default, and `CANARI_TURN_LEGACY=1` for the old interface): 20 turns forced over adb (`user_rotation`) over a landscape-capable CanaReel, medians of the two `turn N:` log lines. Accept the port only if NEITHER median grows over the baseline of the last row (288.5 ms page at the new size, 422.5 ms frame ready) and no turn is `released WITHOUT its frame`; otherwise keep the interface and delete the port path.
+
 **The cause, on both engines: the web view's content is its last frame until the web process
 commits one at the new size.** Android logged the window ready 43-53 ms after the configuration
 change (`finishDrawing of orientation change ... MainActivity`), so the window manager animated the
@@ -247,7 +249,7 @@ old layout until the web process commits (Safari hides it with a private animate
    read at the layout, and if it ever lagged a real turn that line is the only trace of the missed
    hold.
 2. **The page reports its size** (`turnSizeScript`: `innerWidth`, `innerHeight` and
-   `devicePixelRatio`, at once and at every `resize`, through `window.canariTurn.size`), and native
+   `devicePixelRatio`, at once and at every `resize`, through `canariBridge.postMessage`, bridge `canariTurn`, since 2026-12-29), and native
    alone decides (`pageMatchesBox`: each side within one CSS px of the box over the ratio). A size,
    never a shape: near square (1081x1080 px at 2.75 is 393x393 CSS px) a shape test never agrees with
    the box, and the first version of this step (`innerWidth > innerHeight`) would have held the draw

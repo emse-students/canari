@@ -43,7 +43,7 @@ function entryOf(internals: Internals): Promise<Entry> {
 beforeEach(() => {
   jest
     .spyOn(MediaService.prototype, 'readRetention')
-    .mockReturnValue({ chatReelDays: 30, idleFileDays: IDLE_DAYS });
+    .mockReturnValue({ chatReelDays: 30, idleFileDays: IDLE_DAYS, mediaTombstoneDays: 90 });
 });
 afterEach(() => jest.restoreAllMocks());
 

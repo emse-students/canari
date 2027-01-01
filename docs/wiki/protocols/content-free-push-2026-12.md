@@ -67,3 +67,12 @@ Two readers of the retired `push_mode` are gone (WP-W7, first half):
 ## The server no longer reads a reaction's emoji (2026-12-30)
 
 Moved to [reaction-notice-2026-12](reaction-notice-2026-12.md) (page budget): the emoji stays in the sealed frame, a clear `notifyUserId` hint names the author to wake, `queued_message.reactionNotice` (migration 248) carries it to the fetch, wake version 3 is the capability, and an older device keeps the emoji-less `notify-reaction`.
+
+## 16. An envelope always carries a `type` (2026-12-31)
+
+An owner log showed `[PUSH_WAKE] fetch FAILED ... stage=push-without-type`: the server answered `200 push` for an envelope whose data map had no `type`, and the phone (`WakeAnswer.classify`) refuses it, correctly: a type outside `ENVELOPE_TYPES` would fall through `routePush` into the MLS decrypt ladder. The side that was wrong is the sender. Two social-service pushes named none: the neutral referent activity (`quietActivityContent`) and the MiGallery new-photos notice, both content-keyed (`contentKey`) and both composed by the device's `social` branch. `PushService.notifyContentOutcome` now writes `type: 'social'` first (`PUSH_CONTENT_DEFAULT_TYPE`), so a caller's own `type` (`form_reminder`) still wins and no future content sender can forget it. The client stays strict: a typeless frame is an accusation, not a shape to accept.
+
+Two sibling verdicts from the same log, no code change needed for the first:
+
+- `SenderRatchetGap` in a background decrypt is the generic "Process error:" arm of `decrypt_kind`. On `main` no producer reaches it any more (the epoch gap is typed `EpochGap`, spent and same-epoch refusals carry their own markers); a log line still naming it comes from a build older than 1.12.3 and reads as "a frame ahead of this phone's epoch": expected, retried through the catch-up and the worker, the fallback banner being the accusation when both fail.
+- `add-lock not acquired ... (Held)`: another member's phone holds the Redis add-lock because every member is woken for one request and one wins. The winner answers it; a refusal by a shut phone re-wakes the group when the lock is released (`renotifyAfterRelease`). The log line now says so instead of "left to the foreground".

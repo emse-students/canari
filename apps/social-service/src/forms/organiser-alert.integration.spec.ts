@@ -104,9 +104,7 @@ maybe('the organiser alert against PostgreSQL (migration 102)', () => {
       ds.getRepository(Form),
       none,
       none,
-      none,
       notifications,
-      none,
       { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
     );
     alert = new FormOrganiserAlertService(associations, notifications, push as never, ds);

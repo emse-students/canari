@@ -1,18 +1,14 @@
 ## P2 - Android native and the Tauri shell: bridges, quick replies, notices, custom tabs and vendored plugins
 
-target: 1.12.5
+target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
-### P3 - `canariTurn` still answers any frame the WebView loads
+### P3 - `canariTurn` over the port: built, waiting for its measurement
 
-_2026-12-28: `canariWakes` (`begin` and `proven`) moved onto the port as Promise requests, the page awaiting
-the begin before it registers ([mobile](../frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25)).
-`canariDeepLink.claim` and `canariProcessExit.take` moved on 2026-12-27._
+_2026-12-29: `canariTurn` is on the port in this tree (`size` and `newDocument` posted by the shell's own scripts; [mobile](../frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25)). The old interface exists only in a `CANARI_TURN_LEGACY=1` build, so the two are measured on one device. `canariDeepLink.claim`, `canariProcessExit.take` and `canariWakes` moved earlier._
 
-Only `canariTurn` is still `addJavascriptInterface` in `MainActivity.onWebViewCreate` (not an open hole: the
-WebView loads only the embedded frontend; it runs in the draw hold across a turn). It moves only if a Mi 9T
-measurement says the port does not lengthen the held draw, so nothing is buildable without the device.
+**Acceptance reading, Mi 9T (nothing is left in code except deleting the loser):** build the port APK and the legacy APK of one commit, force 20 turns on each over a landscape-capable CanaReel (adb `user_rotation`). Accept the port ONLY if neither median grows: page at the new size 288.5 ms, frame ready 422.5 ms (no turn `released WITHOUT its frame`). Accepted: delete `TurnBridge`, `BuildConfig.TURN_LEGACY` and the `overPort` parameters, and this section. Refused: delete the port path and keep the interface, written to the wiki.
 
 **Read on the Mi 9T, `1.12.5-alpha.2`, 2026-12-29 (the deep-link claim, the process exit and the shade redraw passed and are deleted):**
 

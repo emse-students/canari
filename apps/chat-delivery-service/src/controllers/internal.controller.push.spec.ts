@@ -15,6 +15,7 @@ import { PushToken } from '../entities/push-token.entity';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
+import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
 import { PinVerifier } from '../entities/pin-verifier.entity';
 import { GroupInvite } from '../entities/group-invite.entity';
 import { GroupMembershipInterval } from '../entities/group-membership-interval.entity';
@@ -89,6 +90,7 @@ describe('InternalController - POST internal/push/notify', () => {
         { provide: getRepositoryToken(MlsCommitLog), useValue: unusedRepo },
         { provide: getRepositoryToken(MlsGroupInfo), useValue: unusedRepo },
         { provide: getRepositoryToken(RevokedDevice), useValue: unusedRepo },
+        { provide: getRepositoryToken(RevokedDeviceGroup), useValue: unusedRepo },
         { provide: getRepositoryToken(PinVerifier), useValue: unusedRepo },
         { provide: getRepositoryToken(GroupInvite), useValue: unusedRepo },
         { provide: getRepositoryToken(GroupMembershipInterval), useValue: unusedRepo },

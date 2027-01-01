@@ -40,9 +40,13 @@ describe('notifyMediaRetentionChanged', () => {
 
 /** What media-service holds, compared with the columns: the admin page's "pas encore appliqué". */
 describe('retentionAppliedState - the values are the version', () => {
-  const configured = { chatReelDays: 7, idleFileDays: 90 };
-  const held = (chatReelDays: number, idleFileDays: number) =>
-    ({ kind: 'held', held: { chatReelDays, idleFileDays }, readAt: null }) as const;
+  const configured = { chatReelDays: 7, idleFileDays: 90, mediaTombstoneDays: 90 };
+  const held = (chatReelDays: number, idleFileDays: number, mediaTombstoneDays = 90) =>
+    ({
+      kind: 'held',
+      held: { chatReelDays, idleFileDays, mediaTombstoneDays },
+      readAt: null,
+    }) as const;
 
   it('is applied only when media-service holds exactly the configured values', () => {
     expect(retentionAppliedState(configured, held(7, 90))).toBe('applied');
@@ -50,6 +54,8 @@ describe('retentionAppliedState - the values are the version', () => {
 
   it('is behind when the notice was lost (the old value held) or nothing is held yet', () => {
     expect(retentionAppliedState(configured, held(30, 90))).toBe('behind');
+    // The tombstone window alone differing is behind too (media-service stamps it at each purge).
+    expect(retentionAppliedState(configured, held(7, 90, 30))).toBe('behind');
     expect(retentionAppliedState(configured, { kind: 'held', held: null, readAt: null })).toBe(
       'behind'
     );
@@ -76,12 +82,12 @@ describe('readMediaRetentionHeld', () => {
   it('reads what media-service holds, behind the internal secret', async () => {
     process.env.INTERNAL_SECRET = 'shh';
     const fetchImpl = answering(200, {
-      held: { chatReelDays: 30, idleFileDays: 90 },
+      held: { chatReelDays: 30, idleFileDays: 90, mediaTombstoneDays: 90 },
       readAt: '2026-11-14T12:00:00.000Z',
     });
     await expect(readMediaRetentionHeld(fetchImpl)).resolves.toEqual({
       kind: 'held',
-      held: { chatReelDays: 30, idleFileDays: 90 },
+      held: { chatReelDays: 30, idleFileDays: 90, mediaTombstoneDays: 90 },
       readAt: '2026-11-14T12:00:00.000Z',
     });
     const [url, init] = jest.mocked(fetchImpl).mock.calls[0] as unknown as [string, RequestInit];
@@ -116,6 +122,12 @@ describe('readMediaRetentionHeld', () => {
     });
     await expect(
       readMediaRetentionHeld(answering(200, { held: { chatReelDays: '30' } }))
+    ).resolves.toMatchObject({ kind: 'refused', reason: 'malformed' });
+    // A media-service that predates the tombstone window reports two values: not the shape.
+    await expect(
+      readMediaRetentionHeld(
+        answering(200, { held: { chatReelDays: 30, idleFileDays: 90 }, readAt: null })
+      )
     ).resolves.toMatchObject({ kind: 'refused', reason: 'malformed' });
   });
 

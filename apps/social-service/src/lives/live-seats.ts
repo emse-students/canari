@@ -55,6 +55,22 @@ export const LIVE_BARRED_KEY = `{${LIVE_SEATS_KEY}}:barred`;
 export const liveSeatsKey = (liveId: string): string =>
   `{${LIVE_SEATS_KEY}}:live:${liveId.toLowerCase()}`;
 
+/**
+ * THE WATCH RULE'S LEASE, per live (live-scaling F2): a sorted set whose members are the viewers a FULL
+ * watch check let in - member `<liveId>:<viewerId>`, score the Redis clock (ms) of that check - plus,
+ * for a viewer the chat is withheld from, the same member with {@link WITHHELD_SUFFIX}. Written ONLY
+ * by {@link STAMP_VERIFIED_LUA}, which the full path runs after every seat it takes, and read by
+ * {@link GATE_SEAT_LUA}: a poll inside the lease of its last full check skips the watch rule's queries,
+ * and the lease is NOT renewed by the polls it admits, so the rule runs in full again at least once
+ * per lease whatever the viewer does. Durable state on Redis's own clock, never a timer in a process.
+ * The `PEXPIRE` of one lease is hygiene only: the gate compares scores, never the key's existence.
+ */
+export const liveVerifiedKey = (liveId: string): string =>
+  `{${LIVE_SEATS_KEY}}:verified:${liveId.toLowerCase()}`;
+
+/** Marks the member of {@link liveVerifiedKey} that carries "the chat is withheld from this viewer". */
+export const WITHHELD_SUFFIX = '#w';
+
 /** The three keys the take is given, in this order, then the live's own set ({@link liveSeatsKey}). */
 const TAKE_KEYS = [LIVE_SEATS_KEY, LIVE_OPEN_KEY, LIVE_BARRED_KEY] as const;
 
@@ -94,6 +110,62 @@ redis.call('PEXPIRE', KEYS[4], lease)
 local watching = redis.call('ZCARD', KEYS[4])
 if held then return {1, seated, watching} end
 return {1, seated + 1, watching}
+`;
+
+/**
+ * STAMPS ONE VIEWER AS VERIFIED, after the full watch check and the seat take: KEYS[1] the host's
+ * seats, KEYS[2] the live's verified set ({@link liveVerifiedKey}); ARGV[1] the member, ARGV[2] the
+ * lease in ms, ARGV[3] `1` when the chat is withheld from the viewer, ARGV[4] the withheld suffix.
+ * Writes nothing unless the viewer HOLDS the seat in the same evaluation: a take that lost to a bar
+ * or a close leaves no lease behind. Reply 1 when stamped, 0 when not.
+ */
+export const STAMP_VERIFIED_LUA = `
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local lease = tonumber(ARGV[2])
+local held = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if (not held) or tonumber(held) <= now - lease then return 0 end
+redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now - lease)
+redis.call('ZADD', KEYS[2], now, ARGV[1])
+if ARGV[3] == '1' then
+  redis.call('ZADD', KEYS[2], now, ARGV[1] .. ARGV[4])
+else
+  redis.call('ZREM', KEYS[2], ARGV[1] .. ARGV[4])
+end
+redis.call('PEXPIRE', KEYS[2], lease)
+return 1
+`;
+
+/**
+ * THE LEASE GATE (live-scaling F2): renews a seat the viewer already holds, WITHOUT a watch check, when
+ * and only when every fact the check decides is still on file - all read in one evaluation: the live is
+ * open to seats, the viewer is not barred, the seat is held within the lease, and the viewer's last FULL
+ * check ({@link STAMP_VERIFIED_LUA}) is within the lease. KEYS[1] the host's seats, KEYS[2] the open
+ * lives, KEYS[3] the barred viewers, KEYS[4] the live's own set, KEYS[5] the verified set; ARGV[1] the
+ * member, ARGV[2] the lease in ms, ARGV[3] the withheld suffix, ARGV[4] the live id. Reply `{0}` for
+ * "run the full check" (nothing written), or `{1, watching, withheld}` after renewing the seat in both
+ * sets, `watching` counted as the take counts it. It never takes a NEW seat, so the cap is not its
+ * business; the verified stamp is left as it is, which is what bounds how long a block or a space
+ * change can go unseen.
+ */
+export const GATE_SEAT_LUA = `
+if redis.call('SISMEMBER', KEYS[2], ARGV[4]) == 0 then return {0} end
+if redis.call('SISMEMBER', KEYS[3], ARGV[1]) == 1 then return {0} end
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local lease = tonumber(ARGV[2])
+local held = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if (not held) or tonumber(held) <= now - lease then return {0} end
+local verified = redis.call('ZSCORE', KEYS[5], ARGV[1])
+if (not verified) or tonumber(verified) <= now - lease then return {0} end
+local withheld = 0
+if redis.call('ZSCORE', KEYS[5], ARGV[1] .. ARGV[3]) then withheld = 1 end
+redis.call('ZADD', KEYS[1], now, ARGV[1])
+redis.call('PEXPIRE', KEYS[1], lease)
+redis.call('ZREMRANGEBYSCORE', KEYS[4], '-inf', now - lease)
+redis.call('ZADD', KEYS[4], now, ARGV[1])
+redis.call('PEXPIRE', KEYS[4], lease)
+return {1, redis.call('ZCARD', KEYS[4]), withheld}
 `;
 
 /**
@@ -352,6 +424,92 @@ export class LiveSeats {
     }
     this.logger.error(`[LIVE_SEAT] ${liveId}: unreadable reply ${JSON.stringify(reply)}`);
     throw new ServiceUnavailableException({ code: 'LIVE_SEATS_UNAVAILABLE' });
+  }
+
+  /**
+   * THE LEASE GATE ({@link GATE_SEAT_LUA}, live-scaling F2): renews a seat the viewer holds when its
+   * last FULL watch check is still inside the lease, and answers the viewer count and whether the
+   * chat is withheld, both as that check left them. `null` means "run the full check" - no seat, no
+   * stamp, a stale one, a closed live, a bar - and writes nothing; it is the ordinary answer of a
+   * first poll and of one poll in a lease, never a refusal. A Redis that does not answer is also
+   * `null`, logged at error: the full path that follows asks Redis again and refuses with the typed
+   * 503 itself, so nothing is admitted on a guess.
+   */
+  async gate(
+    liveId: string,
+    viewerId: string
+  ): Promise<{ watching: number; chatWithheld: boolean } | null> {
+    const member = seatMember(liveId, viewerId);
+    let reply: unknown;
+    try {
+      reply = await this.redis.evalScript(
+        GATE_SEAT_LUA,
+        [
+          LIVE_SEATS_KEY,
+          LIVE_OPEN_KEY,
+          LIVE_BARRED_KEY,
+          liveSeatsKey(liveId),
+          liveVerifiedKey(liveId),
+        ],
+        [member, LIVE_SEAT_LEASE_MS, WITHHELD_SUFFIX, liveId.toLowerCase()]
+      );
+    } catch (e) {
+      this.logger.error(`[LIVE_SEAT] ${liveId}: the lease gate did not answer: ${String(e)}`);
+      return null;
+    }
+    const [granted, watching, withheld] = Array.isArray(reply) ? reply.map(Number) : [NaN];
+    if (granted === 0) {
+      this.logger.debug(
+        `[LIVE_SEAT] ${liveId}: no lease for this viewer, the full watch check runs`
+      );
+      return null;
+    }
+    if (
+      granted === 1 &&
+      Number.isInteger(watching) &&
+      watching >= 1 &&
+      (withheld === 0 || withheld === 1)
+    ) {
+      this.logger.debug(
+        `[LIVE_SEAT] ${liveId}: lease held, ${watching} on this live, watch check skipped`
+      );
+      return { watching, chatWithheld: withheld === 1 };
+    }
+    this.logger.error(
+      `[LIVE_SEAT] ${liveId}: lease gate unreadable reply ${JSON.stringify(reply)}`
+    );
+    return null;
+  }
+
+  /**
+   * Records, after a FULL watch check and the seat it took, that the viewer was let in now
+   * ({@link STAMP_VERIFIED_LUA}) and whether the chat is withheld from it: what the gate's lease
+   * stands on. Best effort by design of the lease, not of the check: if the stamp cannot be written
+   * the next poll simply runs the full check again (logged at error), so a failure costs queries and
+   * never admits anyone.
+   */
+  async stampVerified(liveId: string, viewerId: string, chatWithheld: boolean): Promise<void> {
+    try {
+      const stamped = Number(
+        await this.redis.evalScript(
+          STAMP_VERIFIED_LUA,
+          [LIVE_SEATS_KEY, liveVerifiedKey(liveId)],
+          [
+            seatMember(liveId, viewerId),
+            LIVE_SEAT_LEASE_MS,
+            chatWithheld ? '1' : '0',
+            WITHHELD_SUFFIX,
+          ]
+        )
+      );
+      this.logger.debug(
+        `[LIVE_SEAT] ${liveId}: watch check stamped (${stamped === 1 ? 'lease written' : 'no seat held, none written'})`
+      );
+    } catch (e) {
+      this.logger.error(
+        `[LIVE_SEAT] ${liveId}: the watch check stamp did not answer, the next poll runs the full check: ${String(e)}`
+      );
+    }
   }
 
   /**

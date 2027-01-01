@@ -11,8 +11,8 @@
  * **AN ANSWER IS FILTERED ON ITS READER'S OWN WINDOWS, BECAUSE IT HAS ONE READER (step A,
  * docs/wiki/protocols/history-answer-addressing.md).** The server routes every history answer to the
  * device that asked ({@link readerHistorySelection}). Before that a bundle was a group broadcast every
- * member ingested, and the filter had to be the union of every member's windows; that is still what
- * a server predating addressed answers gets ({@link entitledHistorySelection}).
+ * member ingested, and the filter had to be the union of every member's windows; no server of a
+ * supported estate does that any more.
  *
  * **THE CLOCK IS THE SERVER'S.** A window is two instants of chat-delivery's clock; a message is
  * placed by its `serverTimestamp`, the receive time of that same clock (`queued_message.createdAt`
@@ -33,11 +33,7 @@
  *
  * Design and what it does not cover: docs/wiki/protocols/history-reconciliation.md.
  */
-import {
-  WithheldUnsupportedError,
-  type ExclusionWindow,
-  type GroupExclusions,
-} from '$lib/mls-client/mlsDeliveryApi';
+import type { ExclusionWindow, GroupExclusions } from '$lib/mls-client/mlsDeliveryApi';
 import type { IMlsService } from '$lib/mlsService';
 import { liftArrivalSpan } from './historyGrant';
 
@@ -105,9 +101,6 @@ type WithheldDeps = {
   log: (msg: string) => void;
 };
 
-/** What a withheld read answers when the server predates the field (see below). */
-const SERVER_PREDATES_WITHHELD = Symbol('server-predates-withheld');
-
 /** Logs, once, that the windows of `groupId` could not be established and what that costs. */
 function cannotRead(groupId: string, log: (msg: string) => void, consequence: string, why: string) {
   log(
@@ -137,65 +130,14 @@ function personalWindows(
   return own;
 }
 
-/**
- * The part of `messages` a BROADCAST history answer in `groupId` may carry, or `null` when that cannot
- * be established - the server's windows could not be read, and the caller then carries NO message.
- *
- * Reached only through {@link readerHistorySelection}, for a server that predates addressed answers:
- * every member then reads the answer, so the filter is the union of every member's windows. (It also
- * took the invitee's own windows for the inviter's push until 2026-11-17; the push carries no message
- * since, so nothing reaches this with one.)
- */
-export async function entitledHistorySelection<M extends PlaceableMessage>(
-  groupId: string,
-  messages: readonly M[],
-  deps: EntitlementDeps
-): Promise<M[] | null> {
-  if (messages.length === 0) return [];
-  let exclusions: GroupExclusions;
-  try {
-    exclusions = await deps.mlsService.getGroupExclusions(groupId);
-  } catch (e) {
-    cannotRead(groupId, deps.log, 'sending no message', String(e));
-    return null;
-  }
-  const windows = allWindows(exclusions);
-  if (windows.length === 0) return [...messages];
-
-  const held: Record<WithholdReason, number> = {
-    window: 0,
-    'undated-near-window': 0,
-    undatable: 0,
-  };
-  const kept = messages.filter((m) => {
-    const reason = withholdReason(m, windows);
-    if (reason) held[reason]++;
-    return reason === null;
-  });
-  deps.log(
-    `[HISTORY_ENTITLEMENT] ${groupId.slice(0, 8)}… - ${exclusions.size} member(s) with an exclusion window: withheld ${held.window} sent while a member was out, ${held['undated-near-window']} undated within ${UNDATED_SKEW_MARGIN_MS / 60_000} min of one, ${held.undatable} undatable; kept ${kept.length}`
-  );
-  return kept;
-}
-
-/** What a reader-filtered read needs: the windows, and whether the server routes an addressed answer. */
+/** What a reader-filtered read needs: the windows of the group. */
 type ReaderDeps = {
-  mlsService: Pick<
-    IMlsService,
-    'getGroupWithheld' | 'getGroupExclusions' | 'getAddressedAnswersSupported'
-  >;
+  mlsService: Pick<IMlsService, 'getGroupWithheld' | 'getGroupExclusions'>;
   log: (msg: string) => void;
 };
 
-/**
- * How a history answer is sent and what it may carry: `addressed` to its one reader and filtered on
- * that reader's own windows, or - from a server that predates addressed answers - `broadcast` and
- * filtered as before this step.
- */
-export type ReaderSelection<M> = { mode: 'addressed' | 'broadcast'; kept: M[] };
-
-/** Whether this session has already accused a server that predates addressed answers. */
-let warnedServerPredatesAddressing = false;
+/** How a history answer is sent and what it may carry: `addressed` to its one reader, filtered on their own windows. */
+export type ReaderSelection<M> = { mode: 'addressed'; kept: M[] };
 
 /**
  * STEP A (docs/wiki/protocols/history-answer-addressing.md, rule 2): the part of `messages` a history
@@ -214,11 +156,6 @@ let warnedServerPredatesAddressing = false;
  * inside ours, and their gaps are in the union. An empty `withheld` - the server counts neither of us
  * - sends nothing.
  *
- * **A SERVER THAT PREDATES ADDRESSED ANSWERS** answers without `addressedAnswers`: the answer is then
- * the broadcast this step replaces, filtered by {@link entitledHistorySelection} (the union), and the
- * residual of step C stands. A fallback is a signal: it
- * accuses once per session at error, and is recorded in docs/wiki/legacy-compatibility.md.
- *
  * **AN ANSWER UNDER A HISTORY GRANT** (`grantSince`, owner 2026-11-25, `historyGrant.ts`) lifts ONE
  * window of the reader's own: the span before their first arrival starts at the grant's date
  * ({@link liftArrivalSpan}); every gap stays withheld. Only for a reader the server names - a reader
@@ -234,45 +171,16 @@ export async function readerHistorySelection<M extends PlaceableMessage>(
   reader: string,
   grantSince?: number
 ): Promise<ReaderSelection<M> | null> {
-  let supported: boolean;
   let exclusions: GroupExclusions;
-  let withheld: GroupExclusions | typeof SERVER_PREDATES_WITHHELD;
+  let withheld: GroupExclusions;
   try {
-    // One request behind the three (`readGroupWindows` shares it), one line when it fails.
-    [supported, exclusions, withheld] = await Promise.all([
-      deps.mlsService.getAddressedAnswersSupported(groupId, reader),
+    // One request behind the two (`readGroupWindows` shares it), one line when it fails.
+    [exclusions, withheld] = await Promise.all([
       deps.mlsService.getGroupExclusions(groupId, reader),
-      deps.mlsService
-        .getGroupWithheld(groupId, reader)
-        .catch((e: unknown): typeof SERVER_PREDATES_WITHHELD => {
-          if (e instanceof WithheldUnsupportedError) return SERVER_PREDATES_WITHHELD;
-          throw e;
-        }),
+      deps.mlsService.getGroupWithheld(groupId, reader),
     ]);
   } catch (e) {
     cannotRead(groupId, deps.log, 'sending no message', String(e));
-    return null;
-  }
-
-  if (!supported) {
-    if (!warnedServerPredatesAddressing) {
-      warnedServerPredatesAddressing = true;
-      console.error(
-        `[HISTORY_ENTITLEMENT] the delivery service predates addressed history answers - answers are broadcast to the whole group and filtered on the union of gaps`
-      );
-    }
-    const kept = await entitledHistorySelection(groupId, messages, deps);
-    return kept === null ? null : { mode: 'broadcast', kept };
-  }
-  if (withheld === SERVER_PREDATES_WITHHELD) {
-    // Addressed answers came after `withheld`, so a server claiming the first without the second
-    // is answering something this build cannot read.
-    cannotRead(
-      groupId,
-      deps.log,
-      'sending no message',
-      'addressed answers without withheld windows'
-    );
     return null;
   }
 
@@ -364,26 +272,8 @@ export async function readOwnWithheldWindows(
   try {
     withheld = await deps.mlsService.getGroupWithheld(groupId);
   } catch (e) {
-    if (!(e instanceof WithheldUnsupportedError)) {
-      cannotRead(groupId, deps.log, consequence, String(e));
-      return null;
-    }
-    // A SERVER THAT PREDATES `withheld` keeps the rule it had: our own gaps, read from the union
-    // field. Not a fallback for a failure - the server ANSWERED, and has nothing newer to say. Shim
-    // recorded in docs/wiki/legacy-compatibility.md, gone once production serves the field.
-    let union: GroupExclusions;
-    try {
-      union = await deps.mlsService.getGroupExclusions(groupId);
-    } catch (e2) {
-      cannotRead(groupId, deps.log, consequence, String(e2));
-      return null;
-    }
-    // The union names only people WITH a gap, so here (and only here) absent is "no gap".
-    const gaps = union.get(selfUserId.toLowerCase()) ?? [];
-    deps.log(
-      `[HISTORY_ENTITLEMENT] ${groupId.slice(0, 8)}… - the server predates the withheld windows; filtering on our ${gaps.length} gap(s) only`
-    );
-    return gaps;
+    cannotRead(groupId, deps.log, consequence, String(e));
+    return null;
   }
   const personal = personalWindows(groupId, withheld, selfUserId, deps.log, consequence);
   if (personal === null) return null;

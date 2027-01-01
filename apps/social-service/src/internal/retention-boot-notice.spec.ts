@@ -14,6 +14,7 @@ describe('RetentionBootNotice', () => {
     retention_live_replay_days: 3,
     retention_chat_reel_days: 14,
     retention_idle_file_days: 60,
+    retention_media_tombstone_days: 45,
   };
   const dbWith = (query: jest.Mock) => ({ manager: { query } }) as unknown as DataSource;
   const holding = () => dbWith(jest.fn(() => Promise.resolve([row])));
@@ -32,7 +33,11 @@ describe('RetentionBootNotice', () => {
       method: 'POST',
       headers: { 'x-internal-secret': 'shh', 'content-type': 'application/json' },
     });
-    expect(JSON.parse(init.body as string)).toEqual({ chatReelDays: 14, idleFileDays: 60 });
+    expect(JSON.parse(init.body as string)).toEqual({
+      chatReelDays: 14,
+      idleFileDays: 60,
+      mediaTombstoneDays: 45,
+    });
   });
 
   it('sends nothing when the durations cannot be read: there is nothing to hand over', async () => {

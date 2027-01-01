@@ -10,7 +10,7 @@
  *   bun state.mjs
  */
 import { client, evaluate } from './chat.mjs';
-import { GATE_EXPR } from './gate-probe.mjs';
+import { STATE_PROBE } from './startpoint.mjs';
 import { PORTS } from './names.mjs';
 
 /**
@@ -34,23 +34,7 @@ import { PORTS } from './names.mjs';
  * the same reason it comes FIRST - a PIN gate genuinely mounted over `/login` is a session problem,
  * and reading it as `LOCKED` sends the repair that cannot work.
  */
-const PROBE = `JSON.stringify({
-  path: location.pathname,
-  ready: document.readyState,
-  locked: (function () {
-    if (/^\\/login/.test(location.pathname) || !!document.querySelector('#username')) return 'signedOut';
-    var gate = ${GATE_EXPR};
-    if (gate) return 'LOCKED';
-    return /^\\/(chat|communities)/.test(location.pathname) ? 'unlocked' : 'unknown (gate not on this route)';
-  })(),
-  composer: !!document.querySelector('.chat-composer-footer .chat-composer-editor'),
-  typingHook: !!document.querySelector('.chat-typing-indicator'),
-  statusHook: document.querySelectorAll('.msg-status').length,
-  sidebarButtons: document.querySelectorAll('aside button, nav button').length,
-  bundle: (Object.keys(window).filter(function (k) {
-    return k.indexOf('__sveltekit_') === 0 && k !== '__sveltekit_sw';
-  })[0] || 'none')
-})`;
+const PROBE = STATE_PROBE;
 
 for (const [label, port] of Object.entries(PORTS)) {
   try {

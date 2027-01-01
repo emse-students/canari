@@ -42,6 +42,7 @@ import {
 import { consumeEndedGroupsFeed } from '$lib/utils/chat/endedGroupsFeed';
 import { pendingGroupExitIds } from '$lib/utils/chat/pendingGroupExits';
 import { welcomeSentAt } from '$lib/utils/chat/welcomeSent';
+import { pruneUnresolvedPasses } from '$lib/utils/chat/unresolvedRetries';
 import {
   ensureConversationForServerGroup,
   newSweepClock,
@@ -999,9 +1000,16 @@ export async function processPendingInvitations(params: {
           // the allowlisted refusals do it; an `unrecognized` one keeps the row and the next
           // sweep asks again (the delivery client warned once about the unknown reason itself).
           if (answer.kind === 'none' && !refusalRetiresInvitation(answer.reason)) {
+            // `lacks_conversation_kind` IS JUDGED, and it is the device's lag, not a reason this build
+            // does not know: the server holds only a legacy package of it (the kind filter), which
+            // it replaces at its next connection. The row stays, an event ends the wait (the
+            // device publishing), never a clock, and the line says so instead of "cannot judge".
             log(
-              `[PENDING] Device ${inv.deviceId}: refusal (${answer.reason}) this build cannot judge - ` +
-                `invitation kept, next sweep retries`
+              answer.reason === 'lacks_conversation_kind'
+                ? `[PENDING] Device ${inv.deviceId}: its only KeyPackage predates the conversation kind - ` +
+                    `invitation kept, it joins once the device reconnects and publishes a current one`
+                : `[PENDING] Device ${inv.deviceId}: refusal (${answer.reason}) this build cannot judge - ` +
+                    `invitation kept, next sweep retries`
             );
             continue;
           }
@@ -1718,6 +1726,9 @@ export async function discoverMissingGroups(params: {
       nameSync,
     });
   }
+  // THE COUNTS OF A GROUP THAT LEFT THE SERVER'S LIST go with it (`unresolvedRetries.ts`): this sweep
+  // saw the whole list, so a key it does not name describes a retry that no longer exists.
+  pruneUnresolvedPasses(userId, new Set(activeServerGroups.map((g) => g.groupId)));
 
   // A ROW READ BACK WITH AN OLDER BUILD'S OWED SERVER COPY is saved once, so the half, dropped on
   // read (sealed names, step 3), leaves the store and its `[LEGACY]` line goes quiet - every such
@@ -1774,9 +1785,32 @@ export async function discoverMissingGroups(params: {
     if (!g.isGroup) continue;
     const convo = conversations.get(g.groupId);
     if (!convo) continue;
+    // A PICTURE A FRAME STATED IS NOT THE LIST'S TO OVERWRITE, except by a NEWER one. The server
+    // names no encrypted picture, so its list says null for a group whose members hold one, and the
+    // row it still holds between a frame and its PATCH is the OLDER public picture: either would erase
+    // the frame's picture, which then never comes back (the frame is its only carrier). So a row a
+    // frame dated (or sealed) yields only to a public picture the list DATES later than its own
+    // statement - an older client's set, which the device missed. Undated rows follow the list, as
+    // they always did (`groupImage.ts`).
     const nextImage = g.imageMediaId ?? null;
+    if (convo.imageAt !== undefined || convo.imageRef) {
+      const listAt = typeof g.imageAt === 'number' ? g.imageAt : null;
+      const newer = listAt !== null && listAt > (convo.imageAt ?? 0);
+      if (nextImage === null || !newer) {
+        if (nextImage !== null && (convo.imageMediaId ?? null) !== nextImage) {
+          log(
+            `[DISCOVERY] the list names a public picture of "${g.groupId.slice(0, 8)}" that is not newer than the dated one this device holds: kept`
+          );
+        }
+        continue;
+      }
+      log(
+        `[DISCOVERY] the list dates a public picture of "${g.groupId.slice(0, 8)}" after the one this device holds: replaced`
+      );
+    }
     if ((convo.imageMediaId ?? null) !== nextImage) {
-      conversations.set(g.groupId, { ...convo, imageMediaId: nextImage });
+      const { imageRef: _sealed, imageAt: _at, ...rest } = convo;
+      conversations.set(g.groupId, { ...rest, imageMediaId: nextImage });
       // Persisted, so the next start draws it from the local row rather than waiting for this list.
       if (saveConversation) {
         await saveConversation(g.groupId).catch((e) =>

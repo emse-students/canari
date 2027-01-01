@@ -203,6 +203,12 @@ function answeringNow(mlsService: ReturnType<typeof createMlsServiceStub>, skewM
   return mlsService;
 }
 
+/** The key material of a sealed group picture, as the cropper's upload hands it over. */
+const PICTURE = {
+  mediaId: 'media-1',
+  ref: { key: 'a'.repeat(64), iv: 'b'.repeat(24), mimeType: 'image/jpeg', size: 1024 },
+};
+
 describe('the other notices the acting device used to miss', () => {
   it('a rename', async () => {
     const mlsService = answeringNow(createMlsServiceStub());
@@ -221,12 +227,12 @@ describe('the other notices the acting device used to miss', () => {
   });
 
   it('a photo change', async () => {
-    const mlsService = createMlsServiceStub();
+    const mlsService = answeringNow(createMlsServiceStub());
     const ownNotice = own();
     await setGroupImageAndBroadcast({
       mlsService,
       groupId: GROUP,
-      mediaId: 'media-1',
+      picture: PICTURE,
       userId: ALICE,
       deviceKeyB64: 'k',
       ownNotice,
@@ -507,11 +513,11 @@ describe('the other notices the acting device used to miss', () => {
 
 describe('the archive replay draws the photo notice too', () => {
   it('under the frame id, like the live path', async () => {
-    const mlsService = createMlsServiceStub();
+    const mlsService = answeringNow(createMlsServiceStub());
     await setGroupImageAndBroadcast({
       mlsService,
       groupId: GROUP,
-      mediaId: 'media-1',
+      picture: PICTURE,
       userId: ALICE,
       deviceKeyB64: 'k',
       ownNotice: own(),
@@ -520,7 +526,7 @@ describe('the archive replay draws the photo notice too', () => {
     const pushed: Array<{ messageId?: string; senderId: string }> = [];
     await applyReplaySystemEvent({
       parsed: { system: frame!.system, messageId: frame!.messageId ?? '' },
-      msg: { sender_id: ALICE, timestamp: '2026-10-25T10:00:00.000Z' },
+      msg: { sender_id: ALICE, timestamp: new Date().toISOString() },
       contactName: GROUP,
       userId: 'bob',
       conversationId: GROUP,

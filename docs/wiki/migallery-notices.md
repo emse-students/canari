@@ -4,7 +4,7 @@ MiGallery tells Canari that a person has new photos of them; Canari sends that p
 
 Charter: principle 1 (the messages and photos are the person's own: the push says nothing of them), principle 3 (opt-in, off by default, never "announce this album").
 
-**BUILT, SWITCHED OFF.** The route answers 404 until `MIGALLERY_NOTICE_KEY` is set. **C1 is DONE on Canari's side (2026-12-21, delegated by the owner to the lead):** register row C43 and section 4 (MiGallery), the privacy policy (sections 2, 3, 4 and 6), and the DPIA rows. Bases: 6.1.f for the transmission and the validation of the counts, 6.1.a for the push (the `gallery` opt-in). **Still before any switch-on: MiGallery's own `/cgu` (the MiGallery repository) must say the same and the ledger of announced pairs.**
+**BUILT, SWITCHED OFF.** The route answers 404 until `MIGALLERY_NOTICE_KEY` is set. **C1 is DONE on Canari's side (2026-12-21, delegated by the owner to the lead):** register row C43 and section 4 (MiGallery), the privacy policy (sections 2, 3, 4 and 6), and the DPIA rows. Bases: 6.1.f for the transmission and the validation of the counts, 6.1.a for the push (the `gallery` opt-in). **MiGallery's half is merged (N2, its `/cgu` and the ledger of announced pairs: MiGallery #548, #549, #555, [its page](https://github.com/emse-students/MiGallery/blob/main/docs/wiki/canari-notices.md)); what is left is the switch, dev first (lead, 2026-12-31, reversible, see below).**
 
 ## The route
 
@@ -61,7 +61,7 @@ New opt-in category `gallery` (chat-delivery `push-category.ts` and its frontend
 
 ## The tap route (2026-12-27)
 
-`/ecosystem/<site>?dest=<path>` (`frontend/src/routes/ecosystem/[site]/+page.svelte`) is where an ecosystem push lands. `appRouteForDeepLink` (host `ecosystem`) and the page both read the site and the path through `ecosystemTapTarget` (`navigation/ecosystemTap.ts`): the site must be in the registry and the path on its `dests` allowlist, so `/mes-photos/confirmer` or another site is no route and the tap lands on the notifications list (logged at info). The opening is `openEcosystemSite`, the one opener, so the mint, the refusals and the plain-open fallbacks are those of [the handoff](sessions.md#the-sign-in-handoff-to-the-miconnect-sites-2026-11-08). **A native build opens the site the moment the page mounts** (the tap is the gesture); **on the web the page shows one button**, because a tab opened outside a click is dropped by a popup blocker (a reversible choice, taken 2026-12-27). The host `ecosystem` is declared in `tauri.conf.json` and the Android manifest (`deepLinkHostsDeclared.test.ts` pins both). Not yet read on a phone: it needs MiGallery's N2 and the switch on.
+`/ecosystem/<site>?dest=<path>` (`frontend/src/routes/ecosystem/[site]/+page.svelte`) is where an ecosystem push lands. `appRouteForDeepLink` (host `ecosystem`) and the page both read the site and the path through `ecosystemTapTarget` (`navigation/ecosystemTap.ts`): the site must be in the registry and the path on its `dests` allowlist, so `/mes-photos/confirmer` or another site is no route and the tap lands on the notifications list (logged at info). The opening is `openEcosystemSite`, the one opener, so the mint, the refusals and the plain-open fallbacks are those of [the handoff](sessions.md#the-sign-in-handoff-to-the-miconnect-sites-2026-11-08). **A native build opens the site the moment the page mounts** (the tap is the gesture); **on the web the page shows one button**, because a tab opened outside a click is dropped by a popup blocker (a reversible choice, taken 2026-12-27). The host `ecosystem` is declared in `tauri.conf.json` and the Android manifest (`deepLinkHostsDeclared.test.ts` pins both). Not yet read on a phone: it needs the switch on (dev first).
 
 ## The invitation: offered ONCE (owner, 2026-12-22; charter principles 1 and 3)
 
@@ -82,3 +82,11 @@ On the day the receiver went live, every known recipient was opted out ("categor
 The invitation: `gallery-invitation.spec.ts` (the status rules, the answer only updates an open row, the flag insert never touches an existing row), the integration spec (flag only for opted-out KNOWN accounts, a replayed or later batch sets nothing new and never reopens an answered flag, shown once, the category on ends it, rollback with the receipt, erasure) and the frontend `GalleryInvitationCard.svelte.test.ts` (accept turns the category on and records once, decline touches no preference, a failed save keeps the card).
 
 `gallery-notices.spec.ts` (key, body, controller: every answer class, no sub in a log line) and `gallery-notices.integration.spec.ts` against real PostgreSQL (a failing outbox insert rolls the receipt back, concurrent claims are disjoint, the claim and insert SQL with empty and non-empty lists, the lease, single-flight, a ten-minute outage survived, give-up only past the age bound, boot drain, purge); chat-delivery `messaging.push-envelope.spec.ts` (wake-only never sent full, flag never stored); `push-category.spec.ts` and the frontend contract test (the category). Phone reading, owed once switched on: a batch gives ONE push per phone, none with the category off.
+
+## The switch-on order (taken by the lead during the owner's absence, 2026-12-31, reversible)
+
+MiGallery's half (N2, `/cgu`) is merged, so the only gate left is the switch. **Switch it on dev first**, where the two
+phone readings of the [entry](backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md) (ONE push per phone for a
+batch spanning two ticks, the tap landing signed in on `/mes-photos`) are taken on the Mi 9T; **production follows only
+after a stable that carries them**. Charter principle 3 (your attention is not for sale): the category stays opt-in
+whatever the estate.

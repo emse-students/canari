@@ -48,8 +48,9 @@ new mint, never a replay. The mail relay shares the gateway's `redeem`, so it ha
 The caller that fetches the access token (`initializeConnection`, and the reopen a device-identity
 rotation asks for) mints right after, pairs the ticket with the device it was minted for, and hands it to
 `connect`. The open sends the ticket INSTEAD of the token when it still fits the device (a rotation between
-the mint and the open drops it, with a warning). **The ticket is sent whenever a mint succeeds; the query
-token only when the mint failed** (a status, a transport error, a body with no ticket: one WARN, then the open
+the mint and the open drops it, with a warning). **The ticket is sent whenever a mint succeeds; a failed mint
+throws a typed `SocketTicketMintError` (one ERROR) and opens NO socket - since 2026-12-31 every server REFUSES a `?token=`
+(401, one WARN), so the caller's own reconnect path retries the mint** (a status, a transport error, a body with no ticket: one WARN, then the open
 uses `?token=` as before; never a sign-out). There is NO retry with the token after the gateway refuses a
 ticket: a fall-through would make the ticket a second door and hide a broken mint. Two consequences, accepted:
 
@@ -68,12 +69,25 @@ the ticket removes. The extra round trip is the price of one URL with no account
 ## The measured number
 
 The gateway counts every member upgrade by credential kind, anonymously: one Redis counter per kind and UTC day,
-`canari:ws-credential:<ticket|query_token|cookie>:<YYYY-MM-DD>` (INCR, kept 40 days; a failed count logs a WARN
-and never blocks the socket). The dated refusal of the query token
-([legacy-compatibility](../legacy-compatibility.md#the-websocket-query-token-2026-12-26-refused-once-the-floor-covers-tickets))
-is decided on `query_token` falling to the number of builds below the floor, read from these keys, never inferred.
+`canari:ws-credential:<ticket|cookie>:<YYYY-MM-DD>` (INCR, kept 40 days; a failed count logs a WARN
+and never blocks the socket). The `query_token` kind is gone: the refusal of 2026-12-31
+([legacy-compatibility](../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29))
+was taken on the floor alone, by the owner's standing order, without waiting for that number; old `query_token` keys age out in 40 days.
 The client logs one WARN per mint that failed, and the gateway logs a refused ticket, so each fallback leaves a
 line on both sides.
+
+## The `?token=` refusal (2026-12-31)
+
+`choose_credential` of the gateway (`/api/ws`, `/api/mail/relay`) and of call-service (`/api/call`) takes a ticket, then the
+cookie, and nothing else: a `?token=` alone is no credential, so the upgrade answers 401 and logs one WARN. **One exception,
+on `/api/ws` only: a CanaQuiz GUEST pass** (receive-only, a derived key, no account; a guest has no cookie and no ticket
+mint) still opens from `?token=`; an account's access token there is refused like the others. A guest pass counts under its own
+credential kind (`guest_query`). `socketCredentialsOf` (core-service) no longer reads `token`, since no socket would honour it.
+`/api/ws` keeps its `crit` `error_log` because of that pass; `/api/mail/relay` and `/api/call` carry a 30 s single-use ticket only
+and run at the server default (the calendar feed and the auth subrequest keep `crit`). The client no longer falls back to `?token=` on a failed mint
+(`socketTicket.ts`: `SocketTicketMintError`, reasons `status`, `no-ticket`, `transport`, `stale-device`): the chat socket, the
+mail relay and the call socket open nothing, and the existing reconnect, mail ladder and call resume retry the mint. A ticket
+minted for a device a rotation has since replaced is the same typed failure.
 
 ## Never logged
 
@@ -91,7 +105,7 @@ routes), and redeems it through the same `redeem` against `sock: "mail"`. That s
 relay, and a mail ticket opens no chat socket (wrong audience, refused BEFORE the spend, so it is not burnt), nor a chat
 ticket the relay. No `sock` in the body means `ws`, as before; an unknown `sock` is a 400. The web client
 (`platformTransport`, `mintMailRelayTicket`) mints at every open and sends the ticket, the token only when the mint
-failed (one WARN); the native mail client talks TLS itself and opens no relay socket. The relay counts ALL its upgrades (ticket, query token, cookie) under its OWN key,
+failed (one WARN); the native mail client talks TLS itself and opens no relay socket. The relay counts ALL its upgrades (ticket, cookie) under its OWN key,
 `canari:mail-credential:<kind>:<day>`, so it never inflates the `/api/ws` adoption number below.
 
 ## The call socket takes it too (2026-12-27)
@@ -114,9 +128,5 @@ attempt's own deadline and never extends it. The ES256 wire shape is pinned by
 
 ## What is not built yet
 
-The gateway and call-service REFUSING the query path wait on `minClientVersion`:
-[legacy-compatibility](../legacy-compatibility.md#the-websocket-query-token-2026-12-26-refused-once-the-floor-covers-tickets).
-The phone measurement (a ticket round trip on a weak link) is owed; its outcome decides nothing but whether
-`Sec-WebSocket-Protocol` is ever worth building.
-
-See also [chat-gateway](chat-gateway.md), [core-service](core-service.md), [sessions](../sessions.md).
+The phone measurement (a ticket
+round trip on a weak link) is owed; its outcome decides nothing but whether `Sec-WebSocket-Protocol` is ever worth building.

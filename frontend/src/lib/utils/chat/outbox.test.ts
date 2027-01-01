@@ -1729,7 +1729,7 @@ describe('outbox flusher', () => {
       'system',
       expect.any(String),
       'g1',
-      expect.objectContaining({ isSystem: true })
+      expect.objectContaining({ isSystem: true, deviceLocal: true })
     );
     expect(
       errorSpy.mock.calls.some((c) => String(c[0]).includes('upload REFUSED (too-large'))
@@ -4251,7 +4251,7 @@ describe('outbox uploads - a queued attachment shows its real progress and can b
         'system',
         expect.any(String),
         'g1',
-        expect.objectContaining({ isSystem: true })
+        expect.objectContaining({ isSystem: true, deviceLocal: true })
       );
       expect(errorSpy.mock.calls.some((c) => String(c[0]).includes('holds NO BYTES'))).toBe(true);
       // Nothing is retried: a second flush finds nothing to do.
@@ -5232,6 +5232,7 @@ describe('outbox uploads run OUTSIDE the lane - a text written after a big file 
     expect(sentIds(mls)).toEqual(['text']);
     expect(addMessageToChat).toHaveBeenCalledWith('system', expect.any(String), 'g1', {
       isSystem: true,
+      deviceLocal: true,
     });
     outbox.dispose();
   });

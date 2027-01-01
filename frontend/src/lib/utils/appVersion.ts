@@ -80,8 +80,6 @@ export type ServerVersionInfo = {
   callRelay: CallRelay;
   livesMode: LivesMode;
   mailMode: MailMode;
-  /** Whether this estate's gateway takes presence ids in a POST body - see {@link AppVersionCheckResult}. */
-  presencePost: boolean;
   /** Whether this estate serves the background publish queue - see {@link AppVersionCheckResult}. */
   publishQueue: boolean;
   /** Whether this estate serves the queued edit and comment routes - see {@link AppVersionCheckResult}. */
@@ -106,13 +104,6 @@ export type AppVersionCheckResult = {
   livesMode: LivesMode;
   /** Whether the Mail tab is shown to eligible accounts; `off` until a server has said otherwise. */
   mailMode: MailMode;
-  /**
-   * A CAPABILITY of the estate, not a switch: its chat-gateway answers `POST /api/presence` with
-   * the ids in the body. `presenceStore.ts` sends the POST only when this is true, because an older
-   * gateway answers it 405 and a store build reaches phones before production deploys. `false` for
-   * every server older than the field.
-   */
-  presencePost: boolean;
   /**
    * A CAPABILITY of the estate, not a switch: social-service keeps a post's client id and serves its
    * withdrawal, media-service opens `single-block` sessions. The publish queue sends nothing until
@@ -198,7 +189,6 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     calls?: unknown;
     mail?: unknown;
     lives?: unknown;
-    presencePost?: unknown;
     publishQueue?: unknown;
     queuedWrites?: unknown;
     retention?: unknown;
@@ -214,7 +204,6 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     callRelay: normalizeCallRelay(obj.calls),
     livesMode: normalizeLivesMode(obj.lives),
     mailMode: normalizeMailMode(obj.mail),
-    presencePost: obj.presencePost === true,
     publishQueue: obj.publishQueue === true,
     queuedWrites: obj.queuedWrites === true,
     retention: parseRetention(obj.retention),
@@ -234,7 +223,6 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
   calls: { mode: CallsMode; relay: CallRelay };
   lives: { mode: LivesMode };
   mail: { mode: MailMode };
-  presencePost: boolean;
   publishQueue: boolean;
   queuedWrites: boolean;
   retention?: RetentionDays;
@@ -246,7 +234,6 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
     calls: { mode: info.callsMode, relay: info.callRelay },
     lives: { mode: info.livesMode },
     mail: { mode: info.mailMode },
-    presencePost: info.presencePost,
     publishQueue: info.publishQueue,
     queuedWrites: info.queuedWrites,
     ...(info.retention ? { retention: info.retention } : {}),
@@ -370,7 +357,6 @@ export function buildAppVersionCheckResult(
     callRelay: serverInfo?.callRelay ?? 'none',
     livesMode: serverInfo?.livesMode ?? 'off',
     mailMode: serverInfo?.mailMode ?? 'off',
-    presencePost: serverInfo?.presencePost ?? false,
     publishQueue: serverInfo?.publishQueue ?? false,
     queuedWrites: serverInfo?.queuedWrites ?? false,
     retention: serverInfo?.retention ?? null,

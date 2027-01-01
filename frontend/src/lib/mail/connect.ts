@@ -51,10 +51,16 @@ export function platformTransport(
       throw new MailTransportError('unreachable', 'no access token for the relay');
     }
     const cid = newSocketTag();
-    // A single-use ticket INSTEAD of the token when the mint succeeds; the token only when it did not
-    // (one WARN from the mint), exactly as the chat socket. Never a retry with the token after a refusal.
-    const ticket = await mintMailRelayTicket(token);
-    const { url, redacted } = mailRelayUrl(apiBase, token, purpose, cid, ticket);
+    // A single-use ticket; a failed mint (one ERROR from the mint) opens NO socket and is `unreachable`
+    // for the mail ladder, which retries the mint at its next attempt. Never the token in the URL.
+    let ticket: string;
+    try {
+      ticket = await mintMailRelayTicket(token);
+    } catch (err) {
+      Log.w('MAIL-RELAY', 'no relay ticket - the socket is not opened', err);
+      throw new MailTransportError('unreachable', 'the relay ticket could not be minted');
+    }
+    const { url, redacted } = mailRelayUrl(apiBase, purpose, cid, ticket);
     Log.d('MAIL', `transport: the relay at ${redacted} (${purpose})`);
     // Unregistered by whatever ends the socket first, so the store's set never outgrows the sockets.
     let stop: (() => void) | null = null;

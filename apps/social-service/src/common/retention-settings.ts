@@ -18,6 +18,8 @@ export type RetentionDays = {
   liveReplayDays: number;
   chatReelDays: number;
   idleFileDays: number;
+  /** A media tombstone, from the purge: held by media-service (migration 059), relayed to it here. */
+  mediaTombstoneDays: number;
 };
 
 /** Each duration, the column that holds it and the value the column is created with. */
@@ -26,6 +28,7 @@ export const RETENTION_COLUMNS = [
   { key: 'liveReplayDays', column: 'retention_live_replay_days', defaultDays: 3 },
   { key: 'chatReelDays', column: 'retention_chat_reel_days', defaultDays: 30 },
   { key: 'idleFileDays', column: 'retention_idle_file_days', defaultDays: 90 },
+  { key: 'mediaTombstoneDays', column: 'retention_media_tombstone_days', defaultDays: 90 },
 ] as const satisfies readonly { key: keyof RetentionDays; column: string; defaultDays: number }[];
 
 /** Whether this process has already accused a missing `platform_config` row. */

@@ -8,9 +8,16 @@
   import Input from '$lib/components/ui/Input.svelte';
   import Confetti from './Confetti.svelte';
   import PlayStage from './PlayStage.svelte';
+  import QuestionImage from './QuestionImage.svelte';
+  import PinStage from './PinStage.svelte';
+  import type { PinPoint } from '$lib/canaquiz/pinView';
   import { MAX_OPEN_ANSWER_LENGTH, MAX_TYPED_ANSWER_LENGTH } from '$lib/canaquiz/limits';
   import { isComplete, pickPosition, undoPick } from '$lib/canaquiz/orderPick';
   import { sliderStart } from '$lib/canaquiz/sliderView';
+  import ChoiceImage from './ChoiceImage.svelte';
+  import BrainstormAnswer from './BrainstormAnswer.svelte';
+  import BrainstormReveal from './BrainstormReveal.svelte';
+  import { phoneStep } from '$lib/canaquiz/brainstormView';
   import type { CanaquizCharacter } from '$lib/canaquiz/character';
   import type { AnswerBody, GameState } from '$lib/canaquiz/gameTypes';
   import {
@@ -92,7 +99,19 @@
   const isOrdering = $derived(question?.kind === 'ordering');
   const orderItems = $derived(question?.items ?? []);
   const isSlider = $derived(question?.kind === 'slider');
+  /** A pin and a drop pin are answered by tapping the picture, which the phone draws in EVERY mode. */
+  const isPin = $derived(question?.kind === 'pin' || question?.kind === 'drop_pin');
+  /** The caller's pin on the picture; cleared when the question changes. */
+  let pinPoint = $state<PinPoint | null>(null);
+  $effect(() => {
+    void game.index;
+    pinPoint = null;
+  });
   const isScale = $derived(question?.kind === 'scale');
+  /** A brainstorm draws its own three steps (collect, group, vote); it is never in `sent`, which has no step. */
+  const isBrainstorm = $derived(question?.kind === 'brainstorm');
+  /** The vote and the collect step are timed; the group step has no timer (`closesAt` is null). */
+  const brainstormTimed = $derived(game.closesAt != null);
   /** Scale: every value the player may tap, from the lowest to the highest. */
   const scaleValues = $derived(
     isScale
@@ -215,6 +234,15 @@
     send({ value: sliderValue });
   }
 
+  function submitPin(): void {
+    if (!pinPoint) {
+      Log.d('CANAQUIZ', 'no pin placed, nothing sent');
+      return;
+    }
+    Log.d('CANAQUIZ', 'phone sends a pin');
+    send({ x: pinPoint.x, y: pinPoint.y });
+  }
+
   function tapScale(value: number): void {
     Log.d('CANAQUIZ', 'phone sends a scale value');
     send({ value });
@@ -264,14 +292,42 @@
         <h2>{m.canaquiz_game_lobby_in({ name: me?.name ?? '' })}</h2>
         <p class="hint">{m.canaquiz_game_lobby_hint()}</p>
       </div>
+    {:else if isBrainstorm && (view === 'question' || view === 'sent') && phoneStep(game)}
+      <div class="top">
+        <span>{m.canaquiz_game_question_of({ n: game.index + 1, total: game.questionCount })}</span>
+        {#if brainstormTimed}<b>{m.canaquiz_game_seconds({ s: seconds })}</b>{/if}
+      </div>
+      {#if brainstormTimed}<div class="pbar"><i style="width:{fraction * 100}%"></i></div>{/if}
+      {#if layout.phoneShowsText}
+        <h2 class="qt">{question?.prompt}</h2>
+      {/if}
+      <BrainstormAnswer {game} {busy} {onAnswer} />
     {:else if view === 'question' && question}
       <div class="top">
         <span>{m.canaquiz_game_question_of({ n: game.index + 1, total: game.questionCount })}</span>
         <b>{m.canaquiz_game_seconds({ s: seconds })}</b>
       </div>
       <div class="pbar"><i style="width:{fraction * 100}%"></i></div>
-      {#if layout.phoneShowsText}<h2 class="qt">{question.prompt}</h2>{/if}
-      {#if isTyped}
+      {#if layout.phoneShowsText}
+        <h2 class="qt">{question.prompt}</h2>
+        {#if !isPin}<QuestionImage imageUrl={question.imageUrl} alt={question.imageAlt} />{/if}
+      {/if}
+      {#if isPin}
+        {#if !layout.phoneShowsText}<h2 class="qt">{question.prompt}</h2>{/if}
+        <p class="hint">
+          {question.kind === 'pin' ? m.canaquiz_pin_hint() : m.canaquiz_pin_hint_drop()}
+        </p>
+        <PinStage
+          imageUrl={question.imageUrl}
+          alt={question.imageAlt}
+          marker={pinPoint}
+          label={m.canaquiz_pin_answer_label()}
+          onPlace={(p) => (pinPoint = p)}
+        />
+        <Button variant="bare" class="ph-btn big" disabled={busy || !pinPoint} onclick={submitPin}>
+          {m.canaquiz_game_send()}
+        </Button>
+      {:else if isTyped}
         <form
           class="typed"
           onsubmit={(e) => {
@@ -373,6 +429,9 @@
               onclick={() => tap(i)}
             >
               <AnswerShape index={i} class="ph-tsh" />
+              {#if !isTrueFalse && layout.phoneShowsText}
+                <ChoiceImage imageUrl={question?.choiceImages?.[i]} alt={choices[i]} />
+              {/if}
               {#if layout.phoneShowsText || tileCount === 2}
                 <span class="tx">
                   {isTrueFalse
@@ -407,13 +466,17 @@
     {:else if view === 'reveal'}
       <div class="mid">
         <CanaCharacter {character} {mood} fill decorative class="ph-who {calm ? '' : 'bob'}" />
-        {#if isPoll}
+        {#if game.reveal?.brainstorm}
+          <BrainstormReveal reveal={game.reveal.brainstorm} gained={result?.gained ?? 0} />
+        {:else if isPoll}
           <h2>{m.canaquiz_game_poll_thanks()}</h2>
           <p class="hint">
             {#if game.reveal?.kind === 'word_cloud'}
               {me?.answered ? m.canaquiz_game_cloud_sent() : m.canaquiz_game_poll_none()}
             {:else if game.reveal?.kind === 'scale'}
               {me?.answered ? m.canaquiz_game_scale_sent() : m.canaquiz_game_poll_none()}
+            {:else if game.reveal?.kind === 'drop_pin'}
+              {me?.answered ? m.canaquiz_pin_sent_drop() : m.canaquiz_game_poll_none()}
             {:else if game.reveal?.kind === 'open_answer'}
               {me?.answered ? m.canaquiz_game_open_sent() : m.canaquiz_game_poll_none()}
             {:else}
@@ -439,11 +502,20 @@
               {m.canaquiz_game_right_answer({ answers: correctText })}
             </div>{/if}
         {/if}
+        {#if game.reveal?.pins}
+          <PinStage
+            imageUrl={question?.imageUrl}
+            alt={question?.imageAlt}
+            area={game.reveal.area ?? null}
+            pins={game.reveal.pins}
+          />
+        {/if}
       </div>
     {:else if view === 'slide'}
       <div class="mid">
         {#if layout.phoneShowsText && question}
           <h2>{question.prompt}</h2>
+          <QuestionImage imageUrl={question.imageUrl} alt={question.imageAlt} />
           {#if question.body}<p class="hint">{question.body}</p>{/if}
         {:else}
           <h2>{m.canaquiz_game_watch()}</h2>

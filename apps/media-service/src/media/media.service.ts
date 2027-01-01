@@ -240,8 +240,24 @@ export const CLAIMED_CLASSES: ReadonlySet<string> = new Set([
 export const PENDING_CLAIM_CLASSES: ReadonlySet<string> = new Set(
   Object.values(CLAIM_FAMILIES).map((f) => f.pending)
 );
-/** Purged metadata entries (tombstones) are removed from the index after this delay. */
+/**
+ * How long a tombstone lives when it carries no stamp of its own ({@link MediaMetaEntry.tombstoneExpiresAt}):
+ * every tombstone written before the window became an admin setting (core-service migration 059), and one
+ * a purge wrote while no setting was held. The 90 days the index always kept them.
+ */
 const META_TOMBSTONE_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+
+/**
+ * The instant a tombstone leaves the index: the stamp it was written with, else its purge plus the
+ * legacy window. THE SWEEP READS THIS AND NO DURATION, so a changed setting moves no tombstone already
+ * stored (owner, 2026-11-14: a lowered duration applies to new content only). Null for a live entry.
+ */
+export function tombstoneExpiry(
+  entry: Pick<MediaMetaEntry, 'purgedAt' | 'tombstoneExpiresAt'>
+): number | null {
+  if (!entry.purgedAt) return null;
+  return entry.tombstoneExpiresAt ?? entry.purgedAt + META_TOMBSTONE_MAX_AGE_MS;
+}
 /**
  * How long a REMOVAL row (a trimmed tombstone, a forgotten erased-owner record) stays in Postgres
  * before the sweep reaps it (media-index.ts). A week: far past the hour within which every replica
@@ -428,7 +444,8 @@ function tombstoneOf(
     | Pick<MediaMetaEntry, 'createdAt' | 'lastAccessAt' | 'ownerId' | 'retentionClass' | 'size'>
     | undefined,
   now: number,
-  purgeReason: PurgeReason
+  purgeReason: PurgeReason,
+  tombstoneDays?: number
 ): MediaMetaEntry {
   // DATA MINIMISATION (review of #4055): only an expired pending REEL upload names its uploader -
   // the one tombstone a reader (the claim) needs it on. A swept chat attachment, form file or poster
@@ -447,6 +464,7 @@ function tombstoneOf(
     lastAccessAt: entry?.lastAccessAt ?? now,
     purgedAt: now,
     purgeReason,
+    ...(tombstoneDays ? { tombstoneExpiresAt: now + tombstoneDays * DAY_MS } : {}),
     ...(keeps ? { ownerId, retentionClass } : {}),
     ...(keepsSize ? { size: entry?.size } : {}),
   };
@@ -760,6 +778,13 @@ export interface MediaMetaEntry {
   lastAccessAt: number;
   purgedAt?: number;
   purgeReason?: PurgeReason;
+  /**
+   * Tombstones only: when the index forgets this one (ms), `purgedAt` plus the tombstone window in
+   * force AT THE PURGE (`platform_config.retention_media_tombstone_days`, held by
+   * {@link MediaRetentionHolder}). Absent on a tombstone written before the setting or with none held:
+   * {@link tombstoneExpiry} then counts the legacy 90 days from `purgedAt`.
+   */
+  tombstoneExpiresAt?: number;
   /** Plaintext object served at GET /api/media/public/:id without JWT; exempt from retention purge. */
   publicAsset?: boolean;
   /** What the object is kept for; absent means unclassified, which the sweep never takes. See {@link RetentionClass}. */
@@ -1183,7 +1208,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     try {
       await this.meta.section(() => {
         this.meta.putItem(mediaId, {
-          ...tombstoneOf(undefined, Date.now(), 'manual_delete'),
+          ...tombstoneOf(undefined, Date.now(), 'manual_delete', this.tombstoneDays()),
           deletePending: true,
         });
       });
@@ -2071,7 +2096,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           return 'reservation-lost' as const;
         }
         this.meta.putItem(mediaId, {
-          ...tombstoneOf(entry, Date.now(), 'manual_delete'),
+          ...tombstoneOf(entry, Date.now(), 'manual_delete', this.tombstoneDays()),
           deletePending: true,
         });
         return 'tombstoned' as const;
@@ -3043,7 +3068,10 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         // A tombstone written meanwhile keeps its own date and reason.
         const current = this.meta.items[mediaId];
         if (current?.purgedAt) return;
-        this.meta.putItem(mediaId, tombstoneOf(current ?? entry, Date.now(), 'retention_expired'));
+        this.meta.putItem(
+          mediaId,
+          tombstoneOf(current ?? entry, Date.now(), 'retention_expired', this.tombstoneDays())
+        );
       });
       results.set(mediaId, 'deleted');
       this.logger.log(`Form-file purge deleted ${mediaId} (uploaded by ${ownerId})`);
@@ -3131,7 +3159,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     now: number,
     purgeReason: PurgeReason
   ): MediaMetaEntry {
-    this.meta.putItem(mediaId, tombstoneOf(entry, now, purgeReason));
+    this.meta.putItem(mediaId, tombstoneOf(entry, now, purgeReason, this.tombstoneDays()));
     return this.meta.items[mediaId];
   }
 
@@ -3610,7 +3638,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       // the tombstone to `manual_delete` erased the only record that the sweep had been the cause -
       // which is how the vault document lost on production in 2026-09 first read as a deletion.
       if (current?.purgedAt) return current.purgeReason ?? 'unknown';
-      this.meta.putItem(mediaId, tombstoneOf(current, now, 'manual_delete'));
+      this.meta.putItem(mediaId, tombstoneOf(current, now, 'manual_delete', this.tombstoneDays()));
       return null;
     });
     if (kept) {
@@ -3772,7 +3800,10 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         const current = this.meta.items[mediaId];
         // Already a tombstone (a sweep or a purge got there during the await): it keeps its own.
         if (!current || current.purgedAt) return;
-        this.meta.putItem(mediaId, tombstoneOf(current, Date.now(), 'manual_delete'));
+        this.meta.putItem(
+          mediaId,
+          tombstoneOf(current, Date.now(), 'manual_delete', this.tombstoneDays())
+        );
       });
     }
     return { deleted, failed };
@@ -4157,6 +4188,32 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * The tombstone window in force, for the purge about to write one - or undefined when nothing is
+   * held. NEVER {@link readRetention}: a purge runs in the sweep and in an erasure, which must not
+   * fail for want of a setting; the tombstone is then written without a stamp and keeps the legacy
+   * 90 days ({@link tombstoneExpiry}). That is a signal, logged at WARN, never a silent path.
+   */
+  tombstoneDays(): number | undefined {
+    const held = mediaRetention.snapshot();
+    if (held) {
+      this.unheldTombstoneWarned = false;
+      return held.values.mediaTombstoneDays;
+    }
+    // ONCE while nothing is held, never per tombstone: a sweep or an erasure writes many in a row, and the
+    // outage itself is already accused by the holder.
+    if (!this.unheldTombstoneWarned) {
+      this.unheldTombstoneWarned = true;
+      this.logger.warn(
+        '[RETENTION] tombstones are written with no tombstone window held (the retention read has not succeeded): they keep the legacy 90 days; said once until a window is held'
+      );
+    }
+    return undefined;
+  }
+
+  /** Whether the "no window held" WARN of {@link tombstoneDays} was already said since a window was last held. */
+  private unheldTombstoneWarned = false;
+
+  /**
    * What a NEW file of `retentionClass` is stamped with, from the durations in force now: an
    * `ephemeral` file its idle window, a `chat-reel` its chat hold (due one window after the upload).
    * Any other class is kept or deleted by something else, so nothing is read for it. Called before
@@ -4281,7 +4338,8 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       tombstoneOf(
         entry,
         now,
-        entry.retentionClass === 'chat-reel' ? 'reel_expired' : 'retention_expired'
+        entry.retentionClass === 'chat-reel' ? 'reel_expired' : 'retention_expired',
+        this.tombstoneDays()
       )
     );
     this.logger.log(
@@ -4344,17 +4402,15 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       await this.deleteExpired(mediaId);
     }
 
-    // Remove tombstone entries (purgedAt != null) older than META_TOMBSTONE_MAX_AGE_MS - as a
-    // removal ROW (media-index.ts), so every replica forgets them too.
+    // Remove tombstone entries (purgedAt != null) past their expiry ({@link tombstoneExpiry}: the stamp
+    // they were written with, never a duration read now) - as a removal ROW (media-index.ts), so
+    // every replica forgets them too.
     const { trimmedCount, forgottenOwners } = await this.meta.section(() => {
       let trimmed = 0;
       for (const [mediaId, entry] of Object.entries(this.meta.items)) {
         // A tombstone whose delete is still owed stays: it is the only pointer to the object.
-        if (
-          entry.purgedAt &&
-          !entry.deletePending &&
-          now - entry.purgedAt > META_TOMBSTONE_MAX_AGE_MS
-        ) {
+        const expiry = tombstoneExpiry(entry);
+        if (expiry !== null && !entry.deletePending && now > expiry) {
           this.meta.removeItem(mediaId);
           trimmed += 1;
         }
@@ -4378,7 +4434,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       }
       if (trimmedCount > 0)
         this.logger.log(
-          `Trimmed ${trimmedCount} metadata tombstone(s) > ${msToDays(META_TOMBSTONE_MAX_AGE_MS)} days`
+          `Trimmed ${trimmedCount} metadata tombstone(s) past their expiry (stamped at the purge, else ${msToDays(META_TOMBSTONE_MAX_AGE_MS)} days from it)`
         );
       if (forgottenOwners > 0)
         this.logger.log(

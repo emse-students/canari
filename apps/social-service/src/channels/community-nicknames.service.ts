@@ -44,6 +44,11 @@ export interface CommunityNicknameEntry {
    * that predates it, so a client reads a missing value as unknown, never as 0.
    */
   rev: number;
+  /**
+   * The membership row's id (`channel_members.id`): the member a sealed nickname record is about,
+   * which a device cannot derive from the user id. Additive; an older server omits it.
+   */
+  memberId: string;
   reportSubject: string;
 }
 
@@ -501,6 +506,7 @@ function toEntry(row: NicknameRow): CommunityNicknameEntry {
     setBy: row.nicknameSetBy ?? '',
     at,
     rev: Number(row.nicknameRev ?? 0),
+    memberId: row.id,
     reportSubject: nicknameReportSubject(row.id, at),
   };
 }

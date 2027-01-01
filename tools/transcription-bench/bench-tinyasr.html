@@ -1,0 +1,185 @@
+<!doctype html><meta charset="utf-8" /><title>tinyasr bench</title>
+<pre id="log"></pre>
+<script type="module">
+  // TinyASR (Apache-2.0, github.com/dkaraush/tinyasr) through its own WebAssembly build, on ONE thread
+  // (the app serves no COOP/COEP, so a threaded runtime is unavailable), over the same clips as bench.html.
+  // ?lang=fr&mode=file|stream&set=wav|wav_opus&n=&stride=&beam=1&name=
+  const q = new URLSearchParams(location.search);
+  const lang = q.get('lang') ?? 'fr',
+    mode = q.get('mode') ?? 'file',
+    set = q.get('set') ?? 'wav';
+  const beam = +(q.get('beam') ?? 1),
+    limit = +(q.get('n') ?? 999),
+    stride = +(q.get('stride') ?? 1);
+  const name = q.get('name') ?? `tinyasr-${mode}-${set}`;
+  const log = (...a) => (document.getElementById('log').textContent += a.join(' ') + '\n');
+  const gunzip = async (u) =>
+    new Uint8Array(
+      await new Response(
+        (await fetch(u)).body.pipeThrough(new DecompressionStream('gzip'))
+      ).arrayBuffer()
+    );
+  const wasmBytes = async () => {
+    const r = await (await fetch('/tinyasr/tinyasr-relaxed.wasm')).arrayBuffer();
+    return WebAssembly.validate(r)
+      ? [r, 'relaxed']
+      : [await (await fetch('/tinyasr/tinyasr.wasm')).arrayBuffer(), 'simd128'];
+  };
+  const [wb, flavour] = await wasmBytes();
+  const ex = new WebAssembly.Instance(new WebAssembly.Module(wb), {
+    env: { now: () => performance.now() / 1000 },
+  }).exports;
+  const MEM = ex.memory;
+  let peakWasm = 0;
+  const mem = () => {
+    peakWasm = Math.max(peakWasm, MEM.buffer.byteLength);
+    return new Uint8Array(MEM.buffer);
+  };
+  const str = (p) => {
+    if (!p) return null;
+    const m = mem();
+    let e = p;
+    while (m[e]) e++;
+    return new TextDecoder().decode(m.slice(p, e));
+  };
+  const put = (b) => {
+    const p = ex.tinyasr_alloc(b.length);
+    mem().set(b, p);
+    return [p, b.length];
+  };
+  const cstr = (s) => put(new TextEncoder().encode(s + '\0'));
+  const free = ([p, n]) => ex.tinyasr_dealloc(p, n);
+  const withPcm = (a, f) => {
+    const p = ex.tinyasr_alloc(a.length * 4);
+    new Float32Array(MEM.buffer, p, a.length).set(a);
+    try {
+      return f(p);
+    } finally {
+      ex.tinyasr_dealloc(p, a.length * 4);
+    }
+  };
+  const out = {
+    name,
+    mode,
+    set,
+    lang,
+    beam,
+    flavour,
+    crossOriginIsolated,
+    ua: navigator.userAgent,
+    clips: [],
+  };
+  const t0 = performance.now();
+  const [model, vad, para] = await Promise.all([
+    gunzip('/tinyasr/models/fr-de.tzf.gz'),
+    gunzip('/tinyasr/models/silero_vad.onnx.gz'),
+    gunzip('/tinyasr/models/tinypar.tpar.gz'),
+  ]);
+  out.fetchGunzipMs = performance.now() - t0;
+  out.modelBytes = model.length;
+  const t1 = performance.now();
+  const a = put(model),
+    v = put(vad),
+    err = ex.tinyasr_alloc(256);
+  const M = ex.tinyasr_load(a[0], a[1], v[0], v[1], err, 256);
+  free(a);
+  free(v);
+  if (!M) throw new Error(str(err) || 'load failed');
+  const pb = put(para),
+    pe = ex.tinyasr_alloc(256);
+  ex.tinyasr_set_para(M, pb[0], pb[1], pe, 256);
+  out.loadMs = performance.now() - t1;
+  log('loaded', out.loadMs);
+  const joinWords = (ws) => ws.map((w, i) => (i && !w.join ? ' ' : '') + w.text).join('');
+  const create = (make) => {
+    const l = cstr(lang),
+      e = ex.tinyasr_alloc(512);
+    mem()[e] = 0;
+    const p = make(l[0], e, 512);
+    if (!p) throw new Error(str(e) || 'start failed');
+    return p;
+  };
+  async function wav(path) {
+    const b = new DataView(await (await fetch(path)).arrayBuffer());
+    const n = (b.byteLength - 44) / 2,
+      f = new Float32Array(n);
+    for (let i = 0; i < n; i++) f[i] = b.getInt16(44 + i * 2, true) / 32768;
+    return f;
+  }
+  function runFile(pcm) {
+    const f = create((l, e, n) => ex.tinyasr_file_new(M, l, beam, e, n));
+    const words = [];
+    const drain = () => {
+      for (let r; (r = ex.tinyasr_file_next(f));) words.push(...JSON.parse(str(r)));
+    };
+    for (let off = 0; off < pcm.length; off += 80000) {
+      const ch = pcm.subarray(off, Math.min(off + 80000, pcm.length));
+      withPcm(ch, (p) => ex.tinyasr_file_push(f, p, ch.length));
+      drain();
+    }
+    ex.tinyasr_file_finish(f);
+    drain();
+    ex.tinyasr_file_free(f);
+    return { hyp: joinWords(words), extra: {} };
+  }
+  function runStream(pcm) {
+    const S = create((l, e, n) => ex.tinyasr_session_new(M, l, ex.tinyasr_clock(), beam, 0, e, n));
+    const t = performance.now();
+    let firstPartialMs = null,
+      partials = 0,
+      lastLagMs = 0;
+    const frozen = [],
+      types = {};
+    const feed = (evs) => {
+      for (const e of evs) {
+        types[e.type] = (types[e.type] ?? 0) + 1;
+        if (e.type === 'commit') frozen.push(...e.words);
+        else if (e.type === 'replace') frozen.splice(0, frozen.length, ...e.words);
+        else if (e.type === 'partial') {
+          partials++;
+          if (firstPartialMs === null && (e.open?.length || e.tail?.length))
+            firstPartialMs = performance.now() - t;
+        }
+      }
+    };
+    const step = 1600; // 100 ms of audio per push, as a microphone worklet would deliver
+    for (let off = 0; off < pcm.length; off += step) {
+      const ch = pcm.subarray(off, Math.min(off + step, pcm.length));
+      const t2 = performance.now();
+      feed(JSON.parse(str(withPcm(ch, (p) => ex.tinyasr_session_push(S, p, ch.length)))));
+      lastLagMs = Math.max(lastLagMs, performance.now() - t2);
+    }
+    feed(JSON.parse(str(ex.tinyasr_session_finish(S))));
+    ex.tinyasr_session_free(S);
+    return {
+      hyp: joinWords(frozen),
+      extra: { firstPartialMs, partials, maxPushMs: lastLagMs, types },
+    };
+  }
+  const meta = (await (await fetch('/data/meta.json')).json())
+    .filter((_, i) => i % stride === 0)
+    .slice(0, limit);
+  const run = mode === 'stream' ? runStream : runFile;
+  run(await wav(`/data/${set}/${meta[0].id}.wav`)); // warm-up, not counted
+  for (const c of meta) {
+    const pcm = await wav(`/data/${set}/${c.id}.wav`);
+    const t = performance.now();
+    const r = run(pcm);
+    const ms = performance.now() - t;
+    out.clips.push({
+      id: c.id,
+      set: c.set,
+      ref: c.ref,
+      hyp: r.hyp,
+      sec: pcm.length / 16000,
+      ms,
+      ...r.extra,
+    });
+    log(c.id, (pcm.length / 16000).toFixed(1), (ms / 1000).toFixed(2), r.hyp.slice(0, 60));
+  }
+  out.wasmMemoryBytes = peakWasm;
+  out.heapMB = performance.memory ? performance.memory.usedJSHeapSize / 1e6 : null;
+  await fetch('/results?name=' + name, { method: 'POST', body: JSON.stringify(out) });
+  log('DONE');
+  document.title = 'ALLDONE';
+</script>

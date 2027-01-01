@@ -19,7 +19,7 @@ import type {
  * Bumped whenever a message below changes shape. Two builds never share a worker (its URL is
  * content-hashed per build), so a mismatch is a defect and is accused, never negotiated.
  */
-export const MLS_HOST_PROTOCOL = 5;
+export const MLS_HOST_PROTOCOL = 6;
 
 /** The prefix of the `SharedWorker` name, completed by the account key ({@link mlsHostWorkerName}). */
 const MLS_HOST_WORKER_NAME_PREFIX = 'canari-mls:';
@@ -140,6 +140,18 @@ export type MlsHostEffect =
   | { kind: 'group-tree-changed'; groupId: string; why: string }
   | { kind: 'account-suspended' };
 
+/**
+ * What the worker's gateway socket heard about presence, handed to every tab (`presence` message):
+ * the page's presence store cannot sit in the worker (a rune store), so the worker's sink forwards
+ * what the store would have received. `attach`: the hello named the capability, push may be used
+ * (the tab sends its watch back with `presence-send`); `detach`: the socket went or refused a send.
+ */
+export type PresenceHostEvent =
+  | { t: 'attach' }
+  | { t: 'detach'; reason: string }
+  | { t: 'snapshot'; ok: boolean; asked: string[]; users: Record<string, boolean> }
+  | { t: 'edge'; userId: string; online: boolean; at?: number };
+
 /** The operations a tab may call. Grows with the slices. */
 export type MlsHostOp = 'describe' | 'mls';
 
@@ -239,7 +251,12 @@ export type TabToHost =
       op: MlsHostOp;
       args: unknown;
       basedOn: number;
-    };
+    }
+  /**
+   * A presence frame the tab wants on the worker's gateway socket (only `presence.watch`). No answer:
+   * a socket that cannot carry it makes the worker say `detach` to every tab.
+   */
+  | { protocol: number; kind: 'presence-send'; frame: string };
 
 export type HostToTab =
   | {
@@ -265,6 +282,8 @@ export type HostToTab =
   | { protocol: number; kind: 'signal'; signal: MlsHostSignal }
   /** A UI effect the worker's service asked for, not a snapshot change: unversioned ({@link MlsHostEffect}). */
   | { protocol: number; kind: 'effect'; effect: MlsHostEffect }
+  /** What the worker's socket heard about presence ({@link PresenceHostEvent}): unversioned, applied as it comes. */
+  | { protocol: number; kind: 'presence'; event: PresenceHostEvent }
   /**
    * The worker cannot serve this tab: its alive lock was refused (its death would be unprovable), or
    * the tab is of another account (the worker name was built wrong) or of another build (each build

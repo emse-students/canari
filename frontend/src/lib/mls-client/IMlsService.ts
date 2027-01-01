@@ -34,6 +34,7 @@ import type {
   SentFrame,
   WelcomeAddressability,
   RevocationVerdict,
+  RevokedLeavesListingWire,
 } from './mlsDeliveryApi';
 
 /**
@@ -725,6 +726,17 @@ export function isMlsStateNotWritten(error: unknown): boolean {
 }
 
 /**
+ * True when a native checkpoint was REFUSED by the write's compare-and-swap: `mls.bin` was replaced by
+ * another writer since the live manager last read or wrote it, so nothing was written and a mint's
+ * bundles were taken back (`MLS_STATE_STALE` of `state.rs`, read as a code like
+ * {@link isMlsManagerAbsent}, never the sentence after it). The answer is to re-read the file
+ * ({@link IMlsService.reloadStateFromDisk}), never to send the same write again.
+ */
+export function isMlsStateStale(error: unknown): boolean {
+  return isNativeRefusalWithCode(error, 'MLS_STATE_STALE');
+}
+
+/**
  * Thrown by {@link IMlsService.reloadStateFromDisk} when a resume finds no native MLS session under a
  * signed-in session. The loss is already reported (`reportMlsSessionLost`, which ends the session on
  * this device and reopens it at the PIN gate); the type tells the resume sequence to stop rather than
@@ -895,6 +907,17 @@ export type UserGroupRow = {
   kind?: string;
   /** Media-service id of the group avatar; null when the group has no custom photo. */
   imageMediaId?: string | null;
+  /**
+   * When (server time, ms) the picture statement the group row names was made; null for a picture
+   * never dated, absent from a server that predates it. A device holding a picture a group frame
+   * dated replaces it by the list's public picture only when this is NEWER than its own date.
+   */
+  imageAt?: number | null;
+  /**
+   * The id the dated picture statement names, sealed or public (the member-only list, for a device
+   * to check a restatement against the server's own statement); null when none or removed.
+   */
+  imageStatementId?: string | null;
   deletedAt?: string | null;
   /**
    * The instant the group was created, server-side, ISO-8601.
@@ -2194,8 +2217,18 @@ export interface IMlsService {
   /** Notifies the server that this device is leaving a group unrecoverably.
    *  Deletes the DeviceGroupMembership and removes the device from Redis routing. */
   forceLeaveGroup(groupId: string): Promise<void>;
-  /** Sets (or clears, with mediaId=null) the group's avatar on the delivery service. */
-  setGroupImage(groupId: string, mediaId: string | null): Promise<void>;
+  /**
+   * Sets (or clears, with mediaId=null) the group's avatar on the delivery service. `sealed` says
+   * `mediaId` is an ENCRYPTED attachment of the caller (the key travels only in the MLS frame), not a
+   * public image: the server then serves its id to nobody. `frame` is the `messageId` of the group
+   * frame that already carries this statement: the server dates the statement by ITS receipt of that
+   * frame and takes it only if newer than the one the row holds (the rule devices order by).
+   */
+  setGroupImage(
+    groupId: string,
+    mediaId: string | null,
+    options?: { sealed?: boolean; frame?: string }
+  ): Promise<void>;
   /**
    * Deletes a group and all its messages from the delivery service. Resolves only on the delivery
    * service's own JSON 2xx; every other answer throws, a 404 included (the route never sends one).
@@ -2316,14 +2349,6 @@ export interface IMlsService {
    */
   getGroupWithheld(groupId: string, forUserId?: string): Promise<GroupExclusions>;
   /**
-   * Whether the delivery service routes a history answer ADDRESSED to one device of a conversation
-   * (`addressedAnswers` on the same exclusions read - step A,
-   * docs/wiki/protocols/history-answer-addressing.md). `false` from a server that predates it, which
-   * is an ordinary state while a store build runs ahead of production. Same failures as
-   * {@link getGroupExclusions}, and asked with the same `forUserId` it shares that one request.
-   */
-  getAddressedAnswersSupported(groupId: string, forUserId?: string): Promise<boolean>;
-  /**
    * The user-level rosters of many groups in one read (`POST /api/mls/group-rosters`). Never throws:
    * a group it did not answer is absent from both sets, and nothing is decided for it.
    */
@@ -2343,9 +2368,14 @@ export interface IMlsService {
    * (the group's device keys and the revoked ones among them, no tree sent), and by the chunked
    * `POST` of the same path for the leaves the `GET` does not cover only - or for the whole tree when
    * the `GET` is absent (`404`) or refuses the group as too large (`413`). Throws when the server did
-   * not answer; only an identity sent can come back.
+   * not answer; only an identity sent can come back. `prefetched` is the `GET`'s own answer for this
+   * group, already read by the bulk key-group read: used in its place, so no `GET` is sent.
    */
-  getRevokedLeaves(groupId: string, identities: string[]): Promise<string[]>;
+  getRevokedLeaves(
+    groupId: string,
+    identities: string[],
+    prefetched?: RevokedLeavesListingWire
+  ): Promise<string[]>;
   /** Returns all groups the given user belongs to according to the delivery service. */
   getUserGroups(userId: string): Promise<UserGroupRow[]>;
   /**

@@ -2,6 +2,7 @@ import { m } from '$lib/paraglide/messages';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import {
   CANAQUIZ_ASSOCIATION_NOT_YOURS,
+  CANAQUIZ_IMAGE_NOT_YOURS,
   CANAQUIZ_REVISION_CONFLICT,
   CANAQUIZ_REWRITE_OWNER_ONLY,
   type QuizReason,
@@ -27,9 +28,13 @@ export const REASON_MESSAGES: Record<QuizReason, () => string> = {
   slider_range: () => m.canaquiz_reason_slider_range(),
   slider_correct: () => m.canaquiz_reason_slider_correct(),
   slider_margin: () => m.canaquiz_reason_slider_margin(),
+  pin_image: () => m.canaquiz_reason_pin_image(),
+  pin_area: () => m.canaquiz_reason_pin_area(),
   scale_range: () => m.canaquiz_reason_scale_range(),
   scale_label: () => m.canaquiz_reason_scale_label(),
   slide_body: () => m.canaquiz_reason_slide_body(),
+  image_invalid: () => m.canaquiz_reason_image_invalid(),
+  image_alt_too_long: () => m.canaquiz_reason_image_alt_too_long(),
   config_invalid: () => m.canaquiz_reason_config_invalid(),
   title_required: () => m.canaquiz_reason_title_required(),
   title_too_long: () => m.canaquiz_reason_title_too_long(),
@@ -47,6 +52,7 @@ export function saveFailureMessage(err: unknown): string {
   if (err instanceof ApiRefusalError) {
     if (err.code === CANAQUIZ_REVISION_CONFLICT) return m.canaquiz_error_conflict();
     if (err.code === CANAQUIZ_ASSOCIATION_NOT_YOURS) return m.canaquiz_error_association();
+    if (err.code === CANAQUIZ_IMAGE_NOT_YOURS) return m.canaquiz_error_image_not_yours();
     if (err.code === CANAQUIZ_REWRITE_OWNER_ONLY) return m.canaquiz_error_owner_only();
     const reason = err.reason as QuizReason | null;
     if (reason && reason in REASON_MESSAGES) return REASON_MESSAGES[reason]();

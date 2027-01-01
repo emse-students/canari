@@ -20,7 +20,7 @@ afterEach(() => {
 
 function deps(over: Partial<TranscriptionDeps> = {}): TranscriptionDeps {
   return {
-    kitStatus: async () => ({ ready: true, missing: [], missingBytes: 0 }),
+    kitStatus: async () => ({ ready: true, missing: [], missingBytes: 0, storedBytes: 0 }),
     downloadKit: async () => undefined,
     removeKit: async () => undefined,
     readNote: async () => new ArrayBuffer(4),

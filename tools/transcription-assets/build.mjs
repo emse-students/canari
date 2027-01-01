@@ -6,13 +6,14 @@
 //
 //   model files   downloaded from Hugging Face at the manifest's pinned commit (a BUILD-time
 //                 request from the CI runner; no user's browser ever calls that host)
-//   runtime wasm  copied from the exact onnxruntime-web the lockfile installed in frontend/node_modules
+//   TinyASR wasm  downloaded from the engine repository at the manifest's pinned commit (github)
+//   ort wasm      (rollback manifest only) copied from the onnxruntime-web the lockfile installed
 //
 // A file already in <dir> that matches the manifest is KEPT (the CI restores the directory from a
 // cache keyed by the manifest, so a release downloads nothing and needs no node_modules).
 //
 // THE TREE IS DETERMINISTIC: every file and directory gets the fixed epoch and mode of lib.mjs, so
-// the Docker layer built from it has the same digest on every release (it is 266 MB: a layer that
+// the Docker layer built from it has the same digest on every release (it was 266 MB, now about 68 MB: a layer that
 // changed would be pushed and pulled again each time). `kit.test.mjs` asserts it.
 //
 // --hf-mirror <dir> reads the model files from a local folder laid out as <dir>/<repo>/<file>
@@ -22,6 +23,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   fetchPinned,
+  githubRawUrl,
   huggingFaceUrl,
   KIT_DIR_MODE,
   KIT_EPOCH_SECONDS,
@@ -58,6 +60,15 @@ async function bytesOf(entry) {
     console.log('fetch', url);
     return fetchPinned(url, entry);
   }
+  if (source.kind === 'github') {
+    if (mirror) return new Uint8Array(await readFile(join(mirror, source.repo, source.file)));
+    const url = githubRawUrl(source);
+    console.log('fetch', url);
+    return fetchPinned(url, entry);
+  }
+  if (source.kind === 'repo') {
+    return new Uint8Array(await readFile(join(root, source.file)));
+  }
   if (source.kind === 'npm-package') {
     return new Uint8Array(
       await readFile(join(root, 'frontend/node_modules', source.pkg, source.file))
@@ -87,8 +98,12 @@ async function walk(dir, visit) {
   }
 }
 
+// The attribution notice and licence text are served in the kit but are NOT downloaded assets: they live beside
+// `files` so the client never fetches it. Same pin (size and SHA-256), built into the same tree.
+// Decided 2027-01-01 by the lead during the owner's absence (Apache-2.0 attribution as a NOTICE).
+const built = manifest.notices ? [...manifest.files, ...manifest.notices] : manifest.files;
 let total = 0;
-for (const entry of manifest.files) {
+for (const entry of built) {
   const kept = await keptBytes(entry);
   const bytes = kept ?? (await bytesOf(entry));
   if (!kept) verifyAgainstManifest(entry, bytes);
@@ -108,4 +123,4 @@ await walk(kitDir, async (path, isDirectory) => {
 });
 await chmod(kitDir, KIT_DIR_MODE);
 await utimes(kitDir, KIT_EPOCH_SECONDS, KIT_EPOCH_SECONDS);
-console.log(`kit ${manifest.version}: ${manifest.files.length} files, ${total} bytes -> ${kitDir}`);
+console.log(`kit ${manifest.version}: ${built.length} files, ${total} bytes -> ${kitDir}`);

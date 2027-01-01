@@ -54,6 +54,26 @@ reads: a trigger of social-service (migration 262) stamps `"expiresAt"` on `chan
 backfill and the proof are in [the decision](decisions/retention-expiry-by-trigger.md). The same three
 keys are published in `/api/version`'s `retention` and rendered by the privacy policy.
 
+### Four more, the same way (2026-12-31)
+
+`retentionOpeningReminderDays` (30, from the opening instant), `retentionHandledReportDays` (90, never below 90,
+from the HANDLING), `retentionLiveCutDays` (90, never below 90) and `retentionBookingDays` (365, from the end of the
+slot) are core migration 058's columns, stamped by social-service migration 268's triggers on
+`opening_reminders`, `content_reports`, `live_cuts`, `bookings` and `booking_blocks`; migration 269 (held) backfills
+the old rows with the old constants. A moved clock (an ask that moves an opening, a rescheduled booking) re-stamps;
+a report is stamped by its first status change out of `pending` and stays NULL while pending. The privacy policy
+renders the four. [Decision and proof](decisions/retention-expiry-by-trigger.md#second-slice-2026-12-31-reminders-handled-reports-live-cuts-bookings).
+
+### The media tombstone, the last one (2026-12-31)
+
+`retentionMediaTombstoneDays` (90, 1-3650; core migration 059) is how long the index of media-service keeps the
+tombstone a purge leaves, from the purge. It is the third value media-service HOLDS (with the chat-reel and idle
+windows), handed by social-service's boot notice and relayed by its read; each new tombstone is stamped
+`tombstoneExpiresAt` at the purge and the sweep trims by that stamp only. An older tombstone, or one written while
+nothing was held (WARN), keeps 90 days from its purge. [Design](decisions/retention-expiry-by-trigger.md#the-media-tombstone-the-last-slice-2026-12-31).
+
+Chat-delivery's queued frames, commit log, stale-device, push-token and key-package windows stay constants (90, 365, 90 days), [decided 2026-12-31](decisions/retention-expiry-by-trigger.md#chat-delivery-keeps-its-constant-windows-lead-owner-away-reversible-2026-12-31).
+
 ### Media-service holds the durations it stamps
 
 **Decided by the lead after the adversarial review of #3521 (2026-11-14), under the owner's
@@ -224,23 +244,23 @@ on the item at creation; "sweep" = the job computes "now minus N" each run.
 | 1 | Replay cap-eviction records | 30 d | `LIVE_REPLAY_EVICTION_KEEP_DAYS` (social `lives/live.constants.ts`) | sweep | no |
 | 2 | Live segments, chat, reactions (no replay) | end of live + 60 s lease | `LIVE_RECONNECT_WINDOW_MS` | sweep | yes |
 | 3 | `live_starts` | 1 h | `LIVE_START_WINDOW_MS` | sweep | yes |
-| 4 | Live moderation cuts | 90 d | `LIVE_CUT_RETENTION_MS` | sweep | yes |
+| 4 | Live moderation cuts | 90 d | **SETTING since 2026-12-31** (`retentionLiveCutDays`, trigger-stamped, never below 90: the strike ladder window) | stamp | yes |
 | 5 | Reported live chat lines | until handled, 90 d max | `LIVE_CHAT_REPORT_MAX_KEEP_MS` | sweep | yes |
 | 6 | Live arrival keys (Redis) | 6 h | `LIVE_ARRIVALS_TTL_MS` | TTL | register |
 | 7 | Salon messages (pinned exempt) | 365 d | **SETTING since 2026-12-29** (`retentionChannelMessageDays`, trigger-stamped) | stamp | yes |
 | 8 | Deleted salon message traces | 30 d | **SETTING since 2026-12-29** (`retentionChannelTombstoneDays`) | stamp | yes |
 | 9 | In-app notifications | 90 d | **SETTING since 2026-12-29** (`retentionNotificationDays`) | stamp | yes |
-| 10 | Opening reminders | 30 d after opening | `GC_REMINDER_DAYS` | sweep | yes |
+| 10 | Opening reminders | 30 d after opening | **SETTING since 2026-12-31** (`retentionOpeningReminderDays`) | stamp | yes |
 | 11 | Expired member tags | `expiresAt` + 30 d | `GC_USER_TAG_GRACE_DAYS` | stamp + grace | no |
 | 12 | Delivered webhook deliveries | 30 d | `GC_WEBHOOK_DELIVERY_DAYS` | sweep | register |
-| 13 | Handled content reports | 90 d after review | `GC_CONTENT_REPORT_DAYS` | sweep | yes |
+| 13 | Handled content reports | 90 d after review | **SETTING since 2026-12-31** (`retentionHandledReportDays`, never below 90: the moderation journal's window) | stamp | yes |
 | 14 | Engagement push counters / campus trend weeks | 7 d / 14 d | `ENGAGEMENT_PUSH_DAYS_KEPT`, `CAMPUS_TREND_WEEKS_KEPT` | sweep | yes |
 | 15 | Form answer files | 1-30 d per form (7 by default) | `FILE_RETENTION_*_DAYS` + `forms.fileRetentionDays` | sweep, per-form | yes |
 | 16 | Unsent form uploads | 1 d | `FORM_FILE_UPLOAD_WINDOW_DAYS` | sweep | implicit |
 | 17 | Uncited form-item images | 24 h | `UNCITED_IMAGE_GRACE_HOURS` | sweep | register |
 | 18 | Form answers | none fixed | - | - | yes ("aucune durée") |
 | 19 | Booking answers and files | 1-30 d per space after the slot | `booking_spaces.retentionDays` | sweep, per-space | yes |
-| 20 | Bookings and booking blocks | 1 year after the slot | `BOOKING_MAX_AGE` | sweep | yes |
+| 20 | Bookings and booking blocks | 1 year after the slot | **SETTING since 2026-12-31** (`retentionBookingDays`) | stamp | yes |
 | 21 | Birthday change window / notice | 30 d / up to 300 d | `BIRTHDAY_CHANGE_WINDOW_DAYS`, `BIRTHDAY_NOTICE_EVERY_DAYS` | sweep | yes |
 | 22 | Guest payment hold | 30 min | `PENDING_PAYMENT_HOLD_SECONDS` | sweep | yes |
 | 23 | Queued MLS messages, sent-frame receipts | 90 d (deleted on delivery before) | `RETENTION_WINDOW_MS` (chat-delivery `retention.constants.ts`) | sweep | yes |
@@ -274,5 +294,5 @@ service's in-memory rooms) are not retention of user data and are left out.
 setting read there would apply a lowered value to everything already stored, against the owner's
 rule. Each needs its expiry stamped at creation first (a column per table, or an entry field), as the
 four above have. That is the follow-up, planned in
-[backlog.d](backlog.d/media-retention-reclaim-and-legacy.md#p2---the-retention-durations-a-sweep-applies-are-not-yet-admin-settings); the infrastructure ones (backups,
+[backlog.d](backlog.d/media-retention-reclaim-and-legacy.md#p2---read-the-media-tombstone-setting-on-dev); the infrastructure ones (backups,
 TTLs of seconds or hours) are listed there with the reason each may stay a constant.

@@ -485,17 +485,7 @@ export function buildCutReference({ tag, log }) {
  * difference against the baselines; DELETE the entry in the pull request that adds the drop migration (empty
  * between two unmap-then-drop pairs).
  */
-export const RETIRED_COLUMNS = [
-  // spaces.openedAt: unmapped by WP-R5 stage one, its DROP COLUMN is a held migration a release later.
-  { table: 'spaces', column: 'openedAt', type: 'timestamp with time zone DEFAULT now() NOT NULL' },
-  // dm_group_members.role: unmapped from the group-member entity, its DROP COLUMN (and the enum type) is a held migration a release later.
-  {
-    table: 'dm_group_members',
-    column: 'role',
-    type: "public.dm_group_members_role_enum DEFAULT 'member'::public.dm_group_members_role_enum NOT NULL",
-    enumType: { name: 'dm_group_members_role_enum', values: ['admin', 'member'] },
-  },
-];
+export const RETIRED_COLUMNS = [];
 
 /**
  * THE WHOLE CHAIN AS IT STANDS TODAY, over HEAD's entities: the files the baselines replace (read from

@@ -396,7 +396,11 @@ describe('iOS: every App Group resolver answers the store, never the container r
     expect(rustStems).toContain('seen_posts=mirror=removed');
     expect(rustStems).toContain('graine_seeds=solecopy=kept');
     expect(rustStems).toContain('push_secret=mirror=removed');
-    expect(rustPrefixes).toEqual(['assologo_=mirror=kept', 'avatar_=mirror=kept']);
+    expect(rustPrefixes).toEqual([
+      'assologo_=mirror=kept',
+      'avatar_=mirror=kept',
+      'sealedgroup_=mirror=removed',
+    ]);
     expect(
       table(
         shareSwift,

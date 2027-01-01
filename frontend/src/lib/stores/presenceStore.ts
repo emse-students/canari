@@ -1,15 +1,16 @@
 import { get, writable } from 'svelte/store';
-import { serverPresencePost } from '$lib/stores/appVersionCheck.svelte';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { gatewayUrl } from '$lib/utils/apiUrl';
 import { createPausableInterval } from '$lib/utils/backgroundPausableInterval';
+import { PRESENCE_IDS_PER_WATCH_FRAME, registerPresenceSink } from './presenceSink';
 import { Log } from '$lib/utils/Log';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { isSessionEnded } from '$lib/utils/tokenVerdict';
 
 /**
  * Svelte store mapping each watched user ID to a boolean indicating whether
- * that user is currently online. Updated every 10 seconds by the polling loop.
+ * that user is currently online. Updated every 10 seconds by the polling loop, or by the gateway's
+ * push when it says it pushes (see `presencePush.ts`).
  */
 export const presenceMap = writable<Record<string, boolean>>({});
 const peerIdsToPoll = new Set<string>();
@@ -112,8 +113,9 @@ export function watchUsers(userIds: string[]) {
     watchHolds.set(id, (watchHolds.get(id) ?? 0) + 1);
   });
   if (!_destroyInterval) {
-    _destroyInterval = createPausableInterval(checkPresenceNow, 10_000);
+    _destroyInterval = createPausableInterval(presenceTick, 10_000);
   }
+  if (pushProven) scheduleWatch();
 }
 
 /**
@@ -180,11 +182,6 @@ export function presenceChunks(ids: readonly string[]): string[][] {
   return chunks;
 }
 
-/** Whether the legacy route has been announced this session: one line, never one per poll. */
-let legacyRouteAnnounced = false;
-/** Whether the current wait for `/api/version` has been announced: one line per wait. */
-let unknownRouteAnnounced = false;
-
 /**
  * Asks the gateway about `ids` and returns its map, or `null` when it gave no usable answer (each
  * cause logged here, where it is known).
@@ -192,18 +189,11 @@ let unknownRouteAnnounced = false;
  * THE IDS GO IN A POST BODY, never in the URL (2026-10-28): a query string is written to every
  * proxy's access log, which put the id of everybody a member watches in logs of a host this project
  * does not own, tripped a log scanner with its length, and outgrows a proxy's header buffer for a
- * long watchlist. `legacyGet` is the route of an estate whose gateway predates the POST (its
- * `/api/version` says `presencePost` is not served - a store build reaches phones before production
- * deploys); it goes when every estate serves the POST ([legacy-compatibility](docs/wiki/legacy-compatibility.md)).
+ * long watchlist.
  */
-async function fetchPresence(
-  ids: string[],
-  legacyGet: boolean
-): Promise<Record<string, boolean> | null> {
+async function fetchPresence(ids: string[]): Promise<Record<string, boolean> | null> {
   const url = `${gatewayUrl()}/api/presence`;
-  const res = legacyGet
-    ? await apiFetch(`${url}?users=${ids.join(',')}`)
-    : await apiFetch(url, { method: 'POST', body: JSON.stringify({ users: ids }) });
+  const res = await apiFetch(url, { method: 'POST', body: JSON.stringify({ users: ids }) });
   if (!res.ok) {
     if (res.status !== 401) console.warn(`Presence request failed with status ${res.status}.`);
     return null;
@@ -218,50 +208,15 @@ async function fetchPresence(
 
 async function pollPresence(): Promise<void> {
   const asked = Array.from(peerIdsToPoll);
-  const postServed = serverPresencePost();
-  if (postServed === null) {
-    // Not known is not "no": guessing the legacy route would put the ids back in a URL, and guessing
-    // the POST would be answered 405 by an older gateway. The next tick asks again.
-    if (!unknownRouteAnnounced) {
-      unknownRouteAnnounced = true;
-      Log.d('presence', `${asked.length} watched user(s) not asked: /api/version has not answered`);
-    }
-    return;
-  }
-  unknownRouteAnnounced = false;
-  if (!postServed && !legacyRouteAnnounced) {
-    legacyRouteAnnounced = true;
-    Log.d('presence', 'this estate predates POST /api/presence - asking with the legacy GET');
-  }
   try {
     const data: Record<string, boolean> = {};
-    // ONE request on the legacy route, as before it; up to the cap per request on the POST. Any
-    // request that gives no usable answer leaves the whole map as it was.
-    for (const ids of postServed ? presenceChunks(asked) : [asked]) {
-      const answer = await fetchPresence(ids, !postServed);
+    // Up to the cap per request. Any request that gives no usable answer leaves the whole map as it was.
+    for (const ids of presenceChunks(asked)) {
+      const answer = await fetchPresence(ids);
       if (answer === null) return;
       Object.assign(data, answer);
     }
-    // Only replace the map object when at least one value actually changed,
-    // preventing cascading re-renders on every poll when statuses are stable.
-    let cameOnline: string[] = [];
-    let hidden: string[] = [];
-    presenceMap.update((prev) => {
-      // An offline -> online EDGE, not the level: a user already known to be online says nothing
-      // new, and a user we have never seen before is not "back" either.
-      cameOnline = Object.keys(data).filter((k) => data[k] === true && prev[k] === false);
-      // An asked id ABSENT from a 200 is one this account may not see (WP-PRESENCE: only people
-      // sharing a conversation or a community with them). Its last value is dropped, so a person
-      // who stopped sharing anything does not keep a dot frozen at what it last was.
-      hidden = asked.filter((k) => !(k in data) && k in prev);
-      const hasChange = hidden.length > 0 || Object.keys(data).some((k) => prev[k] !== data[k]);
-      if (!hasChange) return prev;
-      const next = { ...prev, ...data };
-      for (const k of hidden) delete next[k];
-      return next;
-    });
-    if (hidden.length > 0) Log.d('presence', `${hidden.length} watched user(s) no longer visible`);
-    if (cameOnline.length > 0) notifyCameOnline(cameOnline);
+    applyAnswer(data, asked);
   } catch (err) {
     // A request that got no answer is the link being down, which the connectivity store already
     // says once; the map simply stays as it was until the next poll (1.6.8 logs, 2026-11-09: an
@@ -276,6 +231,214 @@ async function pollPresence(): Promise<void> {
       console.error('Failed to fetch presence', err);
     }
   }
+}
+
+/**
+ * Merges one answer about `asked` into {@link presenceMap}: the HTTP poll's answer and a push
+ * snapshot's are the same thing and take this one path.
+ *
+ * Only replaces the map object when at least one value actually changed, preventing cascading
+ * re-renders when statuses are stable.
+ */
+function applyAnswer(data: Record<string, boolean>, asked: readonly string[]): void {
+  let cameOnline: string[] = [];
+  let hidden: string[] = [];
+  presenceMap.update((prev) => {
+    // An offline -> online EDGE, not the level: a user already known to be online says nothing
+    // new, and a user we have never seen before is not "back" either.
+    cameOnline = Object.keys(data).filter((k) => data[k] === true && prev[k] === false);
+    // An asked id ABSENT from a 200 is one this account may not see (WP-PRESENCE: only people
+    // sharing a conversation or a community with them). Its last value is dropped, so a person
+    // who stopped sharing anything does not keep a dot frozen at what it last was.
+    hidden = asked.filter((k) => !(k in data) && k in prev);
+    const hasChange = hidden.length > 0 || Object.keys(data).some((k) => prev[k] !== data[k]);
+    if (!hasChange) return prev;
+    // Built with fromEntries (define semantics), never by writing a server-supplied id as a
+    // property key: an id like "__proto__" must stay data (CodeQL js/remote-property-injection).
+    const hiddenIds = new Set(hidden);
+    return Object.fromEntries(
+      Object.entries({ ...prev, ...data }).filter(([k]) => !hiddenIds.has(k))
+    );
+  });
+  if (hidden.length > 0) Log.d('presence', `${hidden.length} watched user(s) no longer visible`);
+  if (cameOnline.length > 0) notifyCameOnline(cameOnline);
+}
+
+// ---------------------------------------------------------------------------------------------
+// PUSH (2026-12-29, docs/wiki/services/chat-gateway-presence.md): the gateway tells an open socket
+// when a watched user goes online or offline. The 10 s HTTP poll stays for every gateway that does
+// not say it pushes (its hello carries the capability), and runs again the moment push fails.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Ticks (of the 10 s interval) between two re-sent watches while push is proven. A TTL expiry (a
+ * process that died) is no edge, and a watch re-checks the audience, so the watch itself is the
+ * reconciliation: a count of ticks, not a second timer.
+ */
+export const PUSH_RESYNC_TICKS = 6;
+
+/** What the store needs of the socket that said it pushes. */
+interface PresencePushPort {
+  /** Sends one frame; `false` (or a rejection) when the socket cannot carry it. */
+  send(frame: string): boolean | Promise<boolean>;
+}
+
+let pushPort: PresencePushPort | null = null;
+/** True once a snapshot answered `ok` on the CURRENT socket: only then are edges trusted. */
+let pushProven = false;
+/**
+ * The stamp (`at`, the gateway's Redis clock) of the last edge applied per user on the CURRENT
+ * socket: an edge older than it is a late arrival of a fact already overtaken (an offline edge
+ * published after the user came back) and is ignored. Cleared with the socket.
+ */
+const lastEdgeAt = new Map<string, number>();
+let ticksSinceWatch = 0;
+let watchScheduled = false;
+let oversizeAnnounced = false;
+
+/** Whether the gateway has proved it pushes on the current socket. */
+export function presencePushProven(): boolean {
+  return pushProven;
+}
+
+/**
+ * The gateway's hello arrived: this socket pushes. Sends the watchlist at once; the first `ok`
+ * snapshot is the proof, and until then the poll keeps running.
+ */
+export function attachPresencePush(port: PresencePushPort): void {
+  Log.d('presence', 'the gateway pushes presence on this socket - watching over it');
+  pushPort = port;
+  pushProven = false;
+  lastEdgeAt.clear();
+  ticksSinceWatch = 0;
+  void sendWatch();
+}
+
+/** Push failed or the socket went: back to the poll, with the reason on the line. */
+export function detachPresencePush(reason: string): void {
+  if (!pushPort) return;
+  Log.d('presence', `push detached (${reason}) - polling again`);
+  pushPort = null;
+  pushProven = false;
+  lastEdgeAt.clear();
+}
+
+/**
+ * Sends the whole watchlist: the first frame replaces the gateway's set, the rest add to it.
+ * Resolves `false` when nothing was sent (no port, an oversized list, a socket that refused) -
+ * the caller then asks over HTTP.
+ */
+async function sendWatch(): Promise<boolean> {
+  const port = pushPort;
+  if (!port) return false;
+  const ids = Array.from(peerIdsToPoll);
+  if (ids.length === 0) return true;
+  if (ids.length > PRESENCE_IDS_PER_REQUEST) {
+    // The gateway's watch cap is the poll's: past it the poll answers, as before.
+    if (!oversizeAnnounced) {
+      oversizeAnnounced = true;
+      Log.d('presence', `${ids.length} watched users exceed the push cap - polling`);
+    }
+    return false;
+  }
+  ticksSinceWatch = 0;
+  try {
+    for (let at = 0; at < ids.length; at += PRESENCE_IDS_PER_WATCH_FRAME) {
+      const users = ids.slice(at, at + PRESENCE_IDS_PER_WATCH_FRAME);
+      const frame = JSON.stringify(
+        at === 0 ? { type: 'presence.watch', users } : { type: 'presence.watch', users, add: true }
+      );
+      if (!(await port.send(frame))) {
+        detachPresencePush('the socket would not carry the watch');
+        return false;
+      }
+    }
+    return true;
+  } catch (err) {
+    detachPresencePush(`the watch was not sent: ${String(err)}`);
+    return false;
+  }
+}
+
+/** A watchlist that grew while push is proven is sent once per burst, not once per id. */
+function scheduleWatch(): void {
+  if (watchScheduled) return;
+  watchScheduled = true;
+  queueMicrotask(() => {
+    watchScheduled = false;
+    void sendWatch();
+  });
+}
+
+/**
+ * The interval's body. With push proven it only re-sends the watch every {@link PUSH_RESYNC_TICKS}
+ * ticks; otherwise it polls over HTTP (and, with a port but no proof yet, also watches, so the
+ * proof can arrive).
+ */
+async function presenceTick(): Promise<void> {
+  if (pushPort && pushProven) {
+    ticksSinceWatch += 1;
+    if (ticksSinceWatch < PUSH_RESYNC_TICKS) return;
+    if (await sendWatch()) return;
+  } else if (pushPort) {
+    void sendWatch();
+  }
+  return checkPresenceNow();
+}
+
+/**
+ * A `presence.snapshot`: the gateway's answer to a watch. `ok: false` means it could not establish
+ * the audience or read Redis - this tick is asked over HTTP, nothing is trusted from it.
+ */
+export function applyPresenceSnapshot(snapshot: {
+  ok: boolean;
+  asked: string[];
+  users: Record<string, boolean>;
+}): void {
+  if (!pushPort) {
+    // A snapshot from a socket this store detached from proves nothing about the current one.
+    Log.d('presence', 'a snapshot arrived with no push attached - ignored');
+    return;
+  }
+  if (!snapshot.ok) {
+    Log.d('presence', 'the gateway could not answer the watch - asking over HTTP');
+    void checkPresenceNow();
+    return;
+  }
+  if (!pushProven) Log.d('presence', 'push proven by the first snapshot');
+  pushProven = true;
+  // A SNAPSHOT IS A NEWER READING THAN ANY STAMP KEPT: the gateway's Redis clock may have stepped
+  // back (a failover), and an edge stamped below the kept one would then be ignored for good. The
+  // ordering only has to hold between two edges that arrive after the same snapshot.
+  lastEdgeAt.clear();
+  applyAnswer(
+    snapshot.users,
+    snapshot.asked.filter((id) => peerIdsToPoll.has(id))
+  );
+}
+
+/**
+ * A `presence.edge`: one watched user went online or offline. Trusted only once push is PROVEN on
+ * this socket (an `ok` snapshot), as {@link pushProven} says: before it the poll is the truth.
+ * Ignored for an id nobody watches, and for an edge `at` older than the last one applied to that
+ * user - the ordering is decided by the gateway's stamp, never by arrival order. An edge without a
+ * stamp (an older gateway) is applied as it arrives.
+ */
+export function applyPresenceEdge(userId: string, online: boolean, at?: number): void {
+  if (!pushPort || !pushProven) {
+    Log.d('presence', 'an edge arrived before push was proven - ignored, the poll answers');
+    return;
+  }
+  if (!peerIdsToPoll.has(userId)) return;
+  if (at !== undefined) {
+    const last = lastEdgeAt.get(userId);
+    if (last !== undefined && at < last) {
+      Log.d('presence', `a stale edge (at ${at} < ${last}) was ignored - a newer one was applied`);
+      return;
+    }
+    lastEdgeAt.set(userId, at);
+  }
+  applyAnswer({ [userId]: online }, [userId]);
 }
 
 /** Isolated per listener: one throwing subscriber must not swallow the notification for the rest. */
@@ -295,11 +458,24 @@ export function resetPresenceForTests(): void {
   watchHolds.clear();
   cameOnlineListeners.clear();
   inFlight = null;
-  legacyRouteAnnounced = false;
-  unknownRouteAnnounced = false;
+  pushPort = null;
+  pushProven = false;
+  lastEdgeAt.clear();
+  ticksSinceWatch = 0;
+  watchScheduled = false;
+  oversizeAnnounced = false;
   presenceMap.set({});
   if (_destroyInterval) {
     _destroyInterval();
     _destroyInterval = null;
   }
 }
+
+// The page's store is the receiver of the gateway's push frames (see presenceSink.ts: the service
+// runs in a worker that must not import this module).
+registerPresenceSink({
+  attach: attachPresencePush,
+  detach: detachPresencePush,
+  applySnapshot: applyPresenceSnapshot,
+  applyEdge: applyPresenceEdge,
+});

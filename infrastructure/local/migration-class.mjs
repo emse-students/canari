@@ -144,7 +144,13 @@ const ALLOWED = [
   // writes and rewrites nothing now. DROP TRIGGER IF EXISTS is the re-create idiom, ONE name on ONE table.
   [/^CREATE OR REPLACE FUNCTION [A-Za-z_][A-Za-z0-9_]*\(\) RETURNS trigger LANGUAGE plpgsql AS \$\$$/i, 'CREATE OR REPLACE FUNCTION (trigger)'],
   [/^DROP TRIGGER IF EXISTS [A-Za-z_][A-Za-z0-9_]* ON [A-Za-z_][A-Za-z0-9_]*$/i, 'DROP TRIGGER IF EXISTS'],
-  [/^CREATE TRIGGER [A-Za-z_][A-Za-z0-9_]* BEFORE INSERT ON [A-Za-z_][A-Za-z0-9_]* FOR EACH ROW EXECUTE FUNCTION [A-Za-z_][A-Za-z0-9_]*\(\)$/i, 'CREATE TRIGGER'],
+  // BEFORE INSERT, or BEFORE UPDATE OF <one column>, each with an optional WHEN of plain comparisons (no
+  // parenthesis inside, so no function call): it stamps the row being written and nothing else, the body being
+  // held to that by the data-changing-word check in classify().
+  [
+    /^CREATE TRIGGER [A-Za-z_][A-Za-z0-9_]* BEFORE (?:INSERT|UPDATE OF (?:[A-Za-z_][A-Za-z0-9_]*|"[A-Za-z_][A-Za-z0-9_]*")) ON [A-Za-z_][A-Za-z0-9_]* FOR EACH ROW (?:WHEN \([A-Za-z0-9_."' <>=!]*\) )?EXECUTE FUNCTION [A-Za-z_][A-Za-z0-9_]*\(\)$/i,
+    'CREATE TRIGGER',
+  ],
   [
     /^ALTER TABLE (IF EXISTS )?(ONLY )?\S+ ADD COLUMN IF NOT EXISTS /i,
     'ADD COLUMN IF NOT EXISTS',

@@ -14,6 +14,408 @@ folded under its version by the stable release that ships it.
 
 ## [Unreleased]
 
+## [1.12.5] - 2026-12-31
+
+### Changed - the admin platform redesign entry is trimmed to its last reading and one waiting switch
+
+Everything buildable of the hub is shipped; what remains is a visual look and the `call_relay` switch, which is not yet final in production ([admin-platform-redesign](docs/wiki/frontend/admin-platform-redesign.md)).
+
+### Fixed - the admin usage page shows a range for every people count, not a false exact figure
+
+The 30-day active figure (a HyperLogLog union, about 1% error, deleted accounts included) could read higher than the exact account total. Every HyperLogLog figure now shows a range of about two standard errors with a muted explanation ([usage-dashboard](docs/wiki/usage-dashboard.md)).
+
+### Fixed - the image scan no longer fails on two new sqlite-libs advisories in adminer
+
+CVE-2026-154739 and CVE-2026-154740 (fixed in Alpine 3.54.1-r2, in no upstream adminer image yet) are allowlisted on the pinned digest only, and retire when the pin is rebuilt ([cicd](docs/wiki/cicd.md#container-images-are-scanned-2026-10-23)).
+
+### Fixed - Android: a notification the system refused on the first live post is retried from memory
+
+When the system server threw while posting a freshly decrypted message, the banner was lost. The decrypted line is now kept in memory only (never on disk) for at most 3 retries by the existing replay job; the message always stays in its conversation ([chat-delivery-push-client](docs/wiki/services/chat-delivery-push-client.md#a-replayed-frame-whose-post-the-system-refused-keeps-its-decrypted-line-in-memory-2026-12-28)).
+
+### Fixed - Android: a notification the system refuses to post is retried up to 3 times from memory
+
+When the system server threw while a held message was turned into a notification, the notification was lost. The decrypted line is now kept in memory only (never on disk) and the post retried at most 3 times, without decrypting again ([chat-delivery-push-client](docs/wiki/services/chat-delivery-push-client.md#a-replayed-frame-whose-post-the-system-refused-keeps-its-decrypted-line-in-memory-2026-12-28)).
+
+### Changed - the turn's draw-hold reports ride the message port (built, awaiting its Mi 9T measurement)
+
+`canariTurn` is now `canariBridge.postMessage` from the scripts the shell runs, the last `addJavascriptInterface` of the page bridges; a `CANARI_TURN_LEGACY=1` build keeps the old path so both medians are read on one phone ([mobile](docs/wiki/frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25), [acceptance](docs/wiki/frontend/screen-orientation.md#a-turn-shows-no-stale-frame-2026-11-15)).
+
+### Changed - the Android wake-session bridge answers over the origin-checked message port
+
+`canariWakes.begin` and `proven` are now Promise requests on the same port as the other bridges, and the push registration awaits the begin before it is sent; one more `addJavascriptInterface` is gone ([mobile](docs/wiki/frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25)).
+
+### Added - an anonymous form's answer is copied to its sender, in "Mes notes"
+
+After you answer an anonymous form, a copy of your answer is posted into your own conversation with yourself (end to end encrypted, sealed on the device until then) and drawn back under "Vous avez déjà répondu"; the server still keeps no link between you and your answer. The form definition's size limits are tighter (110 questions, 55 options, 55 grid rows), and a guard test fails when a shop, association or form screen shows a technical id. See [anonymous answer copy](docs/wiki/frontend/modules/forms-anonymous-answer-copy.md) and [request-body-ceiling](docs/wiki/infrastructure/request-body-ceiling.md).
+
+### Fixed - AssociationsService no longer injects two dependencies it never used
+
+Removed the unused product repository and user-tag service from its constructor (and every spec that built it positionally), clearing two `no-unused-private-class-members` lint warnings. See [durable-rules](docs/wiki/durable-rules.md).
+
+### Fixed - the dependency audit no longer fails every pull request
+
+Four advisories published on 2026-12-30 (glob, js-yaml, ws) failed the audit of every pull request. The overrides move to `glob` 15, `js-yaml` 4.3.3 and, in the frontend, `ws` 8.23.2 ([cicd](docs/wiki/cicd.md#the-audit-blocks-on-what-we-ship-2026-11-17)).
+
+### Changed - the auth_request gate credits a Rust handler only for a real CALL of its idiom
+
+The coverage gate now matches the Rust authorization idioms as calls on a string-blanked skeleton (a mention in a message or `unredeemed` credits nothing), reads only production declarations and refuses an ambiguous duplicate handler name. See [the gate](.github/scripts/tests/auth-request-coverage.test.mjs).
+
+### Fixed - MiConnect's blueprint apply deletes the unused Docker connection that failed its monitor every few minutes
+
+The release's apply now removes any Docker service connection no outpost uses (the leftover of the mounted socket), so the worker's only error line goes away at the next stable ([authentik-blueprints](docs/wiki/infrastructure/authentik-blueprints.md)).
+
+### Added - an avatar refused while the session holds no token is retried once, signed, when a token is adopted
+
+Client half of the avatar phase 2: cold-start faces no longer stay initials once the first refresh answers ([sessions](docs/wiki/sessions.md#the-avatar-token)).
+
+### Fixed - the blueprint apply survives a Postgres deadlock with the authentik worker
+
+The worker owns the other half of the lock order on the task rows a delete cascades into, so Postgres could abort the apply; it is now re-run once on a typed `DeadlockDetected` (WARN), a second deadlock fails loudly, and the CI rig waits for the worker to settle before deleting its fixtures ([authentik-blueprints](docs/wiki/infrastructure/authentik-blueprints.md)).
+
+### Fixed - Calendar: the month grid fits its column at 1280px
+
+The month grid had a pixel floor of seven cells and scrolled sideways under it, so at 1280px in the desktop layout the Sunday column was cut off and a scrollbar showed. It now takes the width it is given (seven `minmax(0, 1fr)` columns, content clipped), in light and dark alike ([calendar](docs/wiki/frontend/modules/calendar.md)).
+
+### Fixed - the call-service curve25519-dalek 4.1.3 audit ignore is retired
+
+webrtc 0.17.5 no longer pulls curve25519-dalek 4.1.3, so the RUSTSEC-2026-0620 ignore in call-service was dead and failed the retirement check; it is deleted ([cicd](docs/wiki/cicd.md#the-audit-blocks-on-what-we-ship-2026-11-17)).
+
+### Changed - the call socket takes the single-use ticket too
+
+`/api/call` now redeems a single-use ticket (`sock: "call"`) instead of the account's access token in its URL, so no socket carries a query credential any more; the query token stays as the fallback until the floor covers it ([socket-ticket](docs/wiki/services/socket-ticket.md)).
+
+### Added - CanaQuiz: the open answer question
+
+A quiz can now ask every player for a free answer of up to 250 characters; the host's screen shows each one as a card and the host hides any of them with one tap. It scores no points, and hidden answers stay out of the results ([canaquiz](docs/wiki/frontend/modules/canaquiz-open-answer.md)).
+
+### Added - CanaQuiz: pin on an image, drop a pin, brainstorm, and a load tool
+
+Three more question types. A pin question asks players to tap the right area of a picture (a circle the author draws; closer and faster earns more), a drop-a-pin question shows everyone's pins together, and a brainstorm runs in three steps led by the host: everyone sends up to 5 ideas, the host fixes the groups the server made, everyone votes, and the authors of the 3 most voted groups earn points. A load tool for dev measures how many players a game holds ([pin and brainstorm](docs/wiki/frontend/modules/canaquiz-pin-brainstorm.md)).
+
+### Added - CanaQuiz: an image on a question and on each answer
+
+An author can now attach a picture to any question or slide of a quiz, and one picture to each answer of a multiple choice or a poll (the answer's text stays its description). Players see them during the game, on the projected screen and on the phone of a phones-only game. They are stored like a post photo, belong to their author, and are deleted with the quiz or with the author's account ([canaquiz](docs/wiki/frontend/modules/canaquiz-images.md)).
+
+### Added - CanaQuiz: the scale question
+
+A quiz can now ask players to pick a value on a scale (1 to 5 by default, up to 0 to 10, with a word under each end, or the 0 to 10 recommendation variant). The screen shows how the answers spread and their average, and the net promoter score for the recommendation variant; it scores no points ([canaquiz](docs/wiki/frontend/modules/canaquiz-scale.md)).
+
+### Added - a post with a picture or video AND files now appears in CanaReels
+
+The page shows the pictures and videos full screen and one chip per file under the caption, opened as on the feed card ([reels](docs/wiki/services/reels.md)).
+
+### Fixed - a long catch-up no longer pays one request per old frame, and no longer loses its acks or read marks
+
+A device re-joining a conversation re-read the withheld windows for every past-epoch frame (about 80% of a 378 s drain), named a frame read twice "past epoch", forgot its own read marks after a repair, re-ran the reconcile proof for every lost frame, lost the acknowledgement of frames whose checkpoint had landed when the tab closed, and printed a line per frame for it all. See [durable rules, routing and cleanup](docs/wiki/durable-rules-mls-routing-cleanup.md) and [state writes](docs/wiki/durable-rules-mls-state-writes.md). Reserving room for the new acknowledgement ledger lowers the seen ledgers' byte budget by 60 kB: a profile already at its old budget drops its least recently used seen ledgers once, at the first checkpoint after the upgrade (a dropped ledger costs a re-check, never a message).
+
+### Fixed - the sealed copies of group and salon names are removed at every sign-out, even if the app is killed
+
+`channel_names.json` was removed by a fire-and-forget call from the WebView, so a killed app or a failed call left the owner's own names on disk. Rust's own sign-out (`end_push_registration`) now removes it, the sign-out awaits the WebView's removal, and the table declares it `Removed` instead of `Kept` ([page](docs/wiki/protocols/sealed-names-slice-e2-cd.md)).
+
+### Added - the composition of a built chunk is a command
+
+`bun tools/chunk-composition/composition.mjs <built client dir> --limit <kB>` prints what the biggest chunks hold by source size and fails over a limit, so the shared-chunk split can be measured the same way every time ([build-warnings](docs/wiki/build-warnings.md#chunk-size)).
+
+### Fixed - the 1.12.4 log lines that were noise or said too little
+
+A reel swiped past while a video's `resume()` was in flight no longer logs a SILENT video, an opaque-black backdrop run is warned once per session and named apart from blank reads, a failed mail socket names its OS error class (new native builds only; older ones still log the redacted line), and a condemned stuck read logs how fast its re-send answered; the device-key alert and the callback-id warning are explained, not changed ([the logs](docs/wiki/frontend/mobile.md#the-1124-logs-owner-android-ios-and-web-2026-12-25-to-31)).
+
+### Changed - the VSS entry is closed, the KeyPackage filter flips first, voice transcription is compiled into the alpha
+
+A pending invitation for a device holding only an old KeyPackage now says the device must reconnect instead of "a reason this build cannot judge" ([sequence](docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md#the-flip-sequence-owner-2026-12-30-and-the-first-census-reading)). The "Transcrire" action ships in the alpha for its readings ([entry](docs/wiki/backlog.d/voice-note-transcription-on-device.md)).
+
+### Added - one home for the communication material
+
+A `communication/` folder holds the campus screen, the A4 poster and the alumni kit with their sources, and a wiki page indexes every communication asset in the repository ([communication](docs/wiki/communication.md)).
+
+### Added - a community can be renamed by its administrators, and the heal re-seals a name left behind
+
+The community settings gain a "Renommer" form (a full-screen page on a phone) that writes the sealed name in the same gesture; the server accepts a mirrored record over an authored one only when the authored one is behind the plaintext revision ([heal](docs/wiki/protocols/sealed-names-mirrored-heal.md), [writers](docs/wiki/protocols/sealed-names-slice-e1-writers.md)).
+
+### Added - the desktop app's download line on the web, and signing for its builds
+
+The web app (wide, on a computer) can offer the Windows, Mac or Linux client in the Menu and in Settings, held OFF until the updater is read. The macOS build is signed and notarized, and the Windows setup signed through SignPath Foundation, as soon as their secrets exist (a warning names each missing one) ([desktop-app](docs/wiki/desktop-app.md#signing)).
+
+### Fixed - the desktop preflight test-signs with the updater key, so a wrong password fails in seconds
+
+The first desktop build (1.12.5-alpha.2) failed on all three legs at signing: "Wrong password for that key", found only after the compile. The preflight now signs a throwaway file ([desktop-app](docs/wiki/desktop-app.md#updates)).
+
+### Added - the desktop app updates itself from the stable release, once its signing key exists
+
+Desktop builds now create signed update files, a stable publishes the `latest.json` manifest after its installers, and the app downloads a verified update and offers it from the tray ([desktop-app](docs/wiki/desktop-app.md#updates)). Desktop builds fail, naming the missing half, until the updater key pair is set.
+
+### Fixed - the Windows app opened on "cannot reach Canari from this network"
+
+The desktop window was served from `http://localhost:1421`, an origin no server accepts; it now loads from Tauri's own origin, the dev sign-in accepts it, and a test keeps the three in step ([desktop-app](docs/wiki/desktop-app.md#the-window-origin)).
+
+### Added - a generated bench seat for the dev readings (a BDE seat and a weekly event for a signed-in test account)
+
+`bun tools/dev-seed/bench.ts <subject>` seats a dev account in the fictional BDE and files a validated weekly event, so the occurrence editor, the mute dialog and the republish dialog can be read on dev ([dev-environment](docs/wiki/infrastructure/dev-bench-seats.md)).
+
+### Removed - the accusing wording of a reasonless `DEVICE_REVOKED` refusal
+
+The client no longer blames "a server older than the reason" (migration 040 has served production since 2026-10-27); an unexplained `DEVICE_REVOKED` is still read as the owner's revocation, with a neutral line ([legacy-compatibility](docs/wiki/legacy-compatibility.md#2026-12-31---the-accusing-wording-of-a-device_revoked-refusal-with-no-reason-removed)).
+
+### Fixed - the directory's promo menu no longer offers years that have not started
+
+A promo is the year of entry, so the menu stopped at 2030 for nothing: it now ends at the current year, through the same helper as the pricing picker (`lastPromoYear`), which also sets the year a new cursus entry starts at.
+
+### Fixed - a heal refused for a rewritten conversation kind ends instead of repeating every minute
+
+The device keeps a calm notice and asks nobody ([design](docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md)).
+
+### Added - a conversation can say in its signed context whether it is a DM or a group (inert until its gate opens)
+
+Creation of a marked group and the read of the marker into the DM check are built; nothing changes until the gate flips ([design](docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md)).
+
+### Changed - the legacy `push_token.wakeCapable` column is dropped
+
+No server reads or writes the wake boolean since `1.12.4`; a held migration drops it, and no server older than `1.12.4` may serve after it ([legacy-compatibility](docs/wiki/legacy-compatibility.md)).
+
+### Fixed - an Alumni duplicate's owed top-ups are closed, not left live, when the account they move to is being erased
+
+The move and the target's own erasure now take one lock in social's transaction, and the move reads the erasure itself, so every ordering ends closed or live-correct ([account-erasure](docs/wiki/account-erasure.md)).
+
+### Added - an event filed with no connection is kept and sent when the network is back, once
+
+The device mints the event's id and the server claims it with the event (held migration 267), so a resend is one event and an event deleted meanwhile stays deleted ([offline](docs/wiki/offline.md)).
+
+### Added - the organiser and partners are told when a change of an event's spaces sends it back to validation
+
+An audience or reach edit, a governor change or a couple attached now tells the people the event belongs to, as a date move already did, under one new notice (`event_pending_spaces`, drawn from 1.12.6). The stage-two drop of `spaces."openedAt"` waits for the stable that carries stage one ([event-slice-validation](docs/wiki/event-slice-validation.md#44-as-built-wp-e-2026-12-28)).
+
+### Added - an event validated by only some campuses shows one line per slice
+
+The association agenda now reads "Validé : X - En attente : Y - Refusé : Z" under a pending or refused event and lists a partly published one ([reform 4.4](docs/wiki/event-slice-validation.md#44-as-built-wp-e-2026-12-28)).
+
+A slice's refusal reason is now read only by the organiser's and partners' members, the validators of the deciding governor and the platform admin; any other viewer keeps the name and verdict ([reform 4.3](docs/wiki/event-slice-validation.md#43-the-rest)).
+
+### Added - an event is validated per space slice, and a date move puts every decision back to pending
+
+The new table `association_calendar_event_decisions` carries one decision per governor of an event's spaces; existing validations and refusals are backfilled by a held migration (261), the agenda, the `.ics` feed, the queue and the validators' notices read the slices ([spaces-and-audiences-reform](docs/wiki/event-slice-validation.md#44-as-built-wp-e-2026-12-28)).
+
+### Changed - every push is a wake: the full push path, the sentence shim and `platform_config.push_mode` are removed
+
+A device that never declared a wake (a build under the `1.12.0` floor) is sent nothing, counted as `wake-undeclared` in `push_delivery_daily`; social-service sends no server-composed sentence; migration 056 (held) drops the inert `push_mode` column ([content-free-push](docs/wiki/protocols/content-free-push-2026-12.md#15-no-full-push-exists-any-more-owner-2026-12-27)).
+
+### Changed - every agenda read names its recurring-event mode
+
+The search, the post-link picker and the `/calendar/export` sheet no longer lean on the server's default (one row per series): each asks for sessions explicitly, and `occurrences` is now required by the two client reads, so the server default can change at the next floor ([legacy-compatibility](docs/wiki/legacy-compatibility.md)).
+
+### Changed - the client floor is `1.12.4`: every shim it retires is removed
+
+`GET /api/version` drops its constants (`push`, `oidcPkce`, `liveReplays`, `checkpointSkip`, `callAnswerUnlock`, `calls.groupMode`, six capabilities no client reads), the retired read-grants `comments` route, the per-role permissions read and the by-slug community read are gone, the sealed-state event always publishes, community links carry their name, and the native push arms that fell back to server wording are removed (compiled by CI only). The admission fix-forward reading passed on 2026-12-29 (no gate refusal, no `gate-%` row), so its entry is closed: the production reading of 2026-12-29 found no `[ADMISSION_GATE] REFUSED` line in the chat-delivery logs since the container started on 2026-12-28, no `gate-%` row in `uninvited_entries` since 2026-12-22 13:45:25Z, and `mls_group_info` written by refresh 489 and by commit 110 ([legacy-compatibility](docs/wiki/legacy-compatibility.md#entries-1124-retires-the-floor-raise-of-both-estates-2026-12-29), [decision](docs/wiki/decisions/2026-12-29/the-floor-is-raised-to-1-12-4.md)).
+
+### Changed - the forms backlog entry is trimmed to what is left
+
+Every forms gap (seats, early bird, instalments, one-year answer retention) is built; the entry keeps only the shop, Lydia cashier and anonymous-copy items. See [seats and instalments](docs/wiki/frontend/modules/forms-seats-earlybird-instalments.md).
+
+### Changed - the frontend hygiene backlog entry names only what still needs a reading
+
+The built storage and silent-catch work is summarised and closed; what stays open (derived_inert log, the two console lines, the held-frame retry, the history-state check, the WebKit request path, the app-log reading) each names its evidence ([entry](docs/wiki/backlog.d/browser-storage-and-frontend-hygiene.md)).
+
+### Changed - the dead `platform_config.group_calls_mode` column is no longer mapped by core-service
+
+Stage one of its removal: the entity, the default row and the dev seed stop naming it, so a later held migration can drop it ([backlog](docs/wiki/backlog.d/drop-group-calls-mode-column.md)).
+
+### Fixed - an unnamed group drawn before this device held it no longer says "Groupe" until a reload
+
+A group listed while its state was not on the device kept the generic title after a path that installed it without telling the page (a background join, an idempotent re-Welcome); the next draw now finds it held and reads its member tree, and a group joined in the background notes its tree ([chat-new-conversations](docs/wiki/frontend/modules/chat-new-conversations.md#unnamed-groups-no-name-stored-members-first-names-drawn)).
+
+### Changed - a group picture is now encrypted, so the server can no longer see it
+
+The device encrypts the picture and sends its key in the group's own message, dated and ordered like a rename; newcomers get it from the inviter, and pictures set by older apps stay readable ([sealed group pictures](docs/wiki/protocols/sealed-group-pictures.md)).
+
+### Changed - held drops: a redundant queue index and dead association objects; the group `role` mapping goes
+
+Held migrations chat-delivery `247` and social `264` drop the prefix index of `queued_message`, `associations."categoryId"`, `association_categories` and `association_logo_url_rewrites`; the group-member entity no longer maps `dm_group_members.role` (its drop follows a release later); no code names the legacy `association_push_mutes` table any more, ahead of its own drop ([backlog](docs/wiki/backlog.d/held-migrations-and-dead-schema.md)).
+
+### Added - Settings links to the encryption guide, and a `Keys differ` line names its inputs
+
+Settings > About has a "Comprendre le chiffrement" link to the plain-language guide, and the history state-key mismatch log now states both keys and the counts they were folded from, so the 1.8.3 "identical stores" mismatches can be explained ([history-reconciliation](docs/wiki/protocols/history-reconciliation.md#a-keys-differ-line-now-carries-the-inputs-of-both-keys-2026-12-29)).
+
+### Changed - the image pins entry is re-read and left with host-only items
+
+Every repository-side half was already built; the remaining items need the host, the school IT department or an owner-held file. See [the entry](docs/wiki/backlog.d/infrastructure-images-pins-and-dated-drift.md).
+
+### Changed - dead self-hosted test-runner leftovers removed
+
+`apt-install.sh`, the wasm build action and three comments no longer carry a branch for a self-hosted CI runner, which retired with the test boxes ([cicd](docs/wiki/cicd.md#self-hosted-runners-removed-2026-12-24)).
+
+### Fixed - an iPhone with Reduce Transparency on no longer draws the section backdrops
+
+The iOS shell now tells the page its Reduce Transparency option, which WebKit does not expose, and the backdrop and its translucent cards go away; `prefers-reduced-transparency` is honoured where the engine has it ([section-backdrops](docs/wiki/frontend/section-backdrops.md#reduce-transparency-on-ios)).
+
+### Changed - a cold start reads the key groups of all your communities in one request
+
+`GET /api/channels/workspaces/key-group-reads` carries the roster and the revocation listing of every community, asked by the first roster pass that runs; any removal is still confirmed on the live routes ([audit 3.10](docs/wiki/frontend/weak-network-audit-2026-11-10.md#310-built-2026-12-29---c5-the-key-group-reads-of-a-cold-boot-are-one-request)).
+
+### Added - the server filter and the typed refusal a marked conversation needs, built and inert
+
+A marked group never admits a KeyPackage without the marker type: the claim can pass such a package over and answer a typed `lacks_conversation_kind` (gate shut), and the client skips or refuses it with its own type instead of an openmls failure. An external join also reads its own publication once per settled round, not once per group ([key-package-pool-kind-filter](docs/wiki/protocols/key-package-pool-kind-filter.md)).
+
+### Changed - every shim that served only an app older than `1.12.4` is removed
+
+The `sig` agenda link, the PIN check and reset without intent or attempt, the OIDC callback without a PKCE verifier, the add-lock release without a token, the journal string `reason`, Minesweeper's `moves` array, `availability` in a space creation, the form fallbacks for old builds (guest fields alone, export words, the single pricing slice, declared questions), `my-scheduled`, `kind=reel` on `feed=all`, a baseless salon access rewrite and the client fallbacks for an older server are gone, with their tests. What a `1.12.4` client still reads waits for floor `1.12.5`; data at rest stays ([legacy-compatibility](docs/wiki/legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29), [decision](docs/wiki/decisions/2026-12-29/owner-drops-unsupported-app-paths.md)). The mail relay DNS entry is closed: the restarted replica resolves at boot and the 502 window did not recur.
+
+### Removed - the dead `platform_config.live_replays_mode` column and its CHECK are dropped (held migration 055)
+
+The retired live replays switch leaves the database, after the unmapping of the previous release ([live-replays](docs/wiki/live-replays.md#the-platform-switch-is-removed-2026-12-24)).
+
+### Fixed - an erased cashier's Lydia number is no longer forgotten before Lydia confirms its removal
+
+When an account is erased while Lydia has not confirmed the removal of its cashier number (a treasurer or seller), Canari now keeps the encrypted number without the person's name or account, asks Lydia again every day, deletes it on confirmation, and at the latest after 30 days (an error naming the association, so the number is removed in the Lydia console). Migration 260; the privacy policy and the register say so ([payments](docs/wiki/frontend/modules/payments.md#the-cashiers-enrolment-lot-3)).
+
+### Changed - the school mail entry holds readings only
+
+The reaction still counting in the server's unread number is kept on purpose (owner decision), noted on [mail-reactions](docs/wiki/mail-reactions.md#principles-and-refusals); what is left of the mail client backlog entry is phone, production and owner readings.
+
+### Changed - the mail relay's request-time name resolution is now asserted
+
+A test holds that nginx and the gateway resolve their upstream names at request time, and the open DNS entry is retargeted to `1.12.5` with the one production reading left ([report](docs/wiki/mail-client-transport.md#the-upstream-name-fails-to-resolve-for-minutes-after-a-deploy-2026-12-24-open)).
+
+### Changed - the chat page's wiring of a carried opening is tested by mounting it, not by reading its source
+
+A shared mounted `MainChatPage` harness replaces the last source-reading case of `followPendingChatOpening` ([testing-mounted-pages](docs/wiki/frontend/testing-mounted-pages.md)).
+
+### Changed - a group picture is pinned in media-service before its row is written
+
+A picture uploaded but not yet named by a group can no longer be reserved or deleted by the media reclaim: `setGroupImage` pins it first and releases the pin after the write, and an abandoned pin is released from the group rows ([reclaim protocol](docs/wiki/services/media-reclaim-and-erasure.md)).
+
+### Documentation - the Mi 9T readings of `1.12.5-alpha.2` and the web reading of the placeholder strength
+
+The quick-reply shade redraw, the deep-link claim and the process exit passed and are deleted; the `canariTurn` baseline, the wake proof (half), the placeholder strength, and the cold-tap timings are recorded; the log sent from the phone was read on dev and carries no message text, so its reading is deleted ([entry](docs/wiki/backlog.d/android-native-and-the-tauri-shell.md)).
+
+### Fixed - the MiConnect deploy recreates any service whose running image differs from its pin
+
+The deploy read only server and worker, so a pin moved on the `gate` (nginx 1.31.9 running, 1.31.11 pinned) never reached production. It now compares every service of the stack, recreates a differing one alone, and only warns about a differing database (never recreates it, never refuses) ([deploy](docs/wiki/infrastructure/authentik-release-deploy.md)).
+
+### Changed - the per-purpose MiGallery keys: the remaining steps are the lead's, in order
+
+The code and wiring for `MIGALLERY_AVATAR_API_KEY` and `MIGALLERY_PREVIEW_API_KEY` were already in; the entry now lists the exact steps left (create, store, deploy, read the boot log, remove the old key) ([entry](docs/wiki/backlog.d/avatars-and-media-credentials.md)).
+
+### Added - Minesweeper reads how the mouse moved, in observe-only mode
+
+A ranked win now carries a small summary of how the trusted mouse moved (hold time, press pressure, merged samples, path straightness, speed peak), and the server logs the tells a script leaves. The server never refuses or marks a win; the client springs the trap when the pointer contradicts itself (a pressed mouse that reports no pressure, instant holds, fractional positions on a 1:1 page): it collects the evidence before any rule is allowed to ([minesweeper](docs/wiki/frontend/modules/minesweeper.md#how-the-pointer-moved-2026-12-27)).
+
+### Fixed - the phone's foreground checkpoint no longer writes blind over what a background engine wrote
+
+`mls.bin` now carries a generation token: a checkpoint that carries no ratchet advance (a prekey mint, a forget, a structural change) is refused - typed, logged, answered by re-reading the file - when a background engine wrote the file since the app last read it. A same-epoch ratchet advance on BOTH sides cannot be merged and is only DETECTED: the persist that follows the re-read is reported at ERROR with the number of writes it never read, and its fix belongs to the hand-off gate. The two recovery retries that never ended (`peer-unresolved`, an unreadable device seat) are also counted from durable state and reported, counting only passes the server answered. See [the write token](docs/wiki/protocols/mls-state-write-token.md).
+
+### Changed - a named send runs on one database connection, with no gate and no `send_busy`
+
+The send's queries now run on the connection holding its message's lock, so a burst of sends can no longer deadlock the pool, whatever its size, and they take their connections from a pool of their own (a third of `DB_POOL_MAX`), never the main one; the `NamedSendGate`, `NAMED_SEND_QUEUE_TIMEOUT_MS` and the 503 `send_busy` are deleted ([sealed group pictures](docs/wiki/protocols/sealed-group-pictures.md)).
+
+### Changed - the offline avatar upload is recorded as not existing, with the rule for a future one
+
+The photo is chosen at MiGallery and the app has no upload to queue; the owed-writes entry and the offline audit row say so and fix the rule should one be built ([offline](docs/wiki/offline.md)).
+
+### Fixed - the GIF or image of a comment being written survives a killed app
+
+The picture attached to a comment is now kept on the device with its text draft, per post, and comes back at the next open ([offline](docs/wiki/offline.md)).
+
+### Added - a new conversation with a contact on an old build says so instead of failing generically
+
+When every KeyPackage of the contact predates the conversation-kind capability, the creation now answers "your contact must update Canari" and keeps nothing ([design](docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md)).
+
+### Fixed - opening a post no longer crashes the page (`effect_update_depth_exceeded`)
+
+The post page's effect called `markPostRead`, which reads and writes its own state, so it re-ran on its own write and queued thousands of owed bell-read writes; the effect now tracks the post id only and `markPostRead` owes nothing when no row of the post is unread ([postNotifStore](frontend/src/lib/stores/postNotifStore.svelte.ts)).
+
+### Changed - the poster editor always saves and publishes its map as text
+
+The map no longer travels as a plain object when it is small, so the edge's 1000-value refusal can never meet it; the server's object form is now a dated legacy entry instead of an unbounded debt ([legacy-compatibility](docs/wiki/legacy-compatibility.md#poster-layout-and-carte-the-object-forms-the-server-still-reads-removal-condition)).
+
+### Added - presence dots update from the gateway instead of a ten-second poll
+
+A socket that declares `presence-push-1` is told by the gateway when a watched user goes online or offline (one event per USER, not per device); the gateway itself re-checks every watcher's audience each minute and drops who they may no longer see, and a late offline edge never overwrites a newer online one. A gateway without the capability keeps the poll ([chat-gateway-presence](docs/wiki/services/chat-gateway-presence.md)).
+
+### Changed - Privacy: a community's own moderation journal is in the register and the policy
+
+The community moderators' journal (90 days, read by the community's current moderators only) now has its Art. 30 row (C47) and its paragraph in the privacy policy ([register](docs/wiki/compliance/register-canari-moderation-and-journals.md)).
+
+### Fixed - the admin profile edit no longer answers 400 when a cursus entry carries its campus
+
+The 1.12.4 strict body declared only `formation` and `promo`, so a correction request answered from the admin hub was refused. `campus` is declared (bounded) and every other nested strict body was compared with what the client sends: they match ([durable-rules](docs/wiki/durable-rules.md)).
+
+### Changed - a post with several media prepares the next one while the current one uploads
+
+The publish queue now resizes, encodes and thumbnails media N+1 during the upload of media N (one ahead, upload order, Pause, Retry and Delete unchanged), and `tools/photo-quality-measure` measures the photo size and quality settings the owner will compare; nothing about the photo quality changed ([posts](docs/wiki/frontend/modules/posts.md#what-a-post-sends-measured-2026-11-06-local-estate-desktop-chrome)).
+
+### Changed - the composed-titles switch is set from GitHub
+
+`PUSH_DEVICE_COMPOSED_TITLES` is now a GitHub variable of the `development` and `production` environments (new `var:` source in the deploy manifest) instead of a value written on the host, so it can be flipped without host access; unset stays off ([slice E2c](docs/wiki/protocols/sealed-names-slice-e2-cd.md)).
+
+### Fixed - the referent activity and MiGallery notices no longer fail to load on the phone as `push-without-type`
+
+Content pushes now always carry a `type` ([content-free-push](docs/wiki/protocols/content-free-push-2026-12.md#16-an-envelope-always-carries-a-type-2026-12-31)); the add-lock "Held" log line says who answers the request.
+
+### Changed - a reaction joins its conversation's notification (Android)
+
+A reaction to your message is now a silent line of that conversation's notification instead of a notification of its own; the separate reactions channel is retired and never counts as an unread conversation ([decision](docs/wiki/frontend/mobile.md#how-a-reaction-notifies-its-author---the-one-account)).
+
+### Changed - the account erasure forgets the dropped `read_grant_readers` table
+
+Social-service's account erasure no longer carries the two existence-guarded statements for the table migration 253 dropped, nor the `ifTable` mechanism they were the only users of ([audiences-and-read-grants](docs/wiki/audiences-and-read-grants.md)).
+
+### Fixed - the legacy prekey remint now runs on Android and iOS
+
+The one-time prekey remint refused to run when the device key was empty, which is always the case with biometric unlock, so native devices kept their legacy pool and logged a warning every connection. See [key-package-pool-remint](docs/wiki/protocols/key-package-pool-remint.md).
+
+### Added - opening reminders, handled reports, live cuts and bookings have retention settings, stamped by a database trigger
+
+Four more durations are admin settings, rendered by the privacy policy and stamped at the write (a handled report at its handling), so a changed duration never moves a stored row; the report and cut windows can only be raised (the journal and strike-ladder windows). Migration 269 (the backfill) is held for review ([decision](docs/wiki/decisions/retention-expiry-by-trigger.md#second-slice-2026-12-31-reminders-handled-reports-live-cuts-bookings)).
+
+### Added - salon messages, their deletion traces and in-app notifications have retention settings, stamped by a database trigger
+
+Three more durations are admin settings and rendered by the privacy policy; each row's expiry is stamped at its insert, so a changed duration never moves a stored row, and a row with no usable setting fails loudly ([decision](docs/wiki/decisions/retention-expiry-by-trigger.md)). Migration 263 (the backfill) is held for review.
+
+### Changed - CI runs the live replays drop migration spec, and the rollback-floor deploy gate is planned
+
+The spec of migration 055 now runs against PostgreSQL in CI, and a backlog entry plans the deploy refusing a tag older than a recorded rollback floor ([cicd](docs/wiki/cicd.md)).
+
+### Fixed - a CanaReel sent to a salon whose encode the app leaving the screen stopped is prepared again by itself on the return, with no Retry to find ([reels-in-chat](docs/wiki/frontend/modules/reels-in-chat.md#23-what-the-salon-package-rc-8-built-2026-12-24))
+
+### Added - the server half of sealed community nicknames (off)
+
+A table of sealed nickname records (migration 266), the routes that write and serve them and their own switch, `SEALED_NICKNAME_WRITER_ENABLED`, off everywhere; nothing writes one yet. See [sealed nicknames](docs/wiki/protocols/sealed-nicknames.md#the-writers-design-n2-the-server-half-built-2026-12-30-the-device-writers-2026-12-31).
+
+### Added - the sealed nicknames' device writers (N2, off)
+
+The nickname gestures now seal a record beside the plaintext write, on the names' writer machinery, behind the server switch that is still off. Nothing reads the records yet ([sealed nicknames](docs/wiki/protocols/sealed-nicknames.md#the-device-writers-as-built-n2-2026-12-31)).
+
+### Fixed - a sealed community state write made in a follower tab reaches the leader tab
+
+A rename, role label or creation made in a second tab was skipped as "not the leader" and left no sealed record; it is now handed to the leader over the existing tab commit delegation ([writers](docs/wiki/protocols/sealed-names-slice-e1-writers.md)).
+
+### Changed - spaces: the unused `openedAt` is unmapped (stage one of its drop)
+
+The admin spaces view and the entity no longer carry `openedAt`; the backlog entry lists what is left of the spaces reform ([reform](docs/wiki/spaces-and-audiences-reform.md)).
+
+### Fixed - main's cargo audit is green again: tiny_http 0.12.0 to 0.12.2
+
+RUSTSEC-2026-0729 and RUSTSEC-2026-0730 (header injection, request smuggling) in the desktop shell's localhost server; a lockfile-only bump in `frontend/src-tauri/Cargo.lock`.
+
+### Changed - voice-note transcription: the backlog entry is trimmed to its phone readings
+
+Nothing is left to build for the on-device "Transcrire" action; the switch stays dark until the readings pass ([voice-transcription](docs/wiki/frontend/voice-transcription.md)).
+
+### Added - the VSS depositor's page notices a log served shorter or different than it saw
+
+The follow-up page reads from the last entry it already holds and shows one discreet notice when the server serves fewer entries or another one in its place; nothing is kept between visits, by owner decision ([anonymous path](docs/wiki/protocols/vss-dossiers-anonymous-path.md#the-depositors-page-notices-a-cut-off-log)). The security model's stale status table is corrected.
+
+### Added - the in-app news and store notes for 1.12.5 (the pre-release was refused by the news gate)
+
+The news is `whats-new-1-12-5`: CanaQuiz open-answer questions, reactions joining their conversation's notification, and faster multi-photo posts ([guided-help](docs/wiki/frontend/guided-help.md#whats-new-in-1125)).
+
+### Removed - the WebSocket `?token=` credential is refused
+
+`/api/ws`, `/api/mail/relay` and `/api/call` open on a single-use ticket or the cookie only; a bare `?token=` is a 401, `socketCredentialsOf` stops reading it and the sockets' nginx error log returns to its default level; the client opens nothing when a ticket mint fails (typed failure, retried by the reconnect) instead of sending the token. Production serves `minClientVersion` 1.12.4 and the owner's standing order of 2026-12-30 ("supprimer tout ce qui est vieux") waives the census ([socket-ticket](docs/wiki/services/socket-ticket.md#the-token-refusal-2026-12-31)).
+
+### Fixed - the zbus, zvariant and minimatch advisories of 2026-12-29
+
+The zbus and zvariant 5.x copies move to the fixed 5.19.2 and 5.15.2; the 4.x copies behind the Linux keystore have no fix and are ignored with their reason. minimatch moves to 11.0.31 (GHSA-p9q2-3w37-w9wr) through the override every tree carries ([cicd](docs/wiki/cicd.md#the-audit-blocks-on-what-we-ship-2026-11-17)).
+
 ## [1.12.4] - 2026-12-27
 
 ### Changed - the access token is signed with a private key only core-service holds
@@ -424,7 +826,7 @@ The form definition arrays (questions, options, rows, payment methods) now carry
 
 ### Changed - a new space's opening hours are saved by a second call, so the creation body fits the edge limit
 
-The creation wizard posts the space, then sets its hours on the new column; builds before this change keep working through a bounded legacy field ([the shim](docs/wiki/legacy-compatibility.md#the-first-hours-inside-the-space-creation-2026-12-26-removal-at-the-floor-carrying-the-two-call-creation), [request bodies](docs/wiki/infrastructure/request-body-ceiling.md)).
+The creation wizard posts the space, then sets its hours on the new column; builds before this change keep working through a bounded legacy field ([the shim](docs/wiki/legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29), [request bodies](docs/wiki/infrastructure/request-body-ceiling.md)).
 
 ### Fixed - the web server could not start after a shared chunk gained a Tauri import
 
@@ -464,7 +866,7 @@ Sixteen handlers typed their JSON body inline (the calendar feed subscription, t
 
 ### Added - the chat socket can open with a single-use ticket instead of the access token in its URL
 
-`POST /api/auth/socket-ticket` mints a 30-second ticket bound to the account and the device; the gateway redeems it once (Redis), so a URL read from a log opens nothing else. The query token stays as the fallback until the version floor covers it ([socket ticket](docs/wiki/services/socket-ticket.md), [the shim](docs/wiki/legacy-compatibility.md#the-websocket-query-token-2026-12-26-refused-once-the-floor-covers-tickets)).
+`POST /api/auth/socket-ticket` mints a 30-second ticket bound to the account and the device; the gateway redeems it once (Redis), so a URL read from a log opens nothing else. The query token stays as the fallback until the version floor covers it ([socket ticket](docs/wiki/services/socket-ticket.md), [the shim](docs/wiki/services/socket-ticket.md#the-token-refusal-2026-12-31)).
 
 ### Fixed - a Welcome can no longer graft a foreign group onto a real 1:1 conversation
 
@@ -1294,7 +1696,7 @@ A new native plugin (`tauri-plugin-speech`) transcribes a voice note with Androi
 
 ### Changed - a reporting-scheme act refused as void tells the referent which rule broke
 
-The core now crosses the wasm and Tauri boundary as `would-be-void:<rule>` instead of the bare code, so a referent no longer in post, an act that is another referent's, or a proposal already settled each get their own message ([entry](docs/wiki/backlog.d/vss-reporting-scheme.md), [life cycle](docs/wiki/protocols/vss-life-cycle.md)). Older cores that send the bare code keep working.
+The core now crosses the wasm and Tauri boundary as `would-be-void:<rule>` instead of the bare code, so a referent no longer in post, an act that is another referent's, or a proposal already settled each get their own message ([entry](docs/wiki/vss-reporting.md), [life cycle](docs/wiki/protocols/vss-life-cycle.md)). Older cores that send the bare code keep working.
 
 ### Fixed - 31 request bodies the WAF guard could not measure are now declared, and a reel purge of 500 no longer reaches the WAF wall
 
@@ -9702,7 +10104,7 @@ The booking sheet, its "Jusqu'a" stepper, the free slots of the day grid, and th
 
 ### Fixed - the CanaReels viewer shows a followed member's reels across campuses
 
-The viewer read the "Mon espace" feed, filtered by spaces, so a reel seen only as an accepted follower or through a member repost never reached it. It now has its own server list, `feed=reels`, the union of the three tabs; installed apps get it through a server shim ([reels](docs/wiki/frontend/modules/reels.md#the-canareels-entry---an-icon-beside-the-tabs-that-opens-the-viewer-user-2026-10-16), [legacy-compatibility](docs/wiki/legacy-compatibility.md#no-date-yet---kindreel-on-feedall-read-as-the-canareels-viewer-list-2026-11-03)).
+The viewer read the "Mon espace" feed, filtered by spaces, so a reel seen only as an accepted follower or through a member repost never reached it. It now has its own server list, `feed=reels`, the union of the three tabs; installed apps get it through a server shim ([reels](docs/wiki/frontend/modules/reels.md#the-canareels-entry---an-icon-beside-the-tabs-that-opens-the-viewer-user-2026-10-16), [legacy-compatibility](docs/wiki/legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 
 ### Security - a platform admin no longer bypasses membership on conversation data
 
@@ -11539,7 +11941,7 @@ A sign-in no longer reads as a profile change (and no longer writes an `UPDATE`)
 
 ### Security - core-service redeems a MiConnect code with its PKCE verifier
 
-core-service forwards a client's `code_verifier` to MiConnect and says so in `/api/version` (`oidcPkce`), so the client half can ship after it; it ships first and is never rolled back below this release ([legacy-compatibility](docs/wiki/legacy-compatibility.md#no-date-yet---an-oidc-callback-with-no-pkce-verifier)).
+core-service forwards a client's `code_verifier` to MiConnect and says so in `/api/version` (`oidcPkce`), so the client half can ship after it; it ships first and is never rolled back below this release ([legacy-compatibility](docs/wiki/legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 
 ### Security - the MiConnect sign-in carries PKCE
 
@@ -12950,7 +13352,7 @@ The association vault and every raw image upload now refuse a body the host fire
 
 ### Fixed - a new client against an older server no longer reports every absent profile as a breach
 
-An answer from `GET /api/users/batch` with no `deleted` field is read the old way (absence = 404, cached, quiet), a dated shim ([legacy-compatibility](docs/wiki/legacy-compatibility.md#no-date-yet---the-profile-batch-answered-without-deleted-by-a-server-older-than-2026-10-18)).
+An answer from `GET /api/users/batch` with no `deleted` field is read the old way (absence = 404, cached, quiet), a dated shim ([legacy-compatibility](docs/wiki/legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 
 ### Added - a read-only report of the app version each device runs
 

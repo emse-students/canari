@@ -33,6 +33,8 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
     delivery: { userId: '', deviceId: '' },
     client: null,
     owedSendBurns: new Map(),
+    appliedAwaitingAck: new Map<string, number>(),
+    ackOwedFromState: new Set<string>(),
     unprovenSendRatchets: new Set(),
     owedBurnInFlight: new Map(),
     stateWasExpected: false,

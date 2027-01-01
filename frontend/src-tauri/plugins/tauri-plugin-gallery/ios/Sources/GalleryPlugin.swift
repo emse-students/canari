@@ -218,6 +218,20 @@ class GalleryPlugin: Plugin {
     invoke.resolve(["held": held])
   }
 
+  class CacheGroupPictureArgs: Decodable {
+    let mediaId: String
+    let data: String
+  }
+
+  /// UNREACHABLE FROM THE APP, kept only so the command the Rust side registers for both platforms
+  /// has an iOS answer: Android keeps the decrypted picture of an encrypted group for its
+  /// notification header circle, iOS draws none (`groupPicturesNative.ts` has an Android gate).
+  @objc public func cacheGroupPicture(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(CacheGroupPictureArgs.self)
+    GalleryLog.log.notice("[GalleryPlugin] cacheGroupPicture: \(args.data.count) chars (not kept on iOS)")
+    invoke.resolve(["held": 0])
+  }
+
   /// This app's page in Settings, where a refused camera, microphone or photo access is given back.
   @objc public func openAppSettings(_ invoke: Invoke) {
     GalleryLog.log.notice("[GalleryPlugin] openAppSettings")

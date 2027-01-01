@@ -165,11 +165,18 @@ describe('the acting device keeps the notice its own send wrote', () => {
 
   it('after a photo change: the new photo AND the notice', async () => {
     const { convs, ctx, addMessageToChat } = setup();
-    await convs.handleSetGroupImage('media-1', ctx);
+    await convs.handleSetGroupImage(
+      {
+        mediaId: 'media-1',
+        ref: { key: 'a'.repeat(64), iv: 'b'.repeat(24), mimeType: 'image/jpeg', size: 3 },
+      },
+      ctx
+    );
 
     expect(addMessageToChat).toHaveBeenCalledTimes(1);
     const convo = convs.conversations.get(GROUP_ID)!;
     expect(convo.imageMediaId).toBe('media-1');
+    expect(convo.imageRef?.key).toBe('a'.repeat(64));
     expect(convo.messages.map((m) => m.id)).toEqual([addMessageToChat.mock.calls[0][3]!.messageId]);
   });
 });

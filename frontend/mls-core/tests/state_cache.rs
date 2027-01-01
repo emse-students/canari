@@ -164,7 +164,21 @@ fn a_legacy_encoded_state_still_loads_and_is_migrated_on_save() {
 
     // ...and the next save has migrated it, without losing anything.
     let migrated = restored.save_state().expect("save after legacy load");
-    assert_eq!(normalized(decode_persisted(&migrated)), normalized(modern));
+    // The legacy encoding carries no join epochs, so the load marks every held group UNKNOWN (never
+    // guessed): the one field that is lossy by design across it, stated here and asserted, not blinded.
+    let mut expected = modern;
+    for epoch in expected.joined_epochs.values_mut() {
+        *epoch = u64::MAX;
+    }
+    assert_eq!(
+        expected.joined_epochs.len(),
+        1,
+        "the creator's record was present"
+    );
+    assert_eq!(
+        normalized(decode_persisted(&migrated)),
+        normalized(expected)
+    );
 }
 
 #[test]

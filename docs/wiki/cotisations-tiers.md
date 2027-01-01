@@ -57,8 +57,7 @@ free among the association's tiers (the base tier's null key never collides).
   `users/buyer-tier-lock.ts`, `pg_advisory_xact_lock(hashtextextended('tier:<associationId>', 0))`),
   every read on that transaction's manager; anything calling another service (payment routing) runs
   BEFORE the lock. `tier-key-derivation.integration.spec.ts` fails with the lock removed. A unique
-  index would be a migration, proposed in
-  [the backlog](backlog.d/held-migrations-and-dead-schema.md#p3---post-stable-proposal-for-the-user-a-partial-unique-index-on-tier-keys-2026-10-26).
+  index is migration `271` (below).
 - **The key fits the tag.** A tag is `varchar(100)` and the dated form
   `cotisant:<slug>-<key>-YYYY-YYYY` is the longest, so `variantKeyCap(slug)` is 100 minus that form's
   fixed part minus room for `-999`, at most 60. A slug leaving no room is refused with a 400, never
@@ -80,6 +79,13 @@ free among the association's tiers (the base tier's null key never collides).
   key (older clients) is not checked and can still re-adopt those holders.
 - **Older clients keep working**: an explicit `variantKey` is honoured on create and update. Sending
   both is refused (400), and so is `deriveVariantKey` on a non-membership product.
+- **The schema keeps the key unique too** (migration `271`): two partial unique indexes on
+  `association_products` for `type = 'membership'`, `("associationId", "variantKey")` and
+  `("associationId") WHERE "variantKey" IS NULL` for the base tier. The lock and `assertVariantKeyFree`
+  stay the first line; the indexes close the race between two typed-key writes, which hold no lock.
+  `ProductsService.guardTierKeyRace` answers the driver's refusal (SQLSTATE `23505` plus the index name,
+  never the message) as the same `TIER_VARIANT_EXISTS` / `TIER_BASE_EXISTS` 400. Both estates held 0
+  duplicates on 2026-12-31 (`tools/read-only-sql/membership-tier-key-duplicates.sql`).
 - **A label edit never changes the key**: `update` changes it only when `variantKey` itself is sent
   (`planTierRetag`).
 - **The client reads a CAPABILITY before offering creation** (`GET .../cotisation-options` answers

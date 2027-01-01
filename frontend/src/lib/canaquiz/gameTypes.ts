@@ -12,6 +12,9 @@ type QuestionKind =
   | 'word_cloud'
   | 'open_answer'
   | 'scale'
+  | 'pin'
+  | 'drop_pin'
+  | 'brainstorm'
   | 'slide';
 
 /** A question as a player may see it: never the answer key. */
@@ -22,6 +25,8 @@ interface PublicQuestion {
   timeLimitSec: number;
   multi?: boolean;
   choices?: string[];
+  /** Parallel to `choices`: each answer's public image route or null; absent when no answer has one. */
+  choiceImages?: (string | null)[];
   /** Ordering: the items in the order they are SHOWN; an answer lists positions in this list. */
   items?: string[];
   /** Slider: the bounds the thumb moves within. */
@@ -32,6 +37,9 @@ interface PublicQuestion {
   maxLabel?: string;
   nps?: boolean;
   body?: string | null;
+  /** The question's image (a public media route) and its text alternative. */
+  imageUrl?: string;
+  imageAlt?: string;
 }
 
 /** What a question turned out to be, shown at the reveal. */
@@ -54,6 +62,35 @@ interface RevealView {
   nps?: { promoters: number; passives: number; detractors: number; score: number };
   /** Slider: the margin around `correct[0]` that earned points; `counts` is a histogram across the range. */
   margin?: number;
+  /** Pin: the circle the author drew, as shares of the image (the radius a share of its WIDTH; `ratio` is height over width). */
+  area?: { cx: number; cy: number; r: number; ratio: number };
+  /** Pin and drop pin: every pin as shares of the image; anonymous. `correct` only for a pin. */
+  pins?: Array<{ x: number; y: number; correct?: boolean }>;
+  /** Brainstorm: the groups that earned points and the counts, never who wrote them. */
+  brainstorm?: BrainstormReveal;
+}
+
+/** The result of a brainstorm question: its most voted groups. */
+export interface BrainstormReveal {
+  ideaCount: number;
+  groupCount: number;
+  top: Array<{ groupId: number; text: string; votes: number; ideaCount: number }>;
+}
+
+/** What a client draws of an open brainstorm (the server decides what each step shows to whom). */
+export interface BrainstormState {
+  phase: 'collect' | 'group' | 'vote';
+  /** Collect: the caller's own ideas once sent. */
+  myIdeas?: string[];
+  /** Host, collect and group steps: how many ideas exist so far. */
+  ideaCount?: number;
+  /** Host, group step: every group with its ideas; a hidden idea is listed, marked. */
+  groups?: Array<{
+    groupId: number;
+    ideas: Array<{ ideaId: string; text: string; hidden: boolean }>;
+  }>;
+  /** Vote step: the groups to choose among; `mine` is a group only the caller wrote (it takes no vote). */
+  choices?: Array<{ groupId: number; text: string; ideaCount: number; mine: boolean }>;
 }
 
 export interface RankedPlayer {
@@ -123,6 +160,8 @@ export interface GameState {
   ranking: { top: RankedPlayer[]; me: PlayerStanding | null } | null;
   playerCount?: number;
   answeredCount?: number;
+  /** A brainstorm question in its collect, group or vote step. */
+  brainstorm?: BrainstormState;
   access: { guestsAllowed: boolean; pseudonyms: boolean; joinsClosed: boolean };
   lobbyPlayers?: Array<{ playerId: string; name: string; nameHidden?: true }>;
   characters: Record<string, unknown>;
@@ -135,7 +174,10 @@ export type AnswerBody =
   | { value: boolean }
   | { text: string }
   | { order: number[] }
-  | { value: number };
+  | { value: number }
+  | { x: number; y: number }
+  | { ideas: string[] }
+  | { groups: number[] };
 
 /** One question of the host's results: what was asked and how the room answered (hidden text left out). */
 interface QuestionResult {

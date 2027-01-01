@@ -12,8 +12,12 @@ const labels: SummaryLabels = {
   correct: (n) => `${n} correct`,
   typedHidden: (n) => `${n} typed hidden`,
   sliderRight: (v, margin) => `right ${v} +-${margin}`,
+  pinInside: (i, o) => `pins ${i} in ${o} out`,
+  pinsDropped: (n) => `${n} pins`,
   scaleAverage: (a) => `average ${a}`,
   nps: (n) => `nps ${n.score}`,
+  brainstorm: (i, g) => `${i} ideas in ${g} groups`,
+  brainstormTop: (t, v) => `${t}: ${v} votes`,
   points: (n) => `${n} pts`,
   hiddenName: 'Hidden name',
 };
@@ -205,5 +209,93 @@ describe('summaryLines of a word cloud', () => {
     expect(text).toContain('cafe (1)');
     expect(text).toContain('1 typed hidden');
     expect(text.join('\n')).not.toContain('correct');
+  });
+});
+
+describe('summaryLines of the pin questions', () => {
+  const pinResults = {
+    questions: [
+      {
+        index: 0,
+        question: { kind: 'pin', prompt: 'Where?', points: 1000, timeLimitSec: 20 },
+        reveal: {
+          index: 0,
+          kind: 'pin',
+          scored: true,
+          correct: null,
+          counts: [3, 1],
+          answered: 4,
+          correctCount: 3,
+          pins: [],
+        },
+      },
+      {
+        index: 1,
+        question: { kind: 'drop_pin', prompt: 'Where to?', points: 0, timeLimitSec: 20 },
+        reveal: {
+          index: 1,
+          kind: 'drop_pin',
+          scored: false,
+          correct: null,
+          counts: [],
+          answered: 2,
+          correctCount: 0,
+          pins: [
+            { x: 0.1, y: 0.2 },
+            { x: 0.3, y: 0.4 },
+          ],
+        },
+      },
+    ],
+    ranking: [],
+    othersCount: 0,
+    hiddenPlayers: 0,
+    playerCount: 4,
+  } as unknown as GameResults;
+
+  it('prints the pins inside and outside the area, and how many a drop pin collected', () => {
+    const text = summaryLines(pinResults, labels).map((l) => l.text);
+    expect(text).toContain('pins 3 in 1 out');
+    expect(text).toContain('2 pins');
+  });
+});
+
+describe('summaryLines of a brainstorm', () => {
+  const brainResults = {
+    questions: [
+      {
+        index: 0,
+        question: { kind: 'brainstorm', prompt: 'Ideas?', points: 0, timeLimitSec: 30 },
+        reveal: {
+          index: 0,
+          kind: 'brainstorm',
+          scored: false,
+          correct: null,
+          counts: [],
+          answered: 3,
+          correctCount: 0,
+          brainstorm: {
+            ideaCount: 7,
+            groupCount: 4,
+            top: [
+              { groupId: 0, text: 'Pizza night', votes: 5, ideaCount: 3 },
+              { groupId: 2, text: 'Karaoke', votes: 2, ideaCount: 1 },
+            ],
+          },
+        },
+      },
+    ],
+    ranking: [],
+    othersCount: 0,
+    hiddenPlayers: 0,
+    playerCount: 3,
+  } as unknown as GameResults;
+
+  it('prints the counts and the most voted groups, and never an author', () => {
+    const text = summaryLines(brainResults, labels).map((l) => l.text);
+    expect(text).toContain('7 ideas in 4 groups');
+    expect(text).toContain('Pizza night: 5 votes');
+    expect(text).toContain('Karaoke: 2 votes');
+    expect(text.join(' ')).not.toContain('playerId');
   });
 });

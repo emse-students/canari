@@ -319,12 +319,6 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
     sql: "mail_mode IN ('off', 'on')",
     holds: oneOf('mail_mode', ['off', 'on']),
   },
-  CHK_platform_config_group_calls_mode: {
-    sql: "group_calls_mode IN ('off', 'mesh')",
-    // Unmapped and no longer seeded (the column keeps its DB default `off` until its held drop):
-    // absent holds, a stated value must still fit.
-    holds: oneOf('group_calls_mode', ['off', 'mesh'], true),
-  },
   CHK_platform_config_admission_gate_mode: {
     sql: "admission_gate_mode IN ('count', 'refuse')",
     holds: oneOf('admission_gate_mode', ['count', 'refuse'], true),
@@ -360,6 +354,26 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
   CHK_platform_config_retention_notification_days: {
     sql: 'retention_notification_days BETWEEN 1 AND 3650',
     holds: daysWithin('retention_notification_days', 1, 3650),
+  },
+  CHK_platform_config_retention_opening_reminder_days: {
+    sql: 'retention_opening_reminder_days BETWEEN 1 AND 365',
+    holds: daysWithin('retention_opening_reminder_days', 1, 365),
+  },
+  CHK_platform_config_retention_handled_report_days: {
+    sql: 'retention_handled_report_days BETWEEN 90 AND 3650',
+    holds: daysWithin('retention_handled_report_days', 90, 3650),
+  },
+  CHK_platform_config_retention_live_cut_days: {
+    sql: 'retention_live_cut_days BETWEEN 90 AND 3650',
+    holds: daysWithin('retention_live_cut_days', 90, 3650),
+  },
+  CHK_platform_config_retention_booking_days: {
+    sql: 'retention_booking_days BETWEEN 30 AND 3650',
+    holds: daysWithin('retention_booking_days', 30, 3650),
+  },
+  CHK_platform_config_retention_media_tombstone_days: {
+    sql: 'retention_media_tombstone_days BETWEEN 1 AND 3650',
+    holds: daysWithin('retention_media_tombstone_days', 1, 3650),
   },
   CHK_platform_config_media_max_mb: {
     sql: 'media_max_mb BETWEEN 10 AND 1000',

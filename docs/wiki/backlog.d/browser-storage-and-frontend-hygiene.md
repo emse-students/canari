@@ -1,6 +1,6 @@
 ## Frontend hygiene: storage failures, silent catches, noise, residuals and SvelteKit 3
 
-target: 1.12.5
+target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -20,12 +20,6 @@ Each is the visible end of something upstream ("NOISE IS NEVER ACCEPTABLE"). The
 2. **`[CanariDBLog] is still open elsewhere - delete deferred`** (`utils/indexedDbDelete.ts:35`): NOT explained. Read 2026-12-20: `deviceReset` closes the log connection before the delete, and the log's own connection answers a `versionchange` delete with `end`, so a same-document holder cannot block it; the holder is another document without that handler (a tab or worker on an older build, plausible during a deploy). Closing earlier or awaiting the in-flight flush was tried and did not change a fake-indexeddb delete, so nothing was shipped. Needs a reading that names the other holder (tab count, build) before a fix.
 
 **Check:** a web reading of sign-out and a device revocation shows none of the two lines.
-
-### P3 - the small residuals the 1.8.3 and 1.8.4 reviews left, each with the test that closes it
-
-Each line is deleted when it ships. (The system-server throw while replaying a held frame, and in the first live post, shipped 2026-12-28: [chat-delivery-push-client](../services/chat-delivery-push-client.md#a-replayed-frame-whose-post-the-system-refused-keeps-its-decrypted-line-in-memory-2026-12-28).)
-
-1. **A landing counted as a gesture - the test half.** The cause half shipped (`advanceSelectionTurn('gesture' | 'landing')`, the skipped selection's line names which one it met). `followPendingChatOpening.svelte.test.ts` still asserts by reading the source of `MainChatPage.svelte` (last case): replace it with a behavioural test once a mounted `MainChatPage` harness exists (no test mounts it today).
 
 ### P3 - about a hundred promise rejections in the frontend end in an empty handler: triage owed, no fix yet
 

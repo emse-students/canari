@@ -168,35 +168,6 @@ export const EXCEPTIONS = [
     reason:
       'call-service answers it, the client opens it as `/api/call` and the edge location of that name rewrites it (Dockerfile.frontend `location /api/call`)',
   },
-  // --- kept for older apps, each with its removal condition ---
-  {
-    route: 'POST /api/associations/calendar/feed-signature',
-    category: 'legacy-shim',
-    removal:
-      'fewer than 10 distinct pair links over 7 days AND floor at the token release (docs/wiki/legacy-compatibility.md, the `sig` agenda link entry)',
-    reason: 'signs the subscription URL a store build older than the token link still asks for',
-  },
-  {
-    route: 'GET /api/posts/my-scheduled',
-    category: 'legacy-shim',
-    removal:
-      'floor past the release carrying scheduled-to-edit AND a week with no [LEGACY] line on production (docs/wiki/legacy-compatibility.md)',
-    reason: 'builds before the new editors strip read it',
-  },
-  // --- built ahead of the screen that will call it (VSS referents on a PC, slice 4) ---
-  ...[
-    'POST /api/vss/pairing/:address/claim',
-    'POST /api/vss/pairing/:address',
-    'GET /api/vss/pairing/:address',
-    'POST /api/vss/pairing/:address/ack',
-  ].map((route) => ({
-    route,
-    category: 'built-ahead',
-    callerSlice: 'slice 4 of docs/wiki/protocols/vss-referent-pc-slices.md (the gesture and the web opening)',
-    evidence: { file: 'docs/wiki/backlog.d/p2-vss-referents-on-a-pc-opening.md', includes: `\`${route}\`` },
-    reason:
-      'the pairing mailbox of a referent PC, built ahead of slice 4, which draws the QR and scans it',
-  })),
   // --- a caller exists, but assembles the path where a text scan cannot join it ---
   {
     route: 'POST /api/forms/:id/close',

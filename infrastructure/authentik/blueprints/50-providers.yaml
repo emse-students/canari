@@ -104,7 +104,9 @@ entries:
       refresh_token_threshold: "hours=1"
       signing_key: !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
       # DEV and every PRE-RELEASE build (TestFlight, the Play tester tracks): the dev web origin and
-      # the phone apps' scheme (2026-11-18); a loopback origin is `miconnect-canari-local`'s. Asks
+      # the phone apps' scheme (2026-11-18) and the DESKTOP app's own origins (2026-12-30: Windows
+      # `http://tauri.localhost`, macOS and Linux `tauri://localhost`, docs/wiki/desktop-app.md#the-window-origin;
+      # a stable's production provider takes them with the desktop line, a lead decision); a loopback origin is `miconnect-canari-local`'s. Asks
       # for the terms (`miconnect-authorization`, 45-consent.yaml): a pre-release app signs in here,
       # so this is where the terms are read on a phone before production asks anybody.
       redirect_uris:
@@ -115,10 +117,22 @@ entries:
           url: "fr.emse.canari://callback"
           redirect_uri_type: "authorization"
         - matching_mode: "strict"
+          url: "http://tauri.localhost/auth/callback"
+          redirect_uri_type: "authorization"
+        - matching_mode: "strict"
+          url: "tauri://localhost/auth/callback"
+          redirect_uri_type: "authorization"
+        - matching_mode: "strict"
           url: "https://dev.canari-emse.fr/login"
           redirect_uri_type: "logout"
         - matching_mode: "strict"
           url: "fr.emse.canari://signed-out"
+          redirect_uri_type: "logout"
+        - matching_mode: "strict"
+          url: "http://tauri.localhost/login"
+          redirect_uri_type: "logout"
+        - matching_mode: "strict"
+          url: "tauri://localhost/login"
           redirect_uri_type: "logout"
   - model: authentik_providers_oauth2.oauth2provider
     identifiers:

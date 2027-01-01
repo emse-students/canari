@@ -105,11 +105,18 @@ describe('paintBlurredBackdrop', () => {
     expect(draws.filter((d) => d === image)).toHaveLength(1);
   });
 
-  it('leaves the target untouched when the read is blank', () => {
-    const draws = stubContext([0, 0, 0, 255]);
+  it('leaves the target untouched when the read is blank (alpha 0: the engine gave nothing)', () => {
+    const draws = stubContext([0, 0, 0, 0]);
     const target = document.createElement('canvas');
     expect(paintBlurredBackdrop(target, portraitImage())).toBe('blank');
     expect(draws).toHaveLength(1);
+    expect([target.width, target.height]).toEqual([300, 150]);
+  });
+
+  it('tells an OPAQUE black read (a real dark picture) from nothing read', () => {
+    stubContext([0, 0, 0, 255]);
+    const target = document.createElement('canvas');
+    expect(paintBlurredBackdrop(target, portraitImage())).toBe('black');
     expect([target.width, target.height]).toEqual([300, 150]);
   });
 });

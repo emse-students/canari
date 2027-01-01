@@ -169,13 +169,16 @@ export class InitUploadSessionBodyDto extends InitChunkedUploadBodyDto {
   encoding?: unknown;
 }
 
-/** `{ chatReelDays, idleFileDays }`: the retention durations social-service hands over. */
+/** `{ chatReelDays, idleFileDays, mediaTombstoneDays }`: the retention durations social-service hands over. */
 export class RetentionChangedBodyDto {
   @IsOptional()
   chatReelDays?: unknown;
 
   @IsOptional()
   idleFileDays?: unknown;
+
+  @IsOptional()
+  mediaTombstoneDays?: unknown;
 }
 
 /** `{ ownerId }`: the uploader a form file is stored for (a multipart text field). */

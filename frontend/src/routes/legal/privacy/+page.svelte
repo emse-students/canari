@@ -839,7 +839,9 @@
           la partie (qui peut masquer un pseudonyme ou une réponse saisie, ou vous retirer de la
           partie). Un invité qui rejoint avec un code n'a pas de compte. Les données de la partie
           sont supprimées 30 jours après sa fin, ou 30 jours après sa création si la partie n'a
-          jamais été terminée.
+          jamais été terminée. Quand vous créez un quiz, vous pouvez joindre une image à une
+          question : elle est publique, montrée aux joueurs pendant la partie, et supprimée avec le
+          quiz ou avec votre compte.
         </dd>
       </div>
       <div>
@@ -1238,6 +1240,12 @@
             </td>
           </tr>
           <tr>
+            <td>Images jointes aux questions d'un quiz CanaQuiz</td>
+            <td>
+              Jusqu'à la suppression du quiz ou de l'image, ou celle du compte de son auteur
+            </td>
+          </tr>
+          <tr>
             <td>Journal de diagnostic envoyé à l'équipe</td>
             <td>
               30 jours après l'envoi, puis supprimé automatiquement ; supprimé aussi à la
@@ -1302,13 +1310,15 @@
               classement n'a pas eu lieu ; ensuite, la même règle s'applique. CanaReels de conversation
               :
               {durationLabel(retention.days.chatReelDays)} après l'envoi. Un CanaReel (de conversation,
-              ou envoyé au fil et pas encore publié) supprimé à la fin de son délai laisse pendant 90
-              jours une trace sans contenu qui nomme son auteur, pour lui dire de l'envoyer à nouveau
-              ; elle est effacée avec le compte. Quand un compte est supprimé, une empreinte de son identifiant
-              calculée avec une clé secrète (HMAC) est gardée un jour avec l'heure de la suppression :
-              c'est une donnée pseudonyme, qui sert à refuser un envoi de fichier commencé avant la suppression
-              et qui se terminerait après. Passé ce jour, il n'en reste qu'une marque d'effacement sans
-              l'heure, supprimée 7 jours plus tard.
+              ou envoyé au fil et pas encore publié) supprimé à la fin de son délai laisse une trace sans
+              contenu qui nomme son auteur, pour lui dire de l'envoyer à nouveau, gardée
+              {durationLabel(retention.days.mediaTombstoneDays)} après la suppression (une trace déjà
+              enregistrée garde la durée en vigueur à sa suppression, même si cette durée est abaissée
+              ensuite) ; elle est effacée avec le compte. Quand un compte est supprimé, une empreinte
+              de son identifiant calculée avec une clé secrète (HMAC) est gardée un jour avec l'heure
+              de la suppression : c'est une donnée pseudonyme, qui sert à refuser un envoi de fichier
+              commencé avant la suppression et qui se terminerait après. Passé ce jour, il n'en reste
+              qu'une marque d'effacement sans l'heure, supprimée 7 jours plus tard.
             </td>
           </tr>
           <tr>
@@ -1388,8 +1398,8 @@
           <tr>
             <td>Coupure d'un direct par la modération</td>
             <td>
-              90 jours ; elle compte pendant ce délai dans les sanctions des conditions
-              d'utilisation
+              {durationLabel(retention.days.liveCutDays)} ; elle compte dans les sanctions des conditions
+              d'utilisation pendant 90 jours
             </td>
           </tr>
           <tr>
@@ -1481,7 +1491,7 @@
           </tr>
           <tr>
             <td>Réservations (créneau, nom affiché, participants)</td>
-            <td>Supprimées un an après la fin du créneau</td>
+            <td>Supprimées {durationLabel(retention.days.bookingDays)} après la fin du créneau</td>
           </tr>
           <tr>
             <td>Jeton de notification</td>
@@ -1512,13 +1522,13 @@
           <tr>
             <td>Ouvertures à vous signaler (« Me prévenir », associations suivies)</td>
             <td>
-              30 jours après l'ouverture, ou dès que vous appuyez sur « Ne plus me prévenir », ou à
-              la suppression de votre compte
+              {durationLabel(retention.days.openingReminderDays)} après l'ouverture, ou dès que vous appuyez
+              sur « Ne plus me prévenir », ou à la suppression de votre compte
             </td>
           </tr>
           <tr>
             <td>Signalements</td>
-            <td>90 jours après leur traitement</td>
+            <td>{durationLabel(retention.days.handledReportDays)} après leur traitement</td>
           </tr>
           <tr>
             <td>Texte d'un pseudo de communauté signalé (porté par le signalement)</td>

@@ -346,6 +346,16 @@ export class LoudnessAudio {
         }
       },
       (e: unknown) => {
+        // A context closed WHILE this resume was in flight is `released()` doing its job: the last
+        // routed element was unmounted (a reel swiped past), so no video is left on it and none can
+        // be silent. Only a refusal with a video still playing through the live context accuses.
+        if (this.#context !== ctx || !this.#playing.has(video)) {
+          Log.d(
+            'LOUDNESS',
+            `the AudioContext (${ctx.state}) answered resume() after its last routed video left: nothing to resume`
+          );
+          return;
+        }
         console.error('[LOUDNESS] a video routed and SILENT: its AudioContext refused resume()', e);
       }
     );

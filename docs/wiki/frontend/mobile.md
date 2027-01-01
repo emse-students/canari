@@ -2238,8 +2238,8 @@ Once the user swipes the app away on iOS:
 - Visible (`mutable-content`) alert pushes still arrive and wake the NSE
 - Background state-sync only resumes on next app open
 - The new-mail watch's periodic `mail_check` push (a silent one) stops too: a swiped-away iPhone gets
-  no new-mail notice until it is opened again. The alert-based path B, filtered by the NSE, is what
-  lifts it ([mail-client-transport](../mail-client-transport.md#path-b---the-notification-filter-designed-not-built))
+  no new-mail notice until it is opened again. The alert-based path B, filtered by the NSE, would have
+  lifted it; Apple refused the entitlement and it is abandoned, so this is a closed known limit ([mail-client-transport](../mail-client-transport.md#path-b---the-notification-filter-abandoned-2026-12-31))
 
 Android has no equivalent restriction.
 
@@ -2747,7 +2747,7 @@ shim against a recording port and reads `MainActivity` as text for the dispatch 
 
 **`canariWakes` moved too (2026-12-28), as two Promise requests** (`begin()` answers the session number, `proven(begun)` a boolean; contract: `ask`). `wakeSession.ts` is async and `PushNotificationService` AWAITS `beginWakeSession()` before it sends the registration, so the begin precedes the registration by construction (the page cannot send until the shell answered, and the answer is read from the session counter on the UI thread at the message). The hold-sequence read (SharedPreferences) and the keyguard read run on `bridgeIo`; `proven` reads the session, `isInForeground` and the verdict on the UI thread that delivers the answer. A begin the shell cannot answer replies `-1` (`WAKE_SESSION_NONE`): the page sends no proof and the wake stays held for its replay, said at error level; a request cut short by a hidden page rejects as page-hidden and is logged the same way. `PushNotificationService.wakeSession.test.ts` pins the order (begin answered, then registration sent; mutation: dropping the `await` fails it), the `-1` and rejected cases.
 
-**Still `addJavascriptInterface`:** `canariTurn` only. It runs inside the draw hold across a turn: its round trip must be MEASURED on the Mi 9T before it is accepted (reading in the backlog entry).
+**`canariTurn` moved last (2026-12-29), BUILT AND NOT YET ACCEPTED.** The turn's size report and its new-document signal are now `canariBridge.postMessage` calls made by the scripts the shell runs (`turnSizeScript`, `turnNewDocumentScript`; contract bridge `canariTurn`, listed under `shellBridges` because the shim never defines it; the number type is a finite JSON number, `ArgType.NUMBER`). A WebView without the port does not hold a turn at all (an error line), since a hold nothing can release is worse than a stale frame. The old interface survives ONLY in a measurement build (`CANARI_TURN_LEGACY=1` at gradle time, `BuildConfig.TURN_LEGACY`), so both medians are read on one device; it is deleted with the backlog entry once the port is accepted. Acceptance reading: [screen-orientation](screen-orientation.md#a-turn-shows-no-stale-frame-2026-11-15).
 
 ### A one-time microphone or camera grant ends the process at the save dialog (2026-12-13)
 
@@ -6939,6 +6939,48 @@ Each line was either explained and made one honest line, or fixed where it start
   it: seconds old means a stream (channel) whose callback was dropped, milliseconds means a native
   command answered twice. The next log decides the owner; muting the line would hide it.
   (1.10.1: the audit line never reached the log; see the 1.10.0 section below, which holds the mechanism now.)
+
+## The 1.12.4 logs (owner, Android, iOS and web, 2026-12-25 to 31)
+
+Six lines read against `main`. Fixed or made to say more: items 1, 2, 4, 5. Explained, unchanged: 3, 6.
+
+1. **`[LOUDNESS] a video routed and SILENT: ... refused resume() ... AudioContext is closed`**
+   (`video/loudnessPlayback.ts`, `LoudnessAudio.playing`). The closer is `released()` itself: the last
+   routed element unmounts (a reel swiped past) while the `resume()` a play asked for is still in
+   flight, the context is closed by design, and the pending promise rejects. No video was left on it,
+   so none was silent. The rejection now accuses only when the context is still the live one AND the
+   video still plays through it; otherwise it is one debug line. A video that does play keeps its route.
+2. **`[reel-backdrop] N blank reads`** (`ReelBackdrop.svelte`). A genuinely dark video (a fade-in, a night
+   shot) reads as all-black on presented frames, but so can a surface-backed decode the canvas cannot read
+   (an Android WebView quirk), and nothing tells them apart. The read now tells OPAQUE black (`black`) from
+   alpha 0 (`blank`, nothing read: the `blank reads` warning). Both are retried on the same five presented
+   frames. A `black` run is warned ONCE per session ("5 opaque-black reads: a dark video or a
+   surface-backed decode ..."), later runs are debug lines with the running count.
+3. **`[DEVICE_NOTICE] a key of this account this device never kept ... (first-sight | pinned)`**: expected,
+   not a defect. It is the 2026-12-24 own-device record ([own-device fingerprints](../protocols/own-device-fingerprints.md))
+   doing its job: a key of the owner's own account that the baselined local record does not hold alerts
+   once and is then kept, so a second line for the same key never comes. A fresh browser profile or tab
+   storage is a NEW device with a new key, hence one alert per web session (two tabs, two days = two
+   devices). `pinned` is the same rule for a key this device pinned from another group's tree that the
+   baseline did not list (a device idle beyond the list's 30 days, in no tree). Warn is the level the
+   decision chose for a security signal. Not changed; if a `pinned` line ever fires for a device the owner
+   knows, the baseline's coverage of idle devices is the thing to widen.
+4. **`[MAIL-SOCKET] ended {"kind":"failed","detail":"[N chars]"}`** (`mail/tauriSocketTransport.ts`,
+   `commands/mail_socket.rs`). The detail is the OS error's prose, redacted by the stored log. The native
+   end now also carries `kind`, the `io::ErrorKind` class (`TimedOut` is the keepalive's verdict on a dead
+   path, `ConnectionReset` a peer that dropped), and the line reads `ended: read_failed (TimedOut)`. A
+   build older than this one sends no `kind` and says so: ONLY NEW NATIVE BUILDS name the OS error, older
+   builds still log the redacted line.
+5. **`[STUCK_READ] condemned GET ... after 157 ms`** (`utils/trackedFetchCore.ts`). By the 2026-12-26
+   decision ([weak network, 14](offline-and-weak-network.md)) the proof is a later request's head, with no
+   timer and no age floor, and the page itself names this cost: a heavy GET ahead of faster neighbours is
+   cut and replayed once. Three at once on a resume is a dead-pool signature OR three slow reads, and the
+   warn alone cannot tell them apart. So the debug line after the re-send now carries the pair that does:
+   `answered 200 N ms after its re-send (condemned after M ms)` (tens of ms: a dead socket, the condemnation
+   was right; about M: the read was merely slow and was cut for nothing). An age floor would be a clock the
+   design refused: it waits for that pair in a next log.
+6. **`[TAURI] Couldn't find callback id N`**: not established, unchanged. The audit of #4691 adds the id's age
+   and registering frames next to every such line; this log's cause is read from that line, not guessed.
 
 ## The six logs members submitted (2026-12-19)
 

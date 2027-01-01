@@ -5,7 +5,6 @@
   import { browser } from '$app/env';
   import {
     listAssociationCalendarEvents,
-    createAssociationCalendarEvent,
     updateAssociationCalendarEvent,
     validateAssociationCalendarEvent,
     listAssociationLinkCandidates,
@@ -18,6 +17,7 @@
     type UpdateAssociationCalendarEventPayload,
   } from '$lib/associations/api';
   import { saveEventEdit } from '$lib/associations/eventEditWritesOwed';
+  import { saveEventCreate } from '$lib/associations/eventCreateWritesOwed';
   import { currentUserId } from '$lib/stores/userState.svelte';
   import {
     buildIcsCalendar,
@@ -332,7 +332,12 @@
         values.title
       );
     } else {
-      await createAssociationCalendarEvent(associationId, toCreatePayload(values, capabilities));
+      await saveEventCreate(
+        currentUserId(),
+        associationId,
+        toCreatePayload(values, capabilities),
+        values.title
+      );
     }
     dismissEventModal();
     await agenda.reload();

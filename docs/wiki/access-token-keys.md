@@ -153,7 +153,9 @@ receives `JWT_SECRET` at all. media-service and chat-gateway still read it, for 
 
 ## What is left
 
-Remove the HS256 window from every verifier from 2027-01-07, once it has been closed on production for a week
+Production step 2 was stored on 2026-12-31, just before the `1.12.5` stable, with the deadline `2027-01-03T23:27Z`: three
+days rather than the two hours above, because production deploys only once both stores took the version. Remove the HS256
+window from every verifier one week after the PRODUCTION deploy of that stable, not on a fixed date
 ([legacy-compatibility](legacy-compatibility.md#access-tokens-signed-hs256-2026-12-24-code-removed-from-2027-01-07)):
 that deletes the last read of `JWT_SECRET` in media-service, chat-gateway and call-service, and the line in their
 compose entries. [The remaining entry](backlog.d/hardening-asymmetric-access-token-signing.md).

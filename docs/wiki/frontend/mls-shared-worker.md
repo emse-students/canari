@@ -210,6 +210,7 @@ Every message carries the protocol number (`MLS_HOST_PROTOCOL`); a mismatch is a
   view was current.
 - **`signal`** (worker to every tab, protocol 4): a gateway signal the worker's socket received
   (`gateway-open`, a CanaQuiz game frame), unversioned and carrying no state ([pull request 3](#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17)).
+- **`presence`** (worker to every tab) and **`presence-send`** (a tab to the worker), protocol 6: the worker socket's presence push frames, and the store's `presence.watch` back ([chat-gateway-presence](../services/chat-gateway-presence.md#presence-push-decision-2026-12-29-lead-reversible)). Slice 4b binds each tab with `bindHostPresence`.
 - **`accepted { id }`** is posted the instant the worker's handler starts, and **`result { id, ok,
   value | error, version }`** when it ends. A tab knows, at every moment, which of its calls are sent,
   which are running, and which finished.
@@ -462,7 +463,7 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
       **Plus** (the 23 page modules were 4a's, DONE: [4a](mls-shared-worker-service-environment.md)) the tabs
       APPLYING the effects the worker reports; `connect` with a mirrored fence and the
       token; the reconnect owner and the registrations as worker events; the typed-error allowlist (gate
-      5); the tab installing `portSignalTransport` at each attach; the flush at "every tab hidden"; and the
+      5); the tab installing `portSignalTransport` at each attach; each tab calling `bindHostPresence(connection)` at attach (the worker side of presence push is built, [chat-gateway-presence](../services/chat-gateway-presence.md)), with the browser reading of presence push through the worker once the switch is on (a web tab shows a change without waiting for the 10 s poll); the flush at "every tab hidden"; and the
       `hello` or call that makes a worker out of the race re-elect (a call from a single tab is the
       event, already handled); and the persister in the worker (open gate: none exists there, so every
       close accuses).

@@ -22,6 +22,7 @@ export {
   isMlsManagerAbsent,
   isMlsReloadUnreadable,
   isMlsStateNotWritten,
+  isMlsStateStale,
   MlsReloadFailedError,
   MlsSessionVacantError,
   VaultOwnerUnprovenError,

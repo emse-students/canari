@@ -184,6 +184,8 @@ impl MlsManager {
                 // anyway, and the state must not change shape across a reload); a throwaway group is
                 // released by its drop (`release`), a key group by its end.
                 self.hold_kind(&group_id_str, group.extensions());
+                // The creator holds the group from epoch 0: every frame of it is ours to read.
+                self.record_join_epoch(&group_id_str, 0);
                 self.groups.insert(group_id_str, group);
                 self.mark_state_dirty();
                 Ok(())
@@ -208,6 +210,11 @@ impl MlsManager {
                             // external join's base, whose marker must not become the held one.
                             self.check_held_kind(&group_id_str, recovered.extensions())?;
                             self.hold_kind(&group_id_str, recovered.extensions());
+                            // Held in an earlier session: its first join is unknown here.
+                            self.record_join_epoch(
+                                &group_id_str,
+                                crate::welcome::JOIN_EPOCH_UNKNOWN,
+                            );
                             self.groups.insert(group_id_str.clone(), recovered);
                             self.mark_state_dirty();
                         }
@@ -334,6 +341,11 @@ impl MlsManager {
     /// re-Welcome on a group_id still present in the storage provider (`GroupAlreadyExists`).
     /// Without this purge, the "forget + re-Welcome" recovery never converges.
     pub fn forget_group(&mut self, group_id: &str, min_epoch: u64) {
+        // A group held and never recorded keeps an UNKNOWN first join, so its heal cannot write the
+        // heal's epoch as the first one. A refused external join was never entered: no mark.
+        if self.groups.contains_key(group_id) && !self.pending_external_joins.contains(group_id) {
+            self.record_join_epoch(group_id, crate::welcome::JOIN_EPOCH_UNKNOWN);
+        }
         self.groups.remove(group_id);
         self.drop_pending_submission(group_id);
         self.drop_owed_welcome(group_id);
@@ -354,6 +366,12 @@ impl MlsManager {
         if min_epoch > 0 {
             self.forgotten_group_min_epochs
                 .insert(group_id.to_string(), min_epoch);
+        } else {
+            // A key even at 0 (no constraint): the forgotten group is what an older build's rewrite
+            // cannot lose track of, so the load still marks its first join UNKNOWN.
+            self.forgotten_group_min_epochs
+                .entry(group_id.to_string())
+                .or_insert(0);
         }
         self.delete_group_from_storage(group_id);
         log::info!(

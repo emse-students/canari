@@ -135,16 +135,20 @@ async function ackChunk(
 /**
  * POSTs message ACKs in chunks of {@link ACK_CHUNK_IDS}, each with exponential backoff; the ids a
  * failed chunk and every chunk after it still owe are persisted for the next session.
+ *
+ * @returns the ids STILL OWED to the server (persisted for retry, which a tab close forgets): empty
+ *   when every one was acknowledged. The caller that keeps its own record of what is owed
+ *   (`BaseMlsService`'s ack-owed ledger) drops an id only once it is not in this list.
  */
 export async function ackMessagesWithRetry(
   historyUrl: string,
   headers: Record<string, string>,
   body: PendingAckPayload,
   log?: (msg: string) => void
-): Promise<void> {
+): Promise<string[]> {
   const persisted = readPersistedPendingAcks();
   const messageIds = [...new Set([...(persisted?.messageIds ?? []), ...body.messageIds])];
-  if (messageIds.length === 0) return;
+  if (messageIds.length === 0) return [];
 
   for (let i = 0; i < messageIds.length; i += ACK_CHUNK_IDS) {
     const chunk = { ...body, messageIds: messageIds.slice(i, i + ACK_CHUNK_IDS) };
@@ -152,8 +156,9 @@ export async function ackMessagesWithRetry(
     const owed = messageIds.slice(i);
     persistPendingAcks({ ...body, messageIds: owed });
     log?.(`[ACK] ${owed.length} id(s) persisted for retry on next connect`);
-    return;
+    return owed;
   }
   persistPendingAcks(null);
   log?.(`[ACK] ${messageIds.length} message(s) acknowledged`);
+  return [];
 }

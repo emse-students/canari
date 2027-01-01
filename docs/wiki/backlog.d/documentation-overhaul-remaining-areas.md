@@ -21,7 +21,7 @@ sides. One pull request per area (fewer, larger pull requests).
 
 | # | Area (files) | Words | Work |
 | --- | --- | --- | --- |
-| 2 | `decisions/` (154 files) | 59k | Each decision still in force becomes a rule with its reason on the page it governs; then the file goes. Last, after the area pages exist; keep `README.md` and today's records until their work ships |
+| 2 | `decisions/` (238 files left) | 59k | STARTED: the six records of 2026-11-01, 11-02, 11-07, 11-09, 11-13, 11-28 are folded and gone (their rules were already on the governed pages, two were added); the remaining `owner-decisions-of-*` files (33) and the dated folders are next, one file at a time, each rule verified against code. Each decision still in force becomes a rule with its reason on the page it governs; then the file goes. Last, after the area pages exist; keep `README.md` and today's records until their work ships |
 | 3 | `protocols/` (17) | 270k | MLS, Graine, history, push: mostly design narrative; one page per mechanism. `channel-encryption.md`, `content-free-push.md`, `sealed-names.md` only after their open pull requests merge |
 | 4 | `frontend/modules/` (25) | 560k | `chat` (132k, DONE: an index plus 17 `chat-*.md` pages, about 49k words), `calls` (73k, DONE: an index plus 20 `calls-*.md` pages, about 41k words), `forms` (65k), `posts` (49k), `auth` (45k), `reels*`, `live*`: split by feature |
 | 5 | `frontend/` top level (35) | 380k | `mobile.md` (97k), `design-reference` (46k), `offline-and-weak-network` (39k), `architecture` |

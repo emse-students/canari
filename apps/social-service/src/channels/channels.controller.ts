@@ -32,6 +32,7 @@ import {
   type GetChannelMessagesQuery,
   PublishDistributionGroupInfoDto,
   RenameChannelDto,
+  RenameWorkspaceDto,
   ReorderChannelsDto,
   ReorderWorkspacesDto,
   SendChannelMessageDto,
@@ -77,6 +78,14 @@ export const REMOVAL_RELEASES_PER_MINUTE = 60;
  * out to every member (sealed-names E2).
  */
 export const STATE_RECORD_WRITES_PER_MINUTE = 30;
+
+/**
+ * Bulk key-group reads one user may ask per minute. A load asks one request per
+ * {@link COMMUNITY_BOOT_READS_MAX} communities, and only when a roster pass actually runs; each one
+ * fans out to every community's roster and to chat-delivery. Sized well above a restless resume,
+ * far below a loop.
+ */
+export const KEY_GROUP_READS_PER_MINUTE = 30;
 
 /** Manages workspace and channel resources including membership and messages. */
 @RouteParams({
@@ -174,6 +183,20 @@ export class ChannelsController {
   @Get('workspaces/key-group-versions')
   listKeyGroupVersions(@Headers('x-user-id') xUserId: string, @Query('ids') ids?: string) {
     return this.service.listKeyGroupVersions(xUserId.trim().toLowerCase(), parseBatchIds(ids));
+  }
+
+  /**
+   * The key-group reads of several communities in one answer (`?ids=a,b,c`, at most
+   * {@link COMMUNITY_BOOT_READS_MAX}): per community the key group's reference, the roster and the
+   * revocation listing, so a cold roster pass does not read three serial routes per community
+   * (`ChannelService.listKeyGroupReads`). A client older than this route never asks it; one newer
+   * than the server meets a 404 and reads the three routes, as before.
+   */
+  @UseGuards(NginxAuthGuard, UserResourceThrottlerGuard)
+  @Throttle({ default: { limit: KEY_GROUP_READS_PER_MINUTE, ttl: 60_000 } })
+  @Get('workspaces/key-group-reads')
+  listKeyGroupReads(@Headers('x-user-id') xUserId: string, @Query('ids') ids?: string) {
+    return this.service.listKeyGroupReads(xUserId.trim().toLowerCase(), parseBatchIds(ids));
   }
 
   /** Persists the order of a community's salons for every member. Needs MANAGE_CHANNEL. */
@@ -682,6 +705,17 @@ export class ChannelsController {
     );
   }
 
+  /** Renames a community (its administrators); the slug stays. */
+  @UseGuards(NginxAuthGuard)
+  @Patch('workspaces/:workspaceId/name')
+  async renameWorkspace(
+    @Headers('x-user-id') xUserId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() body: RenameWorkspaceDto
+  ) {
+    return await this.service.renameWorkspace(workspaceId, xUserId.trim().toLowerCase(), body.name);
+  }
+
   /** Sets what this community lets a newcomer read (`shared` or `joined`). */
   @UseGuards(NginxAuthGuard)
   @Patch('workspaces/:workspaceId/history-visibility')
@@ -719,7 +753,7 @@ export class ChannelsController {
       throw new HttpException(channelAreaRefusal('WRITE_POLICY_INVALID'), HttpStatus.BAD_REQUEST);
     }
     const base = body.baseAccessRevision;
-    if (base !== undefined && !(Number.isSafeInteger(base) && base >= 0)) {
+    if (base === undefined || !(Number.isSafeInteger(base) && base >= 0)) {
       throw new HttpException(
         channelAreaRefusal('BASE_ACCESS_REVISION_INVALID'),
         HttpStatus.BAD_REQUEST
@@ -1012,12 +1046,20 @@ export class ChannelsController {
   ) {
     const user = xUserId.trim().toLowerCase();
     // ONE snapshot: a confirm committing between separate reads gave an old current row and no pending row.
-    const { records, plainRevs, myPending } = await this.sealedStateWriter.readSnapshot(
-      workspaceId,
-      user,
-      (em) => this.sealedState.listForUser(workspaceId, user, em)
-    );
-    return { writerEnabled: isSealedStateWriterEnabled(), records, plainRevs, myPending };
+    const { records, erasedScopes, plainRevs, myPending } =
+      await this.sealedStateWriter.readSnapshot(
+        workspaceId,
+        user,
+        (em) => this.sealedState.listForUser(workspaceId, user, em),
+        (em) => this.sealedState.listErasedForUser(workspaceId, user, em)
+      );
+    return {
+      writerEnabled: isSealedStateWriterEnabled(),
+      records,
+      erasedScopes,
+      plainRevs,
+      myPending,
+    };
   }
 
   /**

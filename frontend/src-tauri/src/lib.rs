@@ -124,8 +124,8 @@ use crate::commands::vss::{
     vss_referent_card, vss_referent_chain, vss_referent_chain_write, vss_referent_dossier,
     vss_referent_dossier_write, vss_referent_drop_dossiers, vss_referent_expect,
     vss_referent_forget, vss_referent_forget_ledger, vss_referent_genesis, vss_referent_identity,
-    vss_referent_lock, vss_referent_notes, vss_referent_notes_write, vss_referent_read_card,
-    vss_referent_unlock,
+    vss_referent_lock, vss_referent_notes, vss_referent_notes_write, vss_referent_pc_anchor,
+    vss_referent_pc_offer, vss_referent_read_card, vss_referent_unlock,
 };
 
 // ─── JNI functions (Android background push) ──────────────────────────────
@@ -1864,9 +1864,6 @@ pub fn run() {
         }));
     }
 
-    #[cfg(all(desktop, not(dev)))]
-    let port: u16 = 1421;
-
     let builder = tauri::Builder::default();
 
     // The log plugin: an ordinary plugin everywhere but Android, where the process logger already
@@ -1891,9 +1888,6 @@ pub fn run() {
         // does not answer honestly: desktop-class browsing reports "Macintosh", so an iPad fell
         // through every iOS branch - including the OIDC redirect URI, which App Review rejected.
         .plugin(tauri_plugin_os::init());
-
-    #[cfg(all(desktop, not(dev)))]
-    let builder = builder.plugin(tauri_plugin_localhost::Builder::new(port).build());
 
     // Self-update from the signed manifest on the stable release (`desktop_updater`). Registered on
     // every desktop build; the module decides whether this build may use it.
@@ -2067,33 +2061,15 @@ pub fn run() {
 
             #[cfg(desktop)]
             {
-                #[cfg(dev)]
+                // THE DESKTOP WINDOW LOADS FROM TAURI'S OWN ORIGIN, release and dev alike
+                // (`http://tauri.localhost` on Windows, `tauri://localhost` on macOS and Linux). It used
+                // to be served by `tauri-plugin-localhost` on `http://localhost:1421`, an origin the
+                // servers (CORS, the refresh-cookie transport, account restore) have never known: every
+                // request was refused and the app opened on "cannot reach Canari from this network"
+                // (v1.12.5-alpha.3). `.github/scripts/tests/desktop-origin.test.mjs` asserts the origin, and a test
+                // keeps the servers' lists equal to it. docs/wiki/desktop-app.md#the-window-origin
+                log::debug!("desktop window: loading the app from Tauri's own origin");
                 let url = tauri::WebviewUrl::App(std::path::PathBuf::from("/"));
-
-                #[cfg(not(dev))]
-                let url = {
-                    let localhost_url: tauri::Url =
-                        format!("http://localhost:{}", port).parse().unwrap();
-                    app.add_capability(
-                        tauri::ipc::CapabilityBuilder::new("localhost-cap")
-                            .permission("core:default")
-                            .permission("core:window:allow-show")
-                            .permission("core:window:allow-hide")
-                            .permission("core:window:allow-set-focus")
-                            .permission("core:window:allow-unminimize")
-                            .permission("core:window:allow-is-visible")
-                            .permission("core:window:allow-close")
-                            .permission("core:window:allow-destroy")
-                            .permission("core:tray:default")
-                            .permission("opener:default")
-                            .permission("notification:default")
-                            .permission("sql:default")
-                            .permission("sql:allow-execute")
-                            .remote(localhost_url.to_string())
-                            .window("main"),
-                    )?;
-                    tauri::WebviewUrl::External(localhost_url)
-                };
 
                 let mut window_config = app.config().app.windows[0].clone();
                 window_config.url = url;
@@ -2381,6 +2357,8 @@ pub fn run() {
             vss_referent_lock,
             vss_referent_card,
             vss_referent_read_card,
+            vss_referent_pc_offer,
+            vss_referent_pc_anchor,
             vss_referent_expect,
             vss_referent_genesis,
             vss_referent_chain,

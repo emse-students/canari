@@ -117,6 +117,7 @@ maybe('migration 061 and the mail-check subscription against PostgreSQL', () => 
       unused,
       unused,
       unused,
+      unused,
       unused
     );
   });

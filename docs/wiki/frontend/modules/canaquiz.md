@@ -195,7 +195,7 @@ The screen hold, the offline notice, the guest socket close and the host stop: [
 
 ## The other question types
 
-Slice 4's third part, one family at a time. Built: ordering, on [its own page](canaquiz-ordering.md#ordering-slice-4-third-part), the slider, on [its own page](canaquiz-slider.md#slider-slice-4-fourth-part), the word cloud, on [its own page](canaquiz-word-cloud.md#word-cloud-slice-4-fifth-part), the open answer, on [its own page](canaquiz-open-answer.md#open-answer-slice-4-sixth-part), and the scale, on [its own page](canaquiz-scale.md#scale-slice-4-seventh-part). The rest (pin, brainstorm, images) is in the [backlog entry](../../backlog.d/canaquiz-a-live-quiz-anyone-can-run.md).
+Slice 4's third part, one family at a time. Built: ordering, on [its own page](canaquiz-ordering.md#ordering-slice-4-third-part), the slider, on [its own page](canaquiz-slider.md#slider-slice-4-fourth-part), the word cloud, on [its own page](canaquiz-word-cloud.md#word-cloud-slice-4-fifth-part), the open answer, on [its own page](canaquiz-open-answer.md#open-answer-slice-4-sixth-part), and the scale, on [its own page](canaquiz-scale.md#scale-slice-4-seventh-part). **Question images and answer images** (owner, 2026-12-29), on [their own page](canaquiz-images.md). Pin, drop a pin and brainstorm (decided 2026-12-31 on the recommended option, [decision](../../decisions/2026-12-31/canaquiz-pin-and-brainstorm.md)), on [their own page](canaquiz-pin-brainstorm.md). What is left is in the [backlog entry](../../backlog.d/canaquiz-a-live-quiz-anyone-can-run.md).
 
 ## Settled design choices (reversible)
 

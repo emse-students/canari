@@ -17,7 +17,7 @@ import {
   Inject,
   HttpException,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
+import { InjectRepository, getDataSourceToken } from '@nestjs/typeorm';
 import {
   Repository,
   In,
@@ -26,6 +26,7 @@ import {
   LessThan,
   LessThanOrEqual,
   EntityManager,
+  DataSource,
   IsNull,
   Not,
 } from 'typeorm';
@@ -154,6 +155,7 @@ import {
   type FirstCopy,
   type SentFrameKey,
 } from '../utils/sent-frame-receipt';
+import { SEND_DATASOURCE } from '../utils/db-pool';
 import { type AnsweredAsk, announceJoinAskSettled } from '../utils/join-ask-announce';
 import { addInFlightOf, readPendingMembershipFacts } from '../utils/pending-membership-facts';
 import {
@@ -246,6 +248,7 @@ import {
   RETENTION_WINDOW_MS,
 } from '../retention.constants';
 import { assertCommitListCeiling } from '../commit-ceiling';
+import { servedGroupImageMediaId } from '../utils/served-group-image';
 import {
   PULL_CURSOR_INSTANT_SQL,
   PULL_CURSOR_START,
@@ -1429,7 +1432,15 @@ export class MessagingService {
      * ({@link CallsService.onMembersAdmitted}). Optional: a spec that builds this service by hand
      * has no calls to tell.
      */
-    @Optional() private readonly calls?: CallsService
+    @Optional() private readonly calls?: CallsService,
+    /**
+     * The data source whose own small pool serves the named sends' lock connections
+     * ({@link SEND_DATASOURCE}), so a burst of sends never takes the main pool. Optional only for a
+     * spec that builds this service by hand against one data source: the module always provides it.
+     */
+    @Optional()
+    @Inject(getDataSourceToken(SEND_DATASOURCE))
+    private readonly sendSource?: DataSource
   ) {}
 
   /**
@@ -2451,8 +2462,27 @@ export class MessagingService {
     // SETTLEMENT, so a repeat knows from the lock - never from a clock - whether the send that wrote
     // an unsettled receipt is still running (it cannot take the lock) or gone (it can: a dead
     // process's session, and its locks, ended with it). See `takeSentFrameLock`.
+    //
+    // ONE CONNECTION PER NAMED SEND, FROM A POOL OF THEIR OWN: the lock's own connection also runs
+    // the send's queries (every step of `sendFrame` takes its manager from the lock), so a send
+    // holding it asks no second connection of that pool. A send waiting for its connection holds
+    // none and one holding it needs no other, so no burst can deadlock it, whatever its size; and
+    // the pool is the named sends' (`SEND_POOL_MAX`), so a burst never takes the main pool the other
+    // routes use. The one refusal left is that pool's acquire timeout (503 `db_pool_exhausted`).
+    // Not strictly every query: the push for an offline recipient (`sendFcmForQueued`) reads the main
+    // pool, but DETACHED - nothing awaits it while the lock is held, so it forms no hold-and-wait.
+    return this.sendNamed(body, authUserIdRaw, parting, named);
+  }
+
+  /** The body of a named {@link sendMessage}: the lock's connection runs the whole send. */
+  private async sendNamed(
+    body: SendMessageBody,
+    authUserIdRaw: string | undefined,
+    parting: ReadonlyArray<{ userId: string; deviceId: string }>,
+    named: SentFrameIdentity
+  ): Promise<SendMessageResult> {
     const lock = await takeSentFrameLock(
-      this.queuedMessageRepo.manager.connection,
+      this.sendSource ?? this.queuedMessageRepo.manager.connection,
       named.groupId,
       named,
       (e) =>
@@ -2463,7 +2493,7 @@ export class MessagingService {
     );
     if (!lock.held) return this.answerInFlight(body, authUserIdRaw, named);
     try {
-      return await this.sendFrame(body, authUserIdRaw, parting);
+      return await this.sendFrame(body, authUserIdRaw, parting, lock.manager);
     } finally {
       await lock.release();
     }
@@ -2506,9 +2536,17 @@ export class MessagingService {
   private async sendFrame(
     body: SendMessageBody,
     authUserIdRaw: string | undefined,
-    parting: ReadonlyArray<{ userId: string; deviceId: string }>
+    parting: ReadonlyArray<{ userId: string; deviceId: string }>,
+    lockManager?: EntityManager
   ): Promise<SendMessageResult> {
     const traceId = this.makeTraceId('send');
+    // A NAMED SEND'S QUERIES ALL GO THROUGH `db`, the manager of the connection holding its message's
+    // lock, so it never asks the pool for a second connection while it holds that one. An unnamed
+    // send holds no lock connection, and `db` is undefined: the pool's repositories, as before.
+    // `transaction-bodies.structure.spec.ts` asserts no query of this method bypasses the choice.
+    const db = lockManager;
+    const deviceGroups = db ? db.getRepository(DeviceGroupMembership) : this.deviceGroupRepo;
+    const keyPackages = db ? db.getRepository(KeyPackage) : this.keyPackageRepo;
 
     // `senderId` is what the shared log records as the author of the frame, and what a device
     // replaying the log attributes the message - and every mutation in it - to. It was taken from
@@ -2593,7 +2631,7 @@ export class MessagingService {
         // frame, and only to devices whose every live session declared that it refuses an addressed
         // frame that is not a solicited history answer - checked below, once the targets are known.
         const addressedConversation = addressed
-          ? !(await this.isKeyDistributionGroup(groupId))
+          ? !(await this.isKeyDistributionGroup(groupId, db))
           : false;
         if (addressedConversation && (body.durable ?? !body.silent)) {
           this.logger.warn(
@@ -2613,7 +2651,7 @@ export class MessagingService {
           // when there is one - the id its own rows were written under.
           const senderUserId =
             sanitizeOptionalQueryValue(authUserIdRaw, 'x-user-id') ?? body.senderId;
-          const senderMembership = await this.deviceGroupRepo.findOne({
+          const senderMembership = await deviceGroups.findOne({
             where: { groupId, userId: senderUserId, deviceId: body.senderDeviceId },
           });
           if (!senderMembership) {
@@ -2624,7 +2662,9 @@ export class MessagingService {
             // A DELETED GROUP IS ASKED FIRST: its deletion swept every row, so its members land here
             // too, and the client's outbox reads `group_deleted` (410) to drop the conversation -
             // a 403 would leave it retrying a group that no longer exists.
-            await this.enqueueForLiveGroup([], groupId, 'SEND', traceId, undefined);
+            await this.enqueueForLiveGroup([], groupId, 'SEND', traceId, undefined, {
+              manager: db,
+            });
             this.logger.error(
               `[SEND][${traceId}] REJECT sender_not_member group=${groupId} device=${body.senderDeviceId}`
             );
@@ -2648,7 +2688,7 @@ export class MessagingService {
           }
         }
 
-        const memberships = await this.deviceGroupRepo.find({
+        const memberships = await deviceGroups.find({
           where: {
             groupId,
             status: 'active' as const,
@@ -2669,7 +2709,7 @@ export class MessagingService {
           frameEpoch === null
             ? []
             : (
-                await this.deviceGroupRepo.find({
+                await deviceGroups.find({
                   where: {
                     groupId,
                     status: 'pending' as const,
@@ -2693,7 +2733,7 @@ export class MessagingService {
         // `active` membership whose device merely went quiet still has its KeyPackage for the
         // whole 90-day window, so a legitimately offline device is never dropped.
         const recipientKeyPackages = recipients.length
-          ? await this.keyPackageRepo.find({
+          ? await keyPackages.find({
               where: {
                 deviceId: In([...new Set(recipients.map((m) => m.deviceId))]),
               },
@@ -2859,7 +2899,7 @@ export class MessagingService {
           );
           const missing = routable.filter((_, i) => present[i] !== 1);
           if (missing.length > 0) {
-            const { restored, gone } = await this.restoreRoutes(groupId, missing);
+            const { restored, gone } = await this.restoreRoutes(groupId, missing, db);
             if (restored.length > 0) {
               this.logger.warn(
                 `[SEND][${traceId}] MEMBERS_CACHE_REPAIRED group=${groupId} added=${restored.length} of=${routable.length}` +
@@ -2950,6 +2990,7 @@ export class MessagingService {
         return await this.enqueueForLiveGroup(rows, body.groupId, 'SEND', traceId, sealed, {
           seats,
           receipt,
+          manager: db,
         });
       } catch (e) {
         if (!(e instanceof FrameAlreadyReceived)) throw e;
@@ -2960,7 +3001,7 @@ export class MessagingService {
     if (toDeliver.length > 0) {
       queuedRows = await enqueueOnce(toDeliver, { exempt: new Set(partingConsumed) });
       if (repeat.of)
-        return this.answerRepeat(traceId, body, receipt, repeat.of, durable, addressed);
+        return this.answerRepeat(traceId, body, receipt, repeat.of, durable, addressed, db);
       this.logger.log(`[SEND][${traceId}] QUEUED count=${queuedRows.length}`);
       if (partingConsumed.length > 0 && body.groupId) {
         await this.redis
@@ -2982,7 +3023,7 @@ export class MessagingService {
       if (body.proto && body.groupId && !body.isCommit && !body.isWelcome) {
         await enqueueOnce([]);
         if (repeat.of)
-          return this.answerRepeat(traceId, body, receipt, repeat.of, durable, addressed);
+          return this.answerRepeat(traceId, body, receipt, repeat.of, durable, addressed, db);
       }
       // TWO CAUSES, AND THE SENTENCE USED TO NAME NEITHER. `toDeliver` empties for one of exactly
       // two reasons and they want opposite readings: a group that named no other device has nobody
@@ -3028,7 +3069,7 @@ export class MessagingService {
       // conversation list (migration 057). A mutation (reaction, edit, read mark) is silent and
       // moves nothing, as it moves nothing on a device that holds the messages.
       if (!body.silent) {
-        await this.noteLastMessage(body.groupId as string, receivedAt, traceId);
+        await this.noteLastMessage(body.groupId as string, receivedAt, traceId, db);
       }
     }
 
@@ -3047,7 +3088,7 @@ export class MessagingService {
     // copies still queued (`finishFirstCopy`).
     if (receipt && body.groupId) {
       const groupId = body.groupId;
-      await markSentFrameSettled(this.queuedMessageRepo.manager, groupId, receipt).catch(
+      await markSentFrameSettled(db ?? this.queuedMessageRepo.manager, groupId, receipt).catch(
         (e: unknown) =>
           this.logger.warn(
             `[SEND][${traceId}] RECEIPT_NOT_SETTLED group=${groupId} msg=${receipt.messageId.slice(0, 8)} ` +
@@ -5921,13 +5962,16 @@ export class MessagingService {
   }
 
   /** Whether `groupId` is a Graine key-distribution group (a community's or a private salon's). */
-  private async isKeyDistributionGroup(groupId: string): Promise<boolean> {
-    return (await this.keyDistributionScope(groupId)) !== null;
+  private async isKeyDistributionGroup(groupId: string, db?: EntityManager): Promise<boolean> {
+    return (await this.keyDistributionScope(groupId, db)) !== null;
   }
 
   /** The scope owning `groupId` if it is a key-distribution group, `null` for a conversation. */
-  private async keyDistributionScope(groupId: string): Promise<DistributionScope | null> {
-    const group = await this.groupRepo.findOne({
+  private async keyDistributionScope(
+    groupId: string,
+    db?: EntityManager
+  ): Promise<DistributionScope | null> {
+    const group = await (db ? db.getRepository(Group) : this.groupRepo).findOne({
       where: { id: groupId },
       select: { id: true, distributionWorkspaceId: true, distributionChannelId: true },
     });
@@ -7269,9 +7313,9 @@ export class MessagingService {
     try {
       const row = await this.groupRepo.findOne({
         where: { id: groupId },
-        select: { id: true, imageMediaId: true },
+        select: { id: true, imageMediaId: true, imageSealed: true },
       });
-      const id = row?.imageMediaId;
+      const id = row ? servedGroupImageMediaId(row) : null;
       return typeof id === 'string' && id.length > 0 ? id : null;
     } catch (e) {
       this.logger.warn(
@@ -7867,10 +7911,11 @@ export class MessagingService {
    */
   private async restoreRoutes(
     groupId: string,
-    candidates: ReadonlyArray<{ userId: string; deviceId: string }>
+    candidates: ReadonlyArray<{ userId: string; deviceId: string }>,
+    db?: EntityManager
   ): Promise<{ restored: string[]; gone: string[] }> {
     const wanted = candidates.map((c) => `${c.userId}:${c.deviceId}`);
-    return withSeatLock(this.groupRepo.manager, groupId, async (m) => {
+    return withSeatLock(db ?? this.groupRepo.manager, groupId, async (m) => {
       const rows = await m.getRepository(DeviceGroupMembership).find({
         where: {
           groupId,
@@ -8737,11 +8782,14 @@ export class MessagingService {
       receipt?: SentFrameKey;
       /** The authenticated sender of a Welcome: the only one whose copy may repair a stored tree. */
       treeRepairBy?: string;
+      /** The connection a named send holds its lock on: the write runs there, in a transaction of its own. */
+      manager?: EntityManager;
     } = {}
   ): Promise<QueuedMessage[]> {
     const { seats, welcome, receipt, treeRepairBy } = opts;
-    if (!groupId) return this.queuedMessageRepo.save(rows);
-    const stored = await this.queuedMessageRepo.manager.transaction(async (manager) => {
+    const outer = opts.manager ?? this.queuedMessageRepo.manager;
+    if (!groupId) return outer.getRepository(QueuedMessage).save(rows);
+    const stored = await outer.transaction(async (manager) => {
       // THE SEAT LOCK, SHARED, BEFORE THE GROUP ROW - the order every seat writer takes them in. The
       // recipients were read with no lock, so an eviction may have deleted a seat and its queued
       // frames since; holding the lock shared, no eviction runs until these rows are written, and the
@@ -8903,12 +8951,13 @@ export class MessagingService {
     receipt: SentFrameKey | undefined,
     first: FirstCopy,
     durable: boolean,
-    addressed: Set<string> | null
+    addressed: Set<string> | null,
+    db?: EntityManager
   ): Promise<SendMessageResult> {
     if (first.settled || !receipt || !body.groupId) {
       return this.answerRepeatedFrame(traceId, body.groupId, receipt, first.receivedAt);
     }
-    return this.finishFirstCopy(traceId, body, receipt, first, durable, addressed);
+    return this.finishFirstCopy(traceId, body, receipt, first, durable, addressed, db);
   }
 
   /**
@@ -8935,10 +8984,11 @@ export class MessagingService {
     receipt: SentFrameKey,
     first: FirstCopy,
     durable: boolean,
-    addressed: Set<string> | null
+    addressed: Set<string> | null,
+    db?: EntityManager
   ): Promise<SendMessageResult> {
     const groupId = body.groupId as string;
-    const manager = this.queuedMessageRepo.manager;
+    const manager = db ?? this.queuedMessageRepo.manager;
     if (!(await takeSentFrameSettlement(manager, groupId, receipt))) {
       return this.answerRepeatedFrame(traceId, groupId, receipt, first.receivedAt);
     }
@@ -8955,7 +9005,7 @@ export class MessagingService {
     if (historyEligible(body, durable, addressed)) {
       // The first send may have stopped before its note: written again at the FIRST copy's instant,
       // which the GREATEST makes a no-op when it had been written.
-      if (!body.silent) await this.noteLastMessage(groupId, first.receivedAt, traceId);
+      if (!body.silent) await this.noteLastMessage(groupId, first.receivedAt, traceId, db);
       const held = await this.historyHoldsFirstCopy(groupId, receipt.senderDeviceId, first);
       if (!held) {
         // The first copy's own ciphertext when a queued row still carries it; when every copy was
@@ -9126,9 +9176,14 @@ export class MessagingService {
    * enqueue transaction. A failure is said and swallowed - the frame is delivered either way, and the
    * next visible frame of the group writes the fact again.
    */
-  private async noteLastMessage(groupId: string, receivedAt: Date, traceId: string): Promise<void> {
+  private async noteLastMessage(
+    groupId: string,
+    receivedAt: Date,
+    traceId: string,
+    db?: EntityManager
+  ): Promise<void> {
     try {
-      await this.groupRepo.manager.query(NOTE_LAST_MESSAGE_SQL, [groupId, receivedAt]);
+      await (db ?? this.groupRepo.manager).query(NOTE_LAST_MESSAGE_SQL, [groupId, receivedAt]);
     } catch (e) {
       this.logger.warn(
         `[SEND][${traceId}] LAST_MESSAGE_NOT_NOTED group=${groupId} - the conversation list of a device with no history orders it by its previous visible frame until the next one: ${String(e)}`

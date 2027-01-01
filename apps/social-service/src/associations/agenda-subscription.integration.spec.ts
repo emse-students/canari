@@ -7,8 +7,7 @@
  * reads it, and what it serves is asked of the shipped SQL each time. The cases are the owner's: a
  * holder outside an association's audience gets nothing until they join it; a holder who loses their
  * space stops receiving it on the SAME token; a students-only event follows the holder's public; a
- * legacy `sig` link that is not a (campus, formation) pair answers an EMPTY calendar, a pair is served
- * as before; the erasure's own statement deletes the row and the token then answers 403. Last, the
+ * former `sig` selection link is refused with a 403 (removed 2026-12-29); the erasure's own statement deletes the row and the token then answers 403. Last, the
  * table is built from the ENTITY alone (`synchronize`), and the one-statement subscribe still gives
  * one row per selection on it.
  *
@@ -40,7 +39,6 @@ import { createPostNotificationsTable } from '../posts/post-notifications.it-sch
 import { Form } from '../forms/entities/form.entity';
 import { Submission } from '../forms/entities/submission.entity';
 import { FormSeatHold } from '../forms/entities/form-seat-hold.entity';
-import { signAgendaSelection } from './agenda-signature';
 import { ERASURE_STATEMENTS } from '../internal/account-erasure';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { testGridService } from '../grid/grid.fixture';
@@ -108,33 +106,27 @@ maybe('the agenda subscription link against PostgreSQL (migration 173)', () => {
     return uids(body);
   }
 
-  /** What a legacy `sig` link for `selection` is served, as a calendar app reads it: event ids. */
-  async function servedLegacy(selection: {
+  /** What a former `sig` link for `selection` is answered: the typed 403 of an unsigned read. */
+  async function refusedLegacy(selection: {
     campus?: string;
     formation?: string;
     associationId?: string;
-  }): Promise<string[]> {
-    const sig = signAgendaSelection({
-      campus: (selection.campus ?? null) as never,
-      formation: (selection.formation ?? null) as never,
-      associationId: selection.associationId ?? null,
-    });
-    const res = response();
-    const body = await controller.aggregatedCalendarFeedIcs(
+  }): Promise<unknown> {
+    const call = controller.aggregatedCalendarFeedIcs(
       undefined,
       undefined,
       selection.associationId,
       undefined,
-      res as never,
+      response() as never,
       selection.campus,
       selection.formation,
-      sig,
+      'a-former-signature',
       undefined
     );
-    // Still a valid calendar, so the app keeps the subscription and shows nothing.
-    expect(res.statusCode).toBe(200);
-    expect(body).toContain('BEGIN:VCALENDAR');
-    return uids(body);
+    return call.then(
+      () => 'served',
+      (error: { response?: { code?: string } }) => error.response?.code
+    );
   }
 
   beforeAll(async () => {
@@ -237,9 +229,7 @@ maybe('the agenda subscription link against PostgreSQL (migration 173)', () => {
       none,
       none,
       ds.getRepository(Form),
-      none,
       redis,
-      none,
       none,
       none,
       { enabled: () => false, tell: async () => 0 } as never
@@ -350,16 +340,16 @@ maybe('the agenda subscription link against PostgreSQL (migration 173)', () => {
     }
   });
 
-  it('(d) a legacy sig that is not a pair answers an EMPTY calendar; a pair is served as before', async () => {
-    // An association alone was signed for anyone: N reaches one space, W every space - both empty.
-    expect(await servedLegacy({ associationId: N })).toEqual([]);
-    expect(await servedLegacy({ associationId: W })).toEqual([]);
-    // A campus alone (the staff link) and a formation alone (signed before 2026-10-07): empty.
-    expect(await servedLegacy({ campus: SE })).toEqual([]);
-    expect(await servedLegacy({ formation: 'ICM' })).toEqual([]);
-    // A pair is unchanged: every legitimate holder was in that space.
-    expect(await servedLegacy({ campus: SE, formation: 'ICM' })).toEqual([EI, EN, EW].sort());
-    expect(await servedLegacy({ campus: SE, formation: 'ICM', associationId: N })).toEqual([EN]);
+  it('(d) a former sig link, pair or not, is refused with the typed 403', async () => {
+    for (const selection of [
+      { associationId: N },
+      { campus: SE },
+      { formation: 'ICM' },
+      { campus: SE, formation: 'ICM' },
+      { campus: SE, formation: 'ICM', associationId: N },
+    ]) {
+      expect(await refusedLegacy(selection)).toBe('AGENDA_SIGNATURE_REQUIRED');
+    }
   });
 
   it('(f) a staff holder is served EXACTLY its in-app agenda: its grants and memberships, and nothing of its campus otherwise', async () => {
@@ -491,9 +481,7 @@ maybe('the agenda subscription link against PostgreSQL (migration 173)', () => {
         none,
         none,
         fromEntity.getRepository(Form),
-        none,
         { incr: () => Promise.resolve(1), deleteByPattern: () => Promise.resolve(0) } as never,
-        none,
         none,
         none,
         { enabled: () => false, tell: async () => 0 } as never

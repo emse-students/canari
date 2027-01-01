@@ -30,7 +30,7 @@ import { noteMissingSeed } from './repair';
 import { requireGraineRuntime, isGraineReady } from './runtime';
 import { claimStateAsk, pruneStateAsks } from './stateReadLedger';
 import { openStateRecord, stateRecordAuthorMatches, type StateRecordBody } from './stateRecord';
-import { stateChannelIdOf, type NameStateScope } from './stateScope';
+import { stateChannelIdOf, type NameStateScope, type StateScope } from './stateScope';
 import { noteOpenedStateSession, notedStateNote } from './stateSeedNotes';
 
 /** A name this device opened, with the plaintext revision the record mirrors. */
@@ -81,7 +81,7 @@ function scopeOfRow(row: StateRecordRowDto): NameStateScope | null {
   return { kind: row.kind, workspaceId: row.workspaceId.toLowerCase() };
 }
 
-/** One row opened, or why not. Never throws: a record that does not open is a plaintext fallback. */
+/** One names' row opened, or why not. Never throws: a record that does not open is a plaintext fallback. */
 async function openRow(
   deps: StateReaderDeps,
   workspaceId: string,
@@ -92,7 +92,6 @@ async function openRow(
     console.warn(`[STATE] a ${row.kind} record of the answer names no place: ignored`);
     return null;
   }
-  const stateChannelId = stateChannelIdOf(scope);
   // THE ROW MUST BE THIS COMMUNITY'S: the answer is the server's word, and a genuine record of
   // another community served here would name this one's rail and be filed under its notes.
   if (
@@ -104,6 +103,66 @@ async function openRow(
     );
     return null;
   }
+  return await openSealedRow(deps, workspaceId, scope, row, {
+    askKey: workspaceId,
+    label: row.kind,
+    // THE CLEAR COLUMN AND THE SIGNED BODY MUST AGREE ON THE ORIGIN: the server's "a mirrored record
+    // never replaces an authored one" rests on the column a writer states, the body is what the
+    // writer signed. A disagreeing row is a writer lying to the server's guard: refused, accused,
+    // the plaintext stays - and NOT NOTED, so a refused row never advances the counter this device
+    // holds as the floor.
+    agrees: (body) => {
+      if (typeof row.originHint === 'string' && row.originHint !== body.origin) {
+        console.error(
+          `[STATE] ACCUSATION: ${row.kind} record of session ${row.sessionId.slice(0, 8)} states origin ${row.originHint} but signed ${body.origin}: refused`
+        );
+        return false;
+      }
+      return true;
+    },
+  });
+}
+
+/** The columns every sealed row carries, the names' and the nicknames' alike. */
+export interface SealedRowCore {
+  counter: number;
+  sessionId: string;
+  minterUserId: string;
+  nonce: string;
+  ciphertext: string;
+  signature: string;
+}
+
+/** What {@link openSealedRow} needs beyond the row: the ledger key, a label for the logs, two rules. */
+export interface OpenSealedRowOptions {
+  /** The ask-once ledger key: a community id for the names, a key of its own for the nicknames. */
+  askKey: string;
+  /** What the row is, for the logs. */
+  label: string;
+  /** A row minted by an erased account names the erasure marker: the endorsement alone then vouches. */
+  erasedMinterMarker?: string;
+  /**
+   * Checked on the OPENED body, before the session is noted: false refuses the row and it never
+   * advances the counter this device holds as a floor. The check logs its own reason.
+   */
+  agrees?: (body: StateRecordBody) => boolean;
+}
+
+/**
+ * Opens ONE sealed row of `scope` from the seed this device holds, with every check the names' reader
+ * made and the nicknames' reader needs the same: the counter never goes backwards, one counter is
+ * one session, the session is stored for this text and community, the row's minter is the endorsed
+ * one, the record opens. A missing seed is asked for once ({@link claimStateAsk}). Null on any
+ * refusal, said here; never throws.
+ */
+export async function openSealedRow(
+  deps: Pick<StateReaderDeps, 'userId' | 'storage' | 'deviceKey' | 'engine' | 'askForSeed'>,
+  workspaceId: string,
+  scope: StateScope,
+  row: SealedRowCore,
+  opts: OpenSealedRowOptions
+): Promise<StateRecordBody | null> {
+  const stateChannelId = stateChannelIdOf(scope);
   const note = notedStateNote(deps.userId, workspaceId, stateChannelId);
   const noted = note?.counter ?? 0;
   if (row.counter < noted) {
@@ -122,7 +181,7 @@ async function openRow(
   }
   const session = await deps.storage.getGraineSession(row.sessionId, deps.deviceKey());
   if (!session?.v2) {
-    if (claimStateAsk(workspaceId, row.sessionId)) {
+    if (claimStateAsk(opts.askKey, row.sessionId)) {
       console.info(
         `[STATE] ${stateChannelId.slice(0, 20)}: the seed of session ${row.sessionId.slice(0, 8)} is not held, asking once`
       );
@@ -143,7 +202,13 @@ async function openRow(
     );
     return null;
   }
-  if (!stateRecordAuthorMatches(row.minterUserId, session.senderId)) {
+  const erased =
+    opts.erasedMinterMarker !== undefined && row.minterUserId === opts.erasedMinterMarker;
+  if (erased) {
+    console.info(
+      `[STATE] ${stateChannelId.slice(0, 20)}: the minter of this ${opts.label} record was erased, the session's endorsement alone vouches`
+    );
+  } else if (!stateRecordAuthorMatches(row.minterUserId, session.senderId)) {
     console.warn(
       `[STATE] ${stateChannelId.slice(0, 20)}: the row's minter is not the session's endorsed one, the record is ignored`
     );
@@ -160,17 +225,7 @@ async function openRow(
       sealed: { nonce: row.nonce, ciphertext: row.ciphertext, signature: row.signature },
       engine: deps.engine(),
     });
-    // THE CLEAR COLUMN AND THE SIGNED BODY MUST AGREE ON THE ORIGIN: the server's "a mirrored record
-    // never replaces an authored one" rests on the column a writer states, the body is what the
-    // writer signed. A disagreeing row is a writer lying to the server's guard: refused, accused,
-    // the plaintext stays - and NOT NOTED, so a refused row never advances the counter this device
-    // holds as the floor.
-    if (typeof row.originHint === 'string' && row.originHint !== body.origin) {
-      console.error(
-        `[STATE] ACCUSATION: ${row.kind} record of session ${row.sessionId.slice(0, 8)} states origin ${row.originHint} but signed ${body.origin}: refused`
-      );
-      return null;
-    }
+    if (opts.agrees && !opts.agrees(body)) return null;
     noteOpenedStateSession(deps.userId, workspaceId, stateChannelId, {
       counter: row.counter,
       sessionId: row.sessionId,
@@ -214,6 +269,30 @@ export async function readOpenedState(
     );
     return null;
   }
+  return await openAnswer(d, workspaceId, answer);
+}
+
+/**
+ * Opens the rows of an answer the CALLER already holds (and decides on): no second fetch, so what a
+ * decision reads is exactly the rows it was made from. Null without a Graine runtime (and no `deps`).
+ */
+export async function openedFromAnswer(
+  workspaceId: string,
+  answer: StateRecordsAnswer,
+  deps?: StateReaderDeps
+): Promise<OpenedCommunityState | null> {
+  if (!deps && !isGraineReady()) {
+    console.debug('[STATE] no Graine runtime yet: no record is opened');
+    return null;
+  }
+  return await openAnswer(deps ?? defaultStateReaderDeps(), workspaceId, answer);
+}
+
+async function openAnswer(
+  d: StateReaderDeps,
+  workspaceId: string,
+  answer: StateRecordsAnswer
+): Promise<OpenedCommunityState> {
   pruneStateAsks(workspaceId, new Set(answer.records.map((r) => r.sessionId)));
   const state: OpenedCommunityState = {
     community: null,
@@ -249,6 +328,49 @@ export async function readOpenedState(
     } opened`
   );
   return state;
+}
+
+/** The counter of the tombstone (an erased record, counter only) the answer serves for the scope, or null. */
+export function tombstoneCounterOf(
+  answer: StateRecordsAnswer,
+  scope: NameStateScope
+): number | null {
+  const found = (answer.erasedScopes ?? []).find((t) =>
+    scope.kind === 'salon'
+      ? t.kind === 'salon' && t.channelId?.toLowerCase() === scope.channelId
+      : t.kind === scope.kind
+  );
+  return found && Number.isSafeInteger(found.counter) ? found.counter : null;
+}
+
+/**
+ * Whether a scope with NO served record is honestly empty: nothing was ever noted on this device, or
+ * the answer serves a tombstone whose counter is not BELOW the counter this device noted (a tombstone
+ * under what it opened is a provable lie). Otherwise the server hides a row it once served. Pure.
+ */
+export function emptyScopeIsHonest(tombstone: number | null, notedCounter: number): boolean {
+  if (notedCounter <= 0) return true;
+  return tombstone !== null && tombstone >= notedCounter;
+}
+
+/**
+ * The `basedOnPlainRev` the SIGNED body of a scope's record carries, from what this device opened,
+ * or null when that record was not opened (absent, seed missing, refused). The served column is the
+ * server's word and can be lowered; this one is the writer's, so a decision about a record that must
+ * not be steerable by the server reads it (owner, 2026-12-30). Pure.
+ */
+export function signedRevisionOf(
+  opened: OpenedCommunityState | null,
+  scope: NameStateScope
+): number | null {
+  if (!opened) return null;
+  const value =
+    scope.kind === 'community'
+      ? opened.community?.basedOnPlainRev
+      : scope.kind === 'roles'
+        ? opened.roles?.basedOnPlainRev
+        : opened.salons.get(scope.channelId.toLowerCase())?.basedOnPlainRev;
+  return typeof value === 'number' ? value : null;
 }
 
 /** The behind-plaintext verdicts already said, by revision pair: a line per fact, not per listing. */

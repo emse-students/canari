@@ -18,7 +18,7 @@ const FIRST_UNDER_THE_RULE = 108;
  * global, so `test` holds no `lastIndex` between files.
  */
 const TAKES_A_LOCK =
-  /^\s*(ALTER\s+TABLE|CREATE\s+(UNIQUE\s+)?(INDEX|TABLE)|DROP\s+(INDEX|TABLE))/im;
+  /^\s*(ALTER\s+TABLE|CREATE\s+(UNIQUE\s+)?(INDEX|TABLE)|DROP\s+(INDEX|TABLE|TRIGGER)|CREATE\s+(OR\s+REPLACE\s+)?(FUNCTION|TRIGGER))/im;
 
 const read = (name: string): string => readFileSync(join(MIGRATIONS, name), 'utf8');
 

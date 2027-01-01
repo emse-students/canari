@@ -1,6 +1,7 @@
 import {
   ADDRESSED_HISTORY_CAPABILITY,
   JOIN_ASK_CAPABILITY,
+  PRESENCE_PUSH_CAPABILITY,
   gatewaySocketUrl,
 } from './frameDelivery';
 import { getClientAppVersion } from '$lib/utils/appVersion';
@@ -14,7 +15,7 @@ import tauriMlsService from '$lib/services/TauriMlsService.ts?raw';
  * answers off for every device it runs on - so both openers build their URL through ONE function.
  */
 describe('the gateway socket URL', () => {
-  it('declares the addressed-history and join-ask capabilities, and no retired one, with or without a token', () => {
+  it('declares the addressed-history, join-ask and presence-push capabilities, and no retired one, with or without a token', () => {
     for (const token of [undefined, 'tok']) {
       const { url } = gatewaySocketUrl('wss://example.test', 'device 1', token);
       const query = new URL(url).searchParams;
@@ -23,6 +24,7 @@ describe('the gateway socket URL', () => {
       expect(query.get('caps')?.split(',')).toEqual([
         ADDRESSED_HISTORY_CAPABILITY,
         JOIN_ASK_CAPABILITY,
+        PRESENCE_PUSH_CAPABILITY,
       ]);
       expect(query.get('token')).toBe(token ?? null);
     }
@@ -61,5 +63,7 @@ describe('the gateway socket URL', () => {
   ])('%s opens its socket through it', (_name, source) => {
     expect(source).toMatch(/gatewaySocketUrl\(/);
     expect(source).not.toMatch(/\/api\/ws\?device_id=/);
+    // A member socket never puts the access token in the URL: the ticket (or the cookie) only.
+    expect(source).toMatch(/gatewaySocketUrl\(\s*\w+,\s*deviceId,\s*undefined,\s*ticket\s*\)/);
   });
 });

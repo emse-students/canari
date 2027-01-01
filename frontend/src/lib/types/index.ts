@@ -1,4 +1,5 @@
 import type { NameSync } from '$lib/utils/chat/groupName';
+import type { GroupImageRef } from '$lib/utils/chat/groupImage';
 /**
  * Lifecycle state of a conversation - the SINGLE source replacing the old
  * `(isReady, deletedRemotely)` pair.
@@ -137,6 +138,15 @@ export interface AddMessageToChatOptions {
    * (an older build, or a proof this device could not check). Shown with a marker, never refused.
    */
   restoredUnverified?: boolean;
+  /**
+   * A row ONLY THIS device may hold: the outbox's send-failure and edge-blocked lines, the eviction
+   * notice, the device-notice contact line. Stored (sealed) with the row, and read by the history
+   * reconciliation, which never describes it in a digest or state key, never pulls it and never
+   * relays it in a bundle (`readHistoryMessages`). A property carried at the write, never guessed
+   * from the `system` sender: shared notices (member added, rename) are `system` rows too, and a new
+   * device legitimately restores them.
+   */
+  deviceLocal?: boolean;
   /**
    * This call is the ONLY writer the row will ever get on this device - the acting device's own
    * visible notice (`sendVisibleNotice`), which MLS never echoes back. Such a row takes the live
@@ -342,8 +352,24 @@ export interface Conversation {
   nameSync?: NameSync;
   conversationType?: ConversationType;
   directPeerId?: string;
-  /** Media-service ID of the group image (unencrypted avatar). Channels never carry one. */
+  /**
+   * Media-service ID of the group image. With {@link Conversation.imageRef} it names an ENCRYPTED
+   * attachment (a picture a current build set); alone it is the PUBLIC picture an older client set.
+   * Channels never carry one.
+   */
   imageMediaId?: string | null;
+  /**
+   * The key material that opens {@link Conversation.imageMediaId} as an encrypted attachment, learnt
+   * from the MLS frame that stated it (`groupImage.ts`). Absent: no picture, or a public one.
+   */
+  imageRef?: GroupImageRef;
+  /**
+   * The server time of the MLS statement that set the picture (a `groupImageChanged` frame, or the
+   * one a join push restates), bounded by the frame's signed time - the name's rule (`nameAt`). Absent:
+   * no frame this device read dated it, so the server's list still corrects it. Once present, only a
+   * later statement changes the picture (`groupImageSupersedes`).
+   */
+  imageAt?: number;
   /**
    * This account's seat is an invitation-link ask no member has answered yet, as the server's
    * conversation list last said - see `ConversationMeta.awaitingAdmission`. Read as a NEVER-ADMITTED

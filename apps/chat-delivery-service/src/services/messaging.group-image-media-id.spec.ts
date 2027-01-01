@@ -19,7 +19,7 @@ describe('MessagingService.groupImageMediaId', () => {
     await expect(call(findOne)).resolves.toBe('media-1');
     expect(findOne).toHaveBeenCalledWith({
       where: { id: 'g1' },
-      select: { id: true, imageMediaId: true },
+      select: { id: true, imageMediaId: true, imageSealed: true },
     });
   });
 

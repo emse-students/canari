@@ -60,7 +60,7 @@ WHERE "lastName" ILIKE :'last' AND "firstName" ILIKE :'first';`
 | Games | `minesweeper_scores`, `minesweeper_challenges`, `minesweeper_bans`, `minesweeper_medal_prefs`, `minesweeper_loss_summaries` (`userId`) |
 | Media index | media-service metadata, by `ownerId` (`GET /api/mls/admin/storage` for totals; the blobs are ciphertext) |
 
-Legacy `association_push_mutes` rows (an association id and an account id, no content) of accounts erased before the stage-two drop are kept until that drop, targeted `1.12.6`.
+The legacy `association_push_mutes` table is dropped by social migration 272 (held): no erasure statement names it, and the rows it held go with it.
 
 Check the column names against the entity before running: the entity files are under
 `apps/*/src/**/entities/`, and an unnamed `@Entity()` takes the snake_case of its class

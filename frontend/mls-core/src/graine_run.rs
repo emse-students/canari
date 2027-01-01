@@ -437,6 +437,14 @@ impl MlsManager {
         let leaves_after = leaf_keys(group);
         let epoch = group.epoch().as_u64();
         if self.pending_external_joins.remove(group_id) {
+            // THE JOIN EPOCH is the one the accepted join's own commit created: every frame sealed
+            // under an earlier epoch predates this device. First join only (a heal keeps the record).
+            if !self.joined_epochs.contains_key(group_id) {
+                log::debug!(
+                    "merge_pending_commit_for: {group_id} first joined at epoch {epoch} (external commit)"
+                );
+                self.joined_epochs.insert(group_id.to_string(), epoch);
+            }
             // The kind the accepted join carries is the one this device holds from now on (a no-op
             // when it already held one: `check_held_kind` judged it at the join).
             self.held_kinds

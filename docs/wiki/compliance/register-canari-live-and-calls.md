@@ -162,7 +162,7 @@ broadcasting.
   standing (cuts on record, suspension end, withdrawal), the account itself.
 
 **Retention.** Reports as C12 (handled ones 90 days after handling, which a cut does by marking them
-reviewed); a cut **90 days** after it was made (`LIVE_CUT_RETENTION_MS`, the 30-second live sweep),
+reviewed); a cut **90 days** after it was made (the admin setting `retentionLiveCutDays`, 90 by default and never below 90, stamped at the cut; the 30-second live sweep),
 which is also the ladder's memory; a withdrawal until staff lift it or the account is erased; a REPORTED
 chat line until its report is handled and **never more than 90 days** after it was kept
 (`LIVE_CHAT_REPORT_MAX_KEEP_MS`), erased by the live sweep and with its report if deleted

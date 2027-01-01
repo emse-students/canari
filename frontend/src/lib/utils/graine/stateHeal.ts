@@ -15,8 +15,9 @@
  *  - LEADER TAB ONLY: a seal mints and distributes with the leader's MLS state, and parallel tabs
  *    would multiply the queue rows of every seed (about 100 KB per record on a 199-seat group).
  *  - SEQUENTIAL: one record at a time, the next only after the previous ended.
- *  - ONLY WHAT THE LIST ANSWER REPORTS MISSING: a scope with a current record is never touched, so a
- *    community with no record gets exactly one per scope, however often the step is run.
+ *  - ONLY WHAT THE LIST ANSWER REPORTS MISSING OR BEHIND: a scope with no record, or whose record
+ *    is behind the plaintext revision (an old client renamed after it). A record current against the
+ *    plaintext is never touched, so a community gets exactly one per scope, however often the step is run.
  *  - EACH RECORD IS SEALED AGAINST THE REVISION THE PLAINTEXT HAD WHEN IT WAS READ: the plaintext
  *    read is bracketed by two reads of the revisions, and a scope whose revision moved between them
  *    (or that got a record meanwhile) is skipped, so a name is never sealed under a revision that
@@ -34,6 +35,14 @@ import {
   type WorkspaceDetailDto,
 } from '$lib/services/ChannelService';
 import { isGraineReady, requireGraineRuntime } from './runtime';
+import {
+  openedFromAnswer,
+  signedRevisionOf,
+  emptyScopeIsHonest,
+  tombstoneCounterOf,
+  type OpenedCommunityState,
+} from './stateReader';
+import { notedStateNote } from './stateSeedNotes';
 import { pendingStateIntents } from './stateIntentJournal';
 import { stateChannelIdOf, type NameStateScope } from './stateScope';
 import {
@@ -50,6 +59,17 @@ export interface StateHealDeps {
     getWorkspaceDetailById(workspaceId: string): Promise<WorkspaceDetailDto>;
   };
   write: (request: StateWriteRequest) => Promise<StateWriteOutcome>;
+  /**
+   * The records this device OPENED (signature checked): "behind the plaintext" is decided from the
+   * `basedOnPlainRev` they SIGNED, never from the unsigned column the server serves. Opened out of
+   * the SAME answer the heal decides on (no second fetch).
+   */
+  readOpened: (
+    workspaceId: string,
+    answer: StateRecordsAnswer
+  ) => Promise<OpenedCommunityState | null>;
+  /** The counter this account noted for the scope when it opened a record (0 when none): an omitted row is then an accusation. */
+  notedCounter: (userId: string, workspaceId: string, scope: NameStateScope) => number;
   isLeader: () => boolean;
   /** The signed-in account, or null when none: read again before each write (an account switch ends the run). */
   currentUser: () => string | null;
@@ -59,6 +79,9 @@ function defaultStateHealDeps(): StateHealDeps {
   return {
     api: channelService,
     write: (request) => writeStateRecord(request),
+    readOpened: (workspaceId, answer) => openedFromAnswer(workspaceId, answer),
+    notedCounter: (userId, workspaceId, scope) =>
+      notedStateNote(userId, workspaceId, stateChannelIdOf(scope))?.counter ?? 0,
     isLeader: () => mlsGestureHost().runsHere(),
     currentUser: () => (isGraineReady() ? requireGraineRuntime('read the account').userId : null),
   };
@@ -83,20 +106,44 @@ const EMPTY_REPORT: StateHealReport = {
   stoppedBecause: null,
 };
 
-const holdsRecord = (answer: StateRecordsAnswer, scope: NameStateScope): boolean =>
-  answer.records.some((r) =>
+const recordOf = (answer: StateRecordsAnswer, scope: NameStateScope) =>
+  answer.records.find((r) =>
     scope.kind === 'salon'
       ? r.kind === 'salon' && r.channelId?.toLowerCase() === scope.channelId
       : r.kind === scope.kind
   );
 
 /**
- * The scopes the list answer reports WITHOUT a current record, in a fixed order (the community, the
- * roles, then each salon by id): what the heal may seal, and nothing else. Pure.
+ * Whether the heal may seal a scope: it has NO record, or its record is BEHIND the plaintext: the
+ * `basedOnPlainRev` the record SIGNED (read from the opened body, never from the unsigned column the
+ * server serves, which a server could lower to trigger a re-seal) is under the scope's current
+ * revision (an old client or a stale tab renamed the plaintext after it; owner, 2026-12-30). A record
+ * current against the plaintext is never touched, and a record this device did not open (so whose
+ * signed revision it cannot compare) is left alone. The server decides again in its insert and at
+ * the confirm.
  */
-export function missingStateScopes(
+function needsHeal(
+  answer: StateRecordsAnswer,
+  opened: OpenedCommunityState | null,
+  scope: NameStateScope
+): boolean {
+  if (!recordOf(answer, scope)) return true;
+  const rev = revisionOf(answer, scope);
+  const signed = signedRevisionOf(opened, scope);
+  return rev !== null && signed !== null && signed < rev;
+}
+
+/**
+ * The scopes the heal may seal, in a fixed order (the community, the roles, then each salon by id):
+ * those the list answer reports WITHOUT a record, or with a record behind the plaintext, and nothing
+ * else. Pure.
+ */
+export function healCandidateScopes(
   workspaceId: string,
-  answer: StateRecordsAnswer
+  answer: StateRecordsAnswer,
+  opened: OpenedCommunityState | null,
+  notedCounter: (scope: NameStateScope) => number = () => 0,
+  userId = ''
 ): NameStateScope[] {
   const id = workspaceId.toLowerCase();
   const scopes: NameStateScope[] = [
@@ -107,7 +154,32 @@ export function missingStateScopes(
       .sort()
       .map((channelId): NameStateScope => ({ kind: 'salon', channelId })),
   ];
-  return scopes.filter((scope) => !holdsRecord(answer, scope));
+  return scopes.filter((scope) => {
+    if (!needsHeal(answer, opened, scope)) return false;
+    if (
+      !recordOf(answer, scope) &&
+      !emptyScopeIsHonest(tombstoneCounterOf(answer, scope), notedCounter(scope))
+    ) {
+      // NOTHING IS SERVED, NOT EVEN A TOMBSTONE, FOR A SCOPE THIS DEVICE ONCE OPENED: sealing the
+      // plaintext now would put the server's chosen word over a record it hides. Skipped, accused
+      // once per session and scope. A served tombstone not below the noted counter is an honestly erased scope and heals; one below it is a provable lie.
+      accuseOmittedRow(userId, id, scope);
+      return false;
+    }
+    return true;
+  });
+}
+
+const accused = new Set<string>();
+
+/** Accuses an omitted row once per app session and scope (a listing repeats it, the log must not). */
+function accuseOmittedRow(userId: string, workspaceId: string, scope: NameStateScope): void {
+  const key = `${userId}|${workspaceId}|${stateChannelIdOf(scope)}`;
+  if (accused.has(key)) return;
+  accused.add(key);
+  console.error(
+    `[STATE_HEAL] ACCUSATION: ${stateChannelIdOf(scope).slice(0, 24)} of ${workspaceId.slice(0, 8)}: no record is served but this device opened one before, left alone`
+  );
 }
 
 /** The plaintext revision the answer reports for a scope, or null when it reports none. */
@@ -154,7 +226,7 @@ function plaintextOf(
 const flights = new Map<string, Promise<StateHealReport>>();
 
 /**
- * Seals, as `mirrored`, every scope of the community the list answer reports without a record.
+ * Seals, as `mirrored`, every scope of the community the list answer reports without a record or behind the plaintext.
  * SINGLE-FLIGHT per community (a second call joins the running one). Resolves with what happened,
  * never rejects: every branch is logged.
  */
@@ -198,9 +270,16 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
     console.info('[STATE_HEAL] the server writer switch is off: nothing is sealed');
     return { ...EMPTY_REPORT, stoppedBecause: 'writer-off' };
   }
-  const missing = missingStateScopes(workspaceId, before);
+  const opened = await deps.readOpened(workspaceId, before);
+  const missing = healCandidateScopes(
+    workspaceId,
+    before,
+    opened,
+    (scope) => deps.notedCounter(user, workspaceId, scope),
+    user
+  );
   console.info(
-    `[STATE_HEAL] ${workspaceId.slice(0, 8)}: ${missing.length} scope(s) without a record`
+    `[STATE_HEAL] ${workspaceId.slice(0, 8)}: ${missing.length} scope(s) without a record or behind the plaintext`
   );
   const report: StateHealReport = { ...EMPTY_REPORT, missing: missing.length };
   if (missing.length === 0) return report;
@@ -219,7 +298,11 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
       report.skipped++;
       continue;
     }
-    if (revisionOf(after, scope) !== rev || holdsRecord(after, scope)) {
+    if (
+      revisionOf(after, scope) !== rev ||
+      recordOf(after, scope)?.sessionId !== recordOf(before, scope)?.sessionId ||
+      !needsHeal(after, opened, scope)
+    ) {
       console.info(`[STATE_HEAL] ${label}: it moved while being read, left for a later run`);
       report.skipped++;
       continue;
@@ -368,7 +451,9 @@ export async function autoHealCommunityState(
   const report = await healCommunityState(workspaceId, deps);
   if (report.stoppedBecause) {
     const owned = pendingStateIntents(userId).some(
-      (i) => i.workspaceId.toLowerCase() === workspaceId.toLowerCase()
+      // A nickname intent is the nickname writer's, never the names heal's retry to wait for.
+      (i) =>
+        i.workspaceId.toLowerCase() === workspaceId.toLowerCase() && i.intent.kind !== 'nickname'
     );
     if (owned) {
       console.info(

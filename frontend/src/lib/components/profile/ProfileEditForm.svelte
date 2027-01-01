@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { lastPromoYear } from '$lib/pricing/criteriaOptions';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import Select from '$lib/components/ui/Select.svelte';
@@ -70,7 +71,7 @@
     const entryCampus = campus || CAMPUSES[0] || '';
     const formation = formationsOfCampus(entryCampus)[0] ?? '';
     Log.d('profile.edit', `add cursus ${formation}@${entryCampus}`);
-    cursus = [...cursus, { formation, promo: new Date().getFullYear(), campus: entryCampus }];
+    cursus = [...cursus, { formation, promo: lastPromoYear(), campus: entryCampus }];
   }
 
   /** An entry's campus changed: its formation must still be attached there, or it moves to one that is. */

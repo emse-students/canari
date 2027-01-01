@@ -120,9 +120,7 @@ maybe('no two active entities are indistinguishable, against PostgreSQL', () => 
       unused,
       unused,
       unused,
-      unused,
       redis as never,
-      unused,
       unused,
       unused,
       { enabled: () => false, tell: async () => 0 } as never
