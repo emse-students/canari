@@ -162,6 +162,8 @@ maybe('the sealed nickname writer against PostgreSQL', () => {
       { status: 'pending', counter: 1, minterUserId: 'moderator' },
     ]);
     expect((await writer.list(WS, 'other')).records).toEqual([]);
+    // A pending PUT announces nothing: only the confirm does.
+    expect(publish).not.toHaveBeenCalled();
     expect(
       await writer.confirm(WS, 'moderator', { memberId: targetMember, sessionId: b.sessionId })
     ).toMatchObject({
@@ -178,6 +180,16 @@ maybe('the sealed nickname writer against PostgreSQL', () => {
       { workspaceId: WS, kind: 'nickname', memberId: targetMember },
       expect.arrayContaining(['moderator', 'other'])
     );
+  });
+
+  it('a targeted list serves only the named member, and refuses a malformed member id', async () => {
+    await write('moderator', targetMember);
+    await write('moderator', otherMember);
+    expect((await writer.list(WS, 'other')).records).toHaveLength(2);
+    // MUTATION: ignoring the member filter serves both rows.
+    const one = await writer.list(WS, 'other', targetMember);
+    expect(one.records.map((r) => r.memberId)).toEqual([targetMember]);
+    await expect(writer.list(WS, 'other', 'not-a-uuid')).rejects.toMatchObject({ status: 400 });
   });
 
   it('keeps one current row per member, replacing it on a higher counter', async () => {

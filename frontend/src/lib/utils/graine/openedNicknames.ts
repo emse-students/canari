@@ -82,16 +82,69 @@ export function heldOpenedNicknames(workspaceId: string): OpenedNicknames | unde
   return held.get(workspaceId.toLowerCase());
 }
 
+/**
+ * Replaces ONE member's record in the community's held snapshot (the record-written signal path reads
+ * one member's record, never the whole table). A null record removes the member: the plaintext then
+ * names them. Returns the new snapshot.
+ */
+export function mergeOpenedNickname(
+  workspaceId: string,
+  memberId: string,
+  record: OpenedNickname | null
+): OpenedNicknames {
+  const ws = workspaceId.toLowerCase();
+  const next = new Map(held.get(ws) ?? []);
+  if (record) next.set(memberId.toLowerCase(), record);
+  else next.delete(memberId.toLowerCase());
+  held.set(ws, next);
+  return next;
+}
+
+/** The user a membership row id was last noted for in a community, or undefined. */
+export function heldUserOfMember(workspaceId: string, memberId: string): string | undefined {
+  const wanted = memberId.toLowerCase();
+  for (const [userId, identity] of identities.get(workspaceId.toLowerCase()) ?? []) {
+    if (identity.memberId === wanted) return userId;
+  }
+  return undefined;
+}
+
+/** The last PLAINTEXT statement of the server about a member (a list entry or an event). */
+export interface PlaintextStatement extends PlaintextNickname {
+  userId: string;
+  [key: string]: unknown;
+}
+
+const statements = new Map<string, Map<string, PlaintextStatement>>();
+
+/** Remembers the server's latest plaintext statement about a user, for a one-member re-resolve. */
+export function noteNicknameStatement(workspaceId: string, statement: PlaintextStatement): void {
+  const ws = workspaceId.toLowerCase();
+  const byUser = statements.get(ws) ?? new Map();
+  byUser.set(statement.userId.trim().toLowerCase(), statement);
+  statements.set(ws, byUser);
+}
+
+/** The latest plaintext statement noted for a user of a community, or undefined. */
+export function heldNicknameStatement(
+  workspaceId: string,
+  userId: string
+): PlaintextStatement | undefined {
+  return statements.get(workspaceId.toLowerCase())?.get(userId.trim().toLowerCase());
+}
+
 /** Forgets a community's records (it left this device, or the account changed). */
 export function forgetOpenedNicknames(workspaceId: string): void {
   held.delete(workspaceId.toLowerCase());
   identities.delete(workspaceId.toLowerCase());
+  statements.delete(workspaceId.toLowerCase());
 }
 
 /** Forgets every community's records (tests, sign-out). */
 export function resetOpenedNicknames(): void {
   held.clear();
   identities.clear();
+  statements.clear();
 }
 
 /**

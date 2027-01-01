@@ -172,6 +172,27 @@ describe('readOpenedNicknames', () => {
     const opened = await readOpenedNicknames(WS, deps());
     expect(opened?.has(M1)).toBe(false);
     expect(opened?.get(M2)?.nickname).toBe('Kept');
+    // The authority check judges the ENDORSED account, never the marker the row carries.
+    // MUTATION: handing on row.minterUserId makes this the erasure marker.
+    expect(opened?.get(M2)?.minterUserId).toBe('carol');
+  });
+
+  it('a targeted read asks for one member and leaves the ledger of the others alone', async () => {
+    const asked: Array<string | undefined> = [];
+    answer.records = [await serve(M1, bodyOf('Capitaine'))];
+    const d = deps();
+    d.api = {
+      getNicknameRecords: async (_ws: string, memberId?: string) => {
+        asked.push(memberId);
+        return answer;
+      },
+    };
+    claimStateAsk(nicknameAskKey(WS), 'other-session');
+    const opened = await readOpenedNicknames(WS, d, M1);
+    expect(asked).toEqual([M1]);
+    expect(opened?.get(M1)?.nickname).toBe('Capitaine');
+    // A full read of this answer would have pruned 'other-session' from the ask-once ledger.
+    expect(claimStateAsk(nicknameAskKey(WS), 'other-session')).toBe(false);
   });
 
   it('asks a missing seed ONCE, under a ledger key the names read cannot free (MISSING RECORD)', async () => {

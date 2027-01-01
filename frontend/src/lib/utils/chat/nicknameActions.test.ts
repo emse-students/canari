@@ -35,9 +35,11 @@ import {
   checkReportedNickname,
   loadCommunityNicknames,
   refreshCommunityNicknames,
+  refreshMemberNickname,
   saveNickname,
   type NicknamePlace,
 } from './nicknameActions';
+import { holdCommunityRoster, resetCommunityRoster } from '$lib/utils/graine/communityRoster';
 import {
   heldOpenedNicknames,
   holdOpenedNicknames,
@@ -70,6 +72,7 @@ beforeEach(() => {
     members: [
       { userId: 'mod', roleIds: ['r1'] },
       { userId: 'bob', roleIds: [] },
+      { userId: 'demoted', roleIds: [] },
     ],
     roles: [{ id: 'r1', name: 'Moderateur', permissions: ['channel.moderate'] }],
   });
@@ -482,5 +485,98 @@ describe('refreshCommunityNicknames - the coalesced re-read on a nickname record
     await first;
     // MUTATION: calling loadCommunityNicknames per event makes this 6.
     expect(listCommunityNicknames).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('refreshMemberNickname - the targeted re-read on the record-written signal', () => {
+  const rec = (nickname: string | null, minterUserId = 'mod') => ({
+    nickname,
+    basedOnPlainRev: 3,
+    minterUserId,
+    isReset: nickname === null,
+  });
+  beforeEach(() => resetCommunityRoster());
+
+  /** Learns member M1 the way a list does, so the signal has an identity and a statement to use. */
+  async function learnBob() {
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    readOpenedNicknames.mockResolvedValue(new Map());
+    await loadCommunityNicknames('w1');
+    listCommunityNicknames.mockClear();
+    readOpenedNicknames.mockClear();
+    getWorkspaceDetailById.mockClear();
+  }
+
+  it('reads ONE member record, no list and no roster fetch, and shows it', async () => {
+    await learnBob();
+    holdCommunityRoster('w1', { moderators: new Set(['mod']), members: new Set(['mod', 'bob']) });
+    readOpenedNicknames.mockResolvedValue(new Map([[M1, rec('Sealed')]]));
+    await refreshMemberNickname('w1', M1, 'test');
+    // MUTATION: a list-level read (or a roster fetch) per signal makes these fail - the O(N^2) cost.
+    expect(readOpenedNicknames).toHaveBeenCalledTimes(1);
+    expect(readOpenedNicknames).toHaveBeenCalledWith('w1', undefined, M1);
+    expect(listCommunityNicknames).not.toHaveBeenCalled();
+    expect(getWorkspaceDetailById).not.toHaveBeenCalled();
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Sealed');
+    expect(heldOpenedNicknames('w1')?.get(M1)?.nickname).toBe('Sealed');
+  });
+
+  it('with no roster held applies nothing and never fetches one (an unknown roster, warned)', async () => {
+    await learnBob();
+    readOpenedNicknames.mockResolvedValue(new Map([[M1, rec('Sealed')]]));
+    await refreshMemberNickname('w1', M1, 'test');
+    expect(getWorkspaceDetailById).not.toHaveBeenCalled();
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Plain');
+  });
+
+  it('a record whose writer is a member with no grant is refused on this path too', async () => {
+    await learnBob();
+    holdCommunityRoster('w1', {
+      moderators: new Set(['mod']),
+      members: new Set(['mod', 'bob', 'demoted']),
+    });
+    readOpenedNicknames.mockResolvedValue(new Map([[M1, rec('Sealed', 'demoted')]]));
+    await refreshMemberNickname('w1', M1, 'test');
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Plain');
+  });
+
+  it('a member this device does not know yet takes ONE list-level read instead', async () => {
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    readOpenedNicknames.mockResolvedValue(new Map());
+    await refreshMemberNickname('w1', M1, 'test');
+    expect(listCommunityNicknames).toHaveBeenCalledTimes(1);
+  });
+
+  it('an unreadable answer keeps what is held', async () => {
+    await learnBob();
+    holdCommunityRoster('w1', { moderators: new Set(['mod']), members: new Set(['mod', 'bob']) });
+    readOpenedNicknames.mockResolvedValue(new Map([[M1, rec('Sealed')]]));
+    await refreshMemberNickname('w1', M1, 'test');
+    readOpenedNicknames.mockResolvedValue(null);
+    await refreshMemberNickname('w1', M1, 'test');
+    expect(heldOpenedNicknames('w1')?.get(M1)?.nickname).toBe('Sealed');
+  });
+});
+
+describe('list-level reads apply the authority check with a fresh roster', () => {
+  it('a record of a writer who left the community stands', async () => {
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    readsAs(
+      new Map([
+        [M1, { nickname: 'Sealed', basedOnPlainRev: 3, minterUserId: 'gone', isReset: false }],
+      ])
+    );
+    await loadCommunityNicknames('w1');
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Sealed');
+  });
+
+  it('an unreadable roster leaves the plaintext, and the next read retries', async () => {
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    readsAs(opened('Sealed', 3));
+    getWorkspaceDetailById.mockRejectedValueOnce(new Error('down'));
+    await loadCommunityNicknames('w1');
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Plain');
+    await loadCommunityNicknames('w1');
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Sealed');
   });
 });

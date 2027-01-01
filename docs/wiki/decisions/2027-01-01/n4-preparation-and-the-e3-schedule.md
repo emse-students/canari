@@ -21,6 +21,11 @@ conversation, so nothing may stop serving the plaintext before the device can do
    alone). Moderators come from the community detail answer now served (members and role grants),
    because the sealed roles record carries labels, not grants. Why weaker is accepted: see
    [the readers page](../../protocols/sealed-nicknames-readers.md#n4-preparation-built-2027-01-01).
+3b. **Amended the same day after the deep review (lead, reversible):**
+   - A record whose writer is NO LONGER A MEMBER of the community stands (logged at info with that reason), like an erased one; a writer who is a CURRENT member with no grant, not resetting themselves, is the real contradiction (refused, ERROR `ACCUSATION`). The check uses the ENDORSED sender (the session's `senderId`), never the server's clear minter column, and the erased marker skips nothing.
+   - An unreadable or unknown roster is a transport failure: nothing but a self-reset is applied THIS read, logged at WARN, retried at the next read (no timer).
+   - The re-seal follows the WRITER's own word: a distinct outcome `earlier-unended` (an earlier write of this member is journaled, this one was not started) keeps the wanted nickname; `retry-later` (this write's own intent is kept) keeps nothing, the resume owns it. One write per entry at a time, with an end heard meanwhile acted on once.
+   - The signal path reads ONE member's record (`GET .../nickname-records?memberId=`) and judges its writer against the roster the device ALREADY HOLDS; with none held it applies nothing (warned), never fetching. **No store of members and their role grants existed on the client**, so one was made (`communityRoster.ts`) and is filled by the list-level read (from the community detail answer), reset at sign-out.
 4. **E3 is scheduled one stable after the `1.12.5` floor, after the E2c production flip.** It does not
    ship before both.
 

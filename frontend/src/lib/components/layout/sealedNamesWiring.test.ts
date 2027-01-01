@@ -158,7 +158,7 @@ describe('ChatBackgroundService - the nickname record signal (N4 preparation)', 
     const written = handlerOf('onStateRecordWritten', 900);
     // MUTATION: dropping the branch sends a nickname event to the names' re-read.
     expect(written).toMatch(
-      /if \(event\.kind === 'nickname'\) \{\s*void refreshCommunityNicknames\(event\.workspaceId,/
+      /if \(event\.kind === 'nickname'\) \{[^}]*void refreshMemberNickname\(\s*event\.workspaceId,\s*event\.memberId/
     );
   });
 });

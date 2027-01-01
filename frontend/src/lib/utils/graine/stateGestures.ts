@@ -14,7 +14,18 @@
  */
 
 import { isGraineReady, requireGraineRuntime } from './runtime';
-import { setNicknameIntentEndedListener, writeStateRecord } from './stateWriter';
+import {
+  setNicknameIntentEndedListener,
+  writeStateRecord,
+  type StateWriteOutcome,
+} from './stateWriter';
+import {
+  deleteWanted,
+  getWanted,
+  setWanted,
+  wantedKey,
+  type WantedNickname,
+} from './wantedNicknames';
 
 /**
  * A community was created (`plainRev` 0: nothing was written before it) or renamed (the name, slug
@@ -77,50 +88,71 @@ export function sealNicknameState(
     nickname,
     plainRev,
     userId: isGraineReady() ? requireGraineRuntime('seal a nickname').userId : undefined,
+    inFlight: false,
+    endedDuringFlight: false,
   };
   // THE LATEST ANSWER WINS: a newer edit replaces a wanted one that has not been sealed yet.
-  wantedNicknames.set(wantedKey(workspaceId, member), wanted);
+  setWanted(wantedKey(workspaceId, member), wanted);
   void sealWantedNickname(wanted);
 }
 
-/** What the latest plaintext answer said a member's nickname is, still to be sealed. */
-interface WantedNickname {
-  workspaceId: string;
-  memberId: string;
-  nickname: string | null;
-  plainRev: number;
-  /** The account that made the edit; a write for another account is refused by the writer. */
-  userId?: string;
-}
-
-const wantedNicknames = new Map<string, WantedNickname>();
-const wantedKey = (workspaceId: string, memberId: string) =>
-  `${workspaceId.toLowerCase()}|${memberId.toLowerCase()}`;
-
 /**
- * Seals a wanted nickname. A `retry-later` (an earlier write of the SAME member is still unended, or
- * the transport failed) keeps it wanted: the names have a heal, the nicknames have none, so the
- * re-seal is done from the latest plaintext answer the moment the earlier write ENDS
- * ({@link resealNicknameAfterEnd}), never by a timer and never in a loop. Any other outcome ends it.
+ * Seals a wanted nickname and ends it or keeps it by what the WRITER says, never by a guess:
+ *  - `earlier-unended`: an earlier write of this member is still journaled and this one was not even
+ *    started. It stays wanted and is sealed when that write ends ({@link resealNicknameAfterEnd}).
+ *  - `retry-later`: THIS write's own intent is kept, and the resume owns it, so sealing again would
+ *    double it: nothing is kept (a journal that could not save leaves no intent, the remaining gap
+ *    named in the wiki).
+ *  - anything else: done.
+ * One write per entry at a time: `inFlight` is checked before and cleared after, and an end heard
+ * meanwhile is remembered (`endedDuringFlight`) and acts ONCE when the write returns
+ * `earlier-unended`, so the end that arrives between the writer's check and its answer is not lost.
+ * Never a timer, never an unbounded loop: each further attempt needs one more observed end.
  */
 async function sealWantedNickname(wanted: WantedNickname): Promise<void> {
   const key = wantedKey(wanted.workspaceId, wanted.memberId);
-  console.debug(`[STATE] sealing the wanted nickname of member ${wanted.memberId.slice(0, 8)}`);
-  const outcome = await writeStateRecord({
-    workspaceId: wanted.workspaceId,
-    scope: { kind: 'nickname', workspaceId: wanted.workspaceId, memberId: wanted.memberId },
-    content: { kind: 'nickname', nickname: wanted.nickname },
-    basedOnPlainRev: wanted.plainRev,
-    ...(wanted.userId ? { expectedUserId: wanted.userId } : {}),
-  });
-  if (wantedNicknames.get(key) !== wanted) return; // a newer edit owns the member now
-  if (outcome === 'retry-later') {
-    console.info(
-      `[STATE] the nickname of member ${wanted.memberId.slice(0, 8)} is kept to be sealed when the earlier write ends`
+  if (wanted.inFlight) {
+    wanted.endedDuringFlight = true;
+    console.debug(
+      `[STATE] the wanted nickname of member ${wanted.memberId.slice(0, 8)} is being written, the end is noted`
     );
     return;
   }
-  wantedNicknames.delete(key);
+  wanted.inFlight = true;
+  wanted.endedDuringFlight = false;
+  console.debug(`[STATE] sealing the wanted nickname of member ${wanted.memberId.slice(0, 8)}`);
+  let outcome: StateWriteOutcome;
+  try {
+    outcome = await writeStateRecord({
+      workspaceId: wanted.workspaceId,
+      scope: { kind: 'nickname', workspaceId: wanted.workspaceId, memberId: wanted.memberId },
+      content: { kind: 'nickname', nickname: wanted.nickname },
+      basedOnPlainRev: wanted.plainRev,
+      ...(wanted.userId ? { expectedUserId: wanted.userId } : {}),
+    });
+  } finally {
+    wanted.inFlight = false;
+  }
+  if (getWanted(key) !== wanted) return; // a newer edit owns the member now
+  if (outcome !== 'earlier-unended') {
+    if (outcome === 'retry-later') {
+      console.info(
+        `[STATE] the nickname write of member ${wanted.memberId.slice(0, 8)} is kept by its own intent: the resume owns it`
+      );
+    }
+    deleteWanted(key);
+    return;
+  }
+  if (wanted.endedDuringFlight) {
+    console.info(
+      `[STATE] an earlier write of member ${wanted.memberId.slice(0, 8)} ended while this one was being written: once more`
+    );
+    await sealWantedNickname(wanted);
+    return;
+  }
+  console.info(
+    `[STATE] the nickname of member ${wanted.memberId.slice(0, 8)} waits for the earlier write to end`
+  );
 }
 
 /**
@@ -133,11 +165,11 @@ export function resealNicknameAfterEnd(
   memberId: string
 ): Promise<void> {
   const key = wantedKey(workspaceId, memberId);
-  const wanted = wantedNicknames.get(key);
+  const wanted = getWanted(key);
   if (!wanted) return Promise.resolve();
   if (wanted.userId && wanted.userId !== userId) {
     console.warn('[STATE] a wanted nickname of another account is dropped, not sealed');
-    wantedNicknames.delete(key);
+    deleteWanted(key);
     return Promise.resolve();
   }
   console.info(
@@ -149,11 +181,6 @@ export function resealNicknameAfterEnd(
 setNicknameIntentEndedListener((userId, workspaceId, memberId) => {
   void resealNicknameAfterEnd(userId, workspaceId, memberId);
 });
-
-/** Forgets every wanted nickname (tests, sign-out). */
-export function resetWantedNicknames(): void {
-  wantedNicknames.clear();
-}
 
 /** A role label changed: the labels and the revision the label write answered with. */
 export function sealRoleLabelsState(

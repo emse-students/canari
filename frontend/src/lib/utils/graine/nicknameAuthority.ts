@@ -1,34 +1,41 @@
 /**
  * WHO MAY HAVE WRITTEN A SEALED NICKNAME RECORD, checked by the reader (sealed nicknames, N4
- * preparation, decided 2027-01-01 by the lead during the owner's absence, reversible).
+ * preparation, decided 2027-01-01 by the lead during the owner's absence, reversible; amended the same
+ * day after the deep review).
  *
  * The server refuses a write the rule forbids (`mayWriteCommunityNickname`: a moderator any record, the
- * member named only a reset), but the reader trusts the session's endorsement only, so a STALE writer
- * (a moderator demoted since) or a lying server could name people. Before the plaintext stops being
- * served (N4) the device therefore accepts a record only when its minter is:
- *  - the MEMBER it names and the record is a RESET (a self-write is a reset only); or
- *  - a CURRENT MODERATOR of the community (`channel.moderate`, or `channel.manage` or
- *    `workspace.manage`, which subsume it - the server's own list of grants); or
- *  - the erased-account marker, which only the session's endorsement can vouch for.
+ * member named only a reset), but the reader trusts the session's endorsement only, so a writer who
+ * holds no grant could name people through a lying server. Before the plaintext stops being served
+ * (N4) the device therefore judges each record by its ENDORSED SENDER (the session's `senderId`, the
+ * account the signature binds - never the server's clear `minterUserId` column, and the erased marker
+ * skips nothing: an erased account's session still names who it was):
+ *  - the sender is the MEMBER the record names and the record is a RESET: applied, whatever the roster;
+ *  - the roster is UNKNOWN (never read, or unreadable): nothing else is applied THIS READ, said at
+ *    WARN (a transport failure, not an accusation), and the next read retries - no timer;
+ *  - the sender is a CURRENT MODERATOR (`channel.moderate`, or `channel.manage` or `workspace.manage`,
+ *    which subsume it - the server's own list): applied;
+ *  - the sender is NO LONGER A MEMBER of the community (it left, or was erased): the record STANDS,
+ *    said at info with that reason. An honest write of a moderator who has since left is not a lie,
+ *    and a departed account cannot write again;
+ *  - the sender is a CURRENT MEMBER with no grant, not resetting themselves: the real contradiction,
+ *    refused and accused at ERROR.
  *
- * WEAKER THAN A ROLES HISTORY, AND ACCEPTED: the moderators are read from the roles and members the
- * community's detail answer serves NOW (the sealed roles record carries labels, never grants, so it
- * cannot say who moderates), not as they stood at the record's revision. So (1) a moderator demoted
- * AFTER an honest write has that record refused and the member shows no nickname until a current
- * moderator or the member rewrites it (fail closed: a name is lost, never forged); (2) a server
- * lying about roles can make its chosen account look like a moderator - it can already name
- * people today by serving the plaintext, and a history would be served by the same server.
- * Unknown moderators (the read failed) refuse every record a self-reset does not cover, for the same
- * reason. A proper roles history is the answer if either cost ever shows.
+ * WEAKER THAN A ROLES HISTORY, AND ACCEPTED: the roster is read from the community detail answer
+ * served NOW (the sealed roles record carries labels, never grants), not as it stood at the record's
+ * revision. So (1) a moderator DEMOTED but still a member has that earlier honest record refused (the
+ * member shows no nickname until a current moderator or the member rewrites it: a name is lost,
+ * never forged); (2) a server lying about roles can make its chosen account look like a moderator,
+ * which it can already do today by serving the plaintext. A roles history is the answer if either
+ * cost shows.
  *
- * Pure apart from the one service read, which the tests replace.
+ * COST: the roster is fetched once per LIST-level read of a community's nicknames (opening its
+ * member list, the panel), never per signalled write; a write's signal path reads the held roster
+ * and one member's record ({@link authorizeOpenedNicknames} with no fetch).
  */
 
 import { channelService } from '$lib/services/ChannelService';
+import { holdCommunityRoster, type CommunityRoster } from './communityRoster';
 import type { OpenedNickname, OpenedNicknames } from './openedNicknames';
-
-/** The marker an erased account's records carry as their minter (the server's `[deleted]`). */
-const ERASED_MINTER = '[deleted]';
 
 /** The permissions that grant moderation: the server's `MODERATION_GRANTING_PERMISSIONS`. */
 export const MODERATION_GRANTING_PERMISSIONS = [
@@ -44,48 +51,52 @@ export interface NicknameIdentity {
 }
 
 /**
- * The users holding a moderation grant in a community, from its detail answer (members with their
- * role ids, roles with their permissions). Null when the answer could not be read.
+ * Reads a community's roster (its members, and who holds a moderation grant) from its detail answer
+ * and HOLDS it. Null when the answer could not be read (said at warn): unknown, never empty.
  */
-export async function readCommunityModerators(
-  workspaceId: string
-): Promise<ReadonlySet<string> | null> {
-  console.debug(`[STATE] reading the moderators of community ${workspaceId.slice(0, 8)}`);
+export async function readCommunityRoster(workspaceId: string): Promise<CommunityRoster | null> {
+  console.debug(`[STATE] reading the roster of community ${workspaceId.slice(0, 8)}`);
   try {
     const detail = await channelService.getWorkspaceDetailById(workspaceId);
     const granting = new Set(
       (detail.roles ?? [])
         .filter((r) =>
-          (r.permissions ?? []).some((p) => MODERATION_GRANTING_PERMISSIONS.includes(p as never))
+          (r.permissions ?? []).some((p) =>
+            (MODERATION_GRANTING_PERMISSIONS as readonly string[]).includes(p)
+          )
         )
         .map((r) => r.id)
     );
     const moderators = new Set<string>();
+    const members = new Set<string>();
     for (const m of detail.members ?? []) {
-      if ((m.roleIds ?? []).some((id) => granting.has(id)))
-        moderators.add(m.userId.trim().toLowerCase());
+      const user = m.userId.trim().toLowerCase();
+      members.add(user);
+      if ((m.roleIds ?? []).some((id) => granting.has(id))) moderators.add(user);
     }
-    return moderators;
+    const roster = { moderators, members };
+    holdCommunityRoster(workspaceId, roster);
+    return roster;
   } catch (e) {
     console.warn(
-      `[STATE] the moderators of community ${workspaceId.slice(0, 8)} could not be read, nickname records another person wrote are not applied: ${String(e)}`
+      `[STATE] the roster of community ${workspaceId.slice(0, 8)} could not be read, nickname records another person wrote are not applied this read: ${String(e)}`
     );
     return null;
   }
 }
 
 /**
- * Keeps the opened records whose minter MAY have written them (the file comment), and drops, with a
- * line each, the others and those naming a member the list does not name (no identity: nothing to
- * check or show them against). `getModerators` is called at most once, and only when a record needs
- * it. Never throws; a dropped record leaves the plaintext naming the member.
+ * Keeps the opened records whose endorsed sender MAY have written them (the file comment), and drops
+ * the others, and those naming a member the list does not name (no identity: nothing to check or show
+ * them against). `getRoster` is called at most once, and only when a record needs it; it returns the
+ * HELD roster on the signal path (no fetch) and a fresh read on a list-level read. Never throws; a
+ * dropped record leaves the plaintext naming the member.
  */
 export async function authorizeOpenedNicknames(
   workspaceId: string,
   opened: OpenedNicknames,
   identities: readonly NicknameIdentity[],
-  getModerators: () => Promise<ReadonlySet<string> | null> = () =>
-    readCommunityModerators(workspaceId)
+  getRoster: () => Promise<CommunityRoster | null | undefined>
 ): Promise<OpenedNicknames> {
   console.debug(
     `[STATE] checking who wrote the ${opened.size} nickname record(s) of community ${workspaceId.slice(0, 8)}`
@@ -94,36 +105,49 @@ export async function authorizeOpenedNicknames(
   for (const i of identities) {
     if (i.memberId) userOf.set(i.memberId.toLowerCase(), i.userId.trim().toLowerCase());
   }
-  let moderators: ReadonlySet<string> | null | undefined;
+  let roster: CommunityRoster | null | undefined;
+  let rosterAsked = false;
   const kept = new Map<string, OpenedNickname>();
   for (const [memberId, record] of opened) {
     const target = userOf.get(memberId);
-    const minter = (record.minterUserId ?? '').trim().toLowerCase();
+    const sender = (record.minterUserId ?? '').trim().toLowerCase();
     if (!target) {
       console.debug(
         `[STATE] nickname record of member ${memberId.slice(0, 8)}: the list names no such member, not applied`
       );
       continue;
     }
-    if (minter === ERASED_MINTER || (minter === target && record.isReset === true)) {
+    if (sender && sender === target && record.isReset === true) {
       kept.set(memberId, record);
       continue;
     }
-    if (moderators === undefined) {
+    if (!rosterAsked) {
+      rosterAsked = true;
       try {
-        moderators = await getModerators();
+        roster = await getRoster();
       } catch (e) {
-        console.warn(`[STATE] the moderators could not be read: ${String(e)}`);
-        moderators = null;
+        console.warn(`[STATE] the roster could not be read: ${String(e)}`);
+        roster = null;
       }
     }
-    if (moderators?.has(minter)) {
-      kept.set(memberId, record);
+    if (!roster) {
+      console.warn(
+        `[STATE] nickname record of member ${memberId.slice(0, 8)}: the community roster is unknown, not applied this read`
+      );
       continue;
     }
-    console.error(
-      `[STATE] ACCUSATION: the nickname record of member ${memberId.slice(0, 8)} was minted by ${minter.slice(0, 8) || 'nobody'}, who is ${moderators ? 'no current moderator' : 'not known to be a moderator'} and not that member resetting: not applied`
-    );
+    if (sender && roster.moderators.has(sender)) {
+      kept.set(memberId, record);
+    } else if (sender && !roster.members.has(sender)) {
+      console.info(
+        `[STATE] nickname record of member ${memberId.slice(0, 8)}: its writer is no longer a member of the community, the record stands`
+      );
+      kept.set(memberId, record);
+    } else {
+      console.error(
+        `[STATE] ACCUSATION: the nickname record of member ${memberId.slice(0, 8)} was written by ${sender.slice(0, 8)}, a member holding no moderation grant who is not that member resetting: not applied`
+      );
+    }
   }
   return kept;
 }

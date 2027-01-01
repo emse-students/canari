@@ -1,14 +1,15 @@
 import type { OpenedNicknames } from './openedNicknames';
-import { authorizeOpenedNicknames, readCommunityModerators } from './nicknameAuthority';
+import { authorizeOpenedNicknames, readCommunityRoster } from './nicknameAuthority';
+import { heldCommunityRoster, resetCommunityRoster, type CommunityRoster } from './communityRoster';
 
 vi.mock('$lib/services/ChannelService', () => ({
   channelService: { getWorkspaceDetailById: vi.fn() },
 }));
 
 /**
- * Who may have written a sealed nickname record (N4 preparation): the member resetting, a current
- * moderator, or the erased marker; everything else is refused, and an unreadable moderator list fails
- * closed.
+ * Who may have written a sealed nickname record (N4 preparation), judged by the ENDORSED sender:
+ * the member resetting, a current moderator, or a sender who is no longer a member (it stands); a
+ * current member with no grant is accused; an unknown roster applies nothing, at warn.
  */
 
 const WS = '0b9f6a53-1c2d-4e7f-8a90-123456789abc';
@@ -18,70 +19,96 @@ const record = (minterUserId: string, isReset: boolean) =>
   new Map([
     [M_BOB, { nickname: isReset ? null : 'Cap', basedOnPlainRev: 1, minterUserId, isReset }],
   ]) as OpenedNicknames;
-const mods =
-  (...u: string[]) =>
-  async () =>
-    new Set(u);
+const roster = (mods: string[], members: string[]): CommunityRoster => ({
+  moderators: new Set(mods),
+  members: new Set(members),
+});
+const ROSTER = roster(['mod'], ['mod', 'bob', 'demoted', 'eve']);
+const rosterOf = (r: CommunityRoster | null) => async () => r;
 
 beforeEach(() => {
+  resetCommunityRoster();
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.spyOn(console, 'info').mockImplementation(() => {});
   vi.spyOn(console, 'debug').mockImplementation(() => {});
 });
 
 describe('authorizeOpenedNicknames', () => {
-  it('keeps a reset the member wrote about themselves, without asking who moderates', async () => {
-    const getModerators = vi.fn();
-    const kept = await authorizeOpenedNicknames(WS, record('bob', true), ids, getModerators);
+  it('keeps a reset the member wrote about themselves, without asking for the roster', async () => {
+    const getRoster = vi.fn();
+    const kept = await authorizeOpenedNicknames(WS, record('bob', true), ids, getRoster);
     expect(kept.size).toBe(1);
-    expect(getModerators).not.toHaveBeenCalled();
+    expect(getRoster).not.toHaveBeenCalled();
   });
 
   it('refuses a member naming THEMSELVES (a self-write is a reset only)', async () => {
     // MUTATION: dropping the isReset test from the self rule keeps this record and fails here.
-    const kept = await authorizeOpenedNicknames(WS, record('bob', false), ids, mods());
-    expect(kept.size).toBe(0);
-  });
-
-  it('keeps a current moderator, whatever they wrote', async () => {
-    expect((await authorizeOpenedNicknames(WS, record('mod', false), ids, mods('mod'))).size).toBe(
-      1
-    );
-    expect((await authorizeOpenedNicknames(WS, record('mod', true), ids, mods('mod'))).size).toBe(
-      1
-    );
-  });
-
-  it('refuses a minter who is no longer (or never was) a moderator, and accuses it', async () => {
-    // MUTATION: accepting any minter fails here (the demoted writer's record would name people).
-    const kept = await authorizeOpenedNicknames(WS, record('demoted', false), ids, mods('mod'));
+    const kept = await authorizeOpenedNicknames(WS, record('bob', false), ids, rosterOf(ROSTER));
     expect(kept.size).toBe(0);
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining('ACCUSATION'));
   });
 
-  it('refuses a third member resetting someone else', async () => {
-    expect((await authorizeOpenedNicknames(WS, record('eve', true), ids, mods('mod'))).size).toBe(
-      0
-    );
+  it('keeps a current moderator, whatever they wrote', async () => {
+    for (const reset of [false, true]) {
+      const kept = await authorizeOpenedNicknames(WS, record('mod', reset), ids, rosterOf(ROSTER));
+      expect(kept.size).toBe(1);
+    }
   });
 
-  it('fails closed when the moderators cannot be read', async () => {
+  it('accuses a CURRENT member with no grant who is not that member resetting', async () => {
+    // MUTATION: accepting any sender fails here (a demoted writer's record would name people).
+    for (const sender of ['demoted', 'eve']) {
+      const kept = await authorizeOpenedNicknames(WS, record(sender, false), ids, rosterOf(ROSTER));
+      expect(kept.size).toBe(0);
+    }
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('ACCUSATION'));
+  });
+
+  it('lets a record STAND when its writer is no longer a member (a departed moderator), at info', async () => {
+    // MUTATION: refusing a non-member sender drops an honest record of a moderator who has left.
+    const kept = await authorizeOpenedNicknames(WS, record('gone', false), ids, rosterOf(ROSTER));
+    expect(kept.size).toBe(1);
+    expect(console.error).not.toHaveBeenCalled();
+    expect(console.info).toHaveBeenCalledWith(expect.stringContaining('no longer a member'));
+  });
+
+  it('judges the ENDORSED sender, so an erased minter skips nothing (the erased path)', async () => {
+    // The reader hands the endorsed account, never the [deleted] marker: a still-member sender with
+    // no grant is refused even though the row says the minter was erased...
     expect(
-      (await authorizeOpenedNicknames(WS, record('mod', false), ids, async () => null)).size
+      (await authorizeOpenedNicknames(WS, record('eve', false), ids, rosterOf(ROSTER))).size
     ).toBe(0);
-    const throwing = async () => {
-      throw new Error('down');
-    };
-    expect((await authorizeOpenedNicknames(WS, record('mod', false), ids, throwing)).size).toBe(0);
+    // ... and an erased account, gone from the roster, stands.
+    expect(
+      (await authorizeOpenedNicknames(WS, record('erased-acct', false), ids, rosterOf(ROSTER))).size
+    ).toBe(1);
+    // An empty endorsed sender is never vouched for.
+    expect(
+      (await authorizeOpenedNicknames(WS, record('', false), ids, rosterOf(ROSTER))).size
+    ).toBe(0);
   });
 
-  it('vouches for an erased minter by the endorsement alone', async () => {
-    expect((await authorizeOpenedNicknames(WS, record('[deleted]', false), ids, mods())).size).toBe(
-      1
-    );
+  it('an unknown roster applies nothing this read, warned at warn and never at error', async () => {
+    for (const getRoster of [
+      rosterOf(null),
+      async () => undefined,
+      async () => {
+        throw new Error('down');
+      },
+    ]) {
+      const kept = await authorizeOpenedNicknames(WS, record('mod', false), ids, getRoster);
+      expect(kept.size).toBe(0);
+    }
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('roster'));
+    expect(console.error).not.toHaveBeenCalled();
+    // The next read retries: the same record is applied once the roster is known.
+    expect(
+      (await authorizeOpenedNicknames(WS, record('mod', false), ids, rosterOf(ROSTER))).size
+    ).toBe(1);
   });
 
-  it('drops a record of a member the list does not name, and reads moderators once at most', async () => {
+  it('drops a record of a member the list does not name, and asks for the roster once at most', async () => {
     const two = new Map([
       ...record('mod', false),
       [
@@ -89,15 +116,15 @@ describe('authorizeOpenedNicknames', () => {
         { nickname: 'X', basedOnPlainRev: 1, minterUserId: 'mod', isReset: false },
       ],
     ]) as OpenedNicknames;
-    const getModerators = vi.fn(mods('mod'));
-    const kept = await authorizeOpenedNicknames(WS, two, ids, getModerators);
+    const getRoster = vi.fn(rosterOf(ROSTER));
+    const kept = await authorizeOpenedNicknames(WS, two, ids, getRoster);
     expect([...kept.keys()]).toEqual([M_BOB]);
-    expect(getModerators).toHaveBeenCalledTimes(1);
+    expect(getRoster).toHaveBeenCalledTimes(1);
   });
 });
 
-describe('readCommunityModerators', () => {
-  it('counts a role holding channel.moderate, channel.manage or workspace.manage, and nobody else', async () => {
+describe('readCommunityRoster', () => {
+  it('holds the members and the holders of channel.moderate, channel.manage or workspace.manage', async () => {
     const { channelService } = await import('$lib/services/ChannelService');
     vi.mocked(channelService.getWorkspaceDetailById).mockResolvedValue({
       members: [
@@ -112,13 +139,17 @@ describe('readCommunityModerators', () => {
         { id: 'r3', name: 'c', permissions: ['channel.send'] },
       ],
     } as never);
-    expect([...((await readCommunityModerators(WS)) ?? [])].sort()).toEqual(['adm', 'mod']);
+    const got = await readCommunityRoster(WS);
+    expect([...(got?.moderators ?? [])].sort()).toEqual(['adm', 'mod']);
+    expect([...(got?.members ?? [])].sort()).toEqual(['adm', 'bob', 'mod', 'none']);
+    expect(heldCommunityRoster(WS)).toBe(got);
   });
 
-  it('answers null, with a warning, when the read fails', async () => {
+  it('answers null, holds nothing and warns when the read fails', async () => {
     const { channelService } = await import('$lib/services/ChannelService');
     vi.mocked(channelService.getWorkspaceDetailById).mockRejectedValue(new Error('down'));
-    expect(await readCommunityModerators(WS)).toBeNull();
+    expect(await readCommunityRoster(WS)).toBeNull();
+    expect(heldCommunityRoster(WS)).toBeUndefined();
     expect(console.warn).toHaveBeenCalled();
   });
 });

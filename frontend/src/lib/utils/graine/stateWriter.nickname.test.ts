@@ -329,7 +329,8 @@ describe('a lost reply and a crash', () => {
     try {
       confirmFails = () => new Error('network down');
       expect(await writeStateRecord(request, deps())).toBe('retry-later');
-      expect(await writeStateRecord(request, deps())).toBe('retry-later');
+      // The writer says WHICH: the first kept its own intent, the second met an earlier one.
+      expect(await writeStateRecord(request, deps())).toBe('earlier-unended');
       expect(ended).not.toHaveBeenCalled();
       confirmFails = null;
       await resumeStateWrites(deps());

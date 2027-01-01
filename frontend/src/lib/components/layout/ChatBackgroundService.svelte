@@ -4,7 +4,7 @@
   import { forgetPostComposerMedia } from '$lib/posts/postComposerDraft';
   import { takeKeyGroupPushJoins } from '$lib/utils/graine/keyGroupPushJoins';
   import { noteServerTime } from '$lib/utils/chat/serverClock';
-  import { refreshCommunityNicknames } from '$lib/utils/chat/nicknameActions';
+  import { refreshMemberNickname } from '$lib/utils/chat/nicknameActions';
   import { noteSalonStreamState } from '$lib/utils/chat/salonUnread';
   import { createLiveStreamProofEdge } from '$lib/utils/chat/liveStreamProofEdge';
   import { createLiveStreamGapEdge } from '$lib/utils/chat/liveStreamGapEdge';
@@ -2141,9 +2141,14 @@
       // THE RECORD WRITE IS THE TRIGGER of the re-read of the sealed names (sealed-names E2): a
       // rename's `channel.updated` precedes its record, this frame follows it. Coalesced inside
       // `refreshOpenedNames` (one read in flight, one queued), so a burst of writes is never a storm.
-      onStateRecordWritten: (event: { workspaceId: string; kind: string }) => {
+      onStateRecordWritten: (event: { workspaceId: string; kind: string; memberId?: string }) => {
         if (event.kind === 'nickname') {
-          void refreshCommunityNicknames(event.workspaceId, 'a nickname state record was written');
+          // ONE member's record: a targeted read, never the whole table (the event carries the id).
+          void refreshMemberNickname(
+            event.workspaceId,
+            event.memberId ?? '',
+            'a nickname state record was written'
+          );
           return;
         }
         void globalChannels.refreshOpenedNames(

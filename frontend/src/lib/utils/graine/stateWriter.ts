@@ -110,7 +110,13 @@ export type StateWriteOutcome =
   | 'key-group-unavailable'
   | 'lost'
   | 'refused'
-  | 'retry-later';
+  /** THIS write's own intent is kept for a retry (a transport failure, a journal that did not save). */
+  | 'retry-later'
+  /**
+   * An EARLIER write of the same record is still unended, so this one was not started (nothing of it
+   * was journaled): a caller that wants it sealed keeps it and seals it when that write ends.
+   */
+  | 'earlier-unended';
 
 /** The four things a write needs from outside; the default wiring is {@link defaultStateWriterDeps}. */
 export interface StateWriterDeps {
@@ -481,7 +487,7 @@ async function writeOne(
       console.warn(
         `[STATE] ${stateChannelId.slice(0, 20)}: an earlier write is still unended, the new one waits`
       );
-      return 'retry-later';
+      return 'earlier-unended';
     }
   }
 

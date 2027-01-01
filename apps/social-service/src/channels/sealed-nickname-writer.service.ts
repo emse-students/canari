@@ -308,15 +308,22 @@ export class SealedNicknameWriterService {
    * Read in one `REPEATABLE READ` transaction so a confirm committing between the two reads cannot
    * show the old current row and no pending row. A non-member is refused.
    */
-  async list(workspaceId: string, userId: string) {
+  async list(workspaceId: string, userId: string, onlyMemberId?: string) {
     const caller = userId.trim().toLowerCase();
-    this.logger.debug(`[NICKNAME-STATE] list workspace=${workspaceId.slice(0, 8)}`);
+    // A TARGETED READ (the record-written signal names ONE member): only that member's rows, so a
+    // write costs one row to every peer, never the community's whole table.
+    const only = onlyMemberId === undefined ? undefined : this.parseMemberId(onlyMemberId);
+    this.logger.debug(
+      `[NICKNAME-STATE] list workspace=${workspaceId.slice(0, 8)} member=${only ? only.slice(0, 8) : 'all'}`
+    );
     const out = await this.records.manager.transaction('REPEATABLE READ', async (em) => {
       const member = await em
         .getRepository(ChannelMember)
         .findOne({ where: { workspaceId, userId: caller } });
       if (!member) return null;
-      const rows = await em.getRepository(SealedNicknameRecord).find({ where: { workspaceId } });
+      const rows = await em
+        .getRepository(SealedNicknameRecord)
+        .find({ where: only ? { workspaceId, memberId: only } : { workspaceId } });
       return { rows };
     });
     if (!out) {

@@ -86,6 +86,8 @@ describe('SealedNicknameWriterService - what is refused before the database is t
       expect(await statusOf(service.put('w', 'u', bad as never))).toBe(400);
     }
     expect(await statusOf(service.confirm('w', 'u', { memberId: 'x', sessionId: 's' }))).toBe(400);
+    // A targeted list names its member as a uuid, refused before the database is touched.
+    expect(await statusOf(service.list('w', 'u', 'not-a-uuid'))).toBe(400);
     expect(touched).not.toHaveBeenCalled();
   });
 });
