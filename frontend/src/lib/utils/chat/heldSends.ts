@@ -22,8 +22,12 @@ export interface HeldSend {
   what: string;
   /** The conversation selected when it was pressed. */
   target: string | null;
-  /** The ordinary send, run when the session is up, into `target` (not into the current selection). */
-  run: (target: string | null) => void;
+  /**
+   * The ordinary send, run when the session is up, into `target` (not into the current selection).
+   * It may return a promise: the release waits for it before the next hold, so a held text never
+   * overtakes the held files staged before it.
+   */
+  run: (target: string | null) => void | Promise<void>;
   /**
    * Called instead of `run` when the send is NOT run - the queue was dropped - for a send that
    * owns something to release (a share's copies on disk, which nothing else would delete).
@@ -40,8 +44,11 @@ export interface HeldSendRelease {
 export interface HeldSendQueue {
   readonly size: number;
   hold(send: HeldSend): void;
-  /** Runs, in order, every send INTO ITS OWN target; empties the queue. */
-  release(): HeldSendRelease;
+  /**
+   * Runs, in order, every send INTO ITS OWN target, each one settled before the next starts;
+   * empties the queue at once. A failure of one is reported to `onError` and never stops the rest.
+   */
+  release(onError?: (send: HeldSend, error: unknown) => void): Promise<HeldSendRelease>;
   /** Empties the queue without running anything, and returns what it held. */
   drop(): HeldSend[];
 }
@@ -56,10 +63,17 @@ export function createHeldSendQueue(): HeldSendQueue {
     hold(send) {
       queue.push(send);
     },
-    release() {
+    async release(onError) {
       const taken = queue;
       queue = [];
-      for (const h of taken) h.run(h.target);
+      for (const h of taken) {
+        try {
+          await h.run(h.target);
+        } catch (e) {
+          // One hold failing never strands the others; the caller says what was lost.
+          onError?.(h, e);
+        }
+      }
       return { sent: taken };
     },
     drop() {

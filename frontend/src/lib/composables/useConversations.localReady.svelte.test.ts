@@ -122,6 +122,21 @@ describe('the local load belongs to ONE login store, never to the generation (bl
     expect(loadNetworkConversations.mock.calls[0][1], "C restored on A's rows").toBe(RESULT_C);
   });
 
+  it("a later login's start stops the earlier login's local load from writing (its guard turns false)", () => {
+    const convs = useConversations();
+    const a = makeCtx();
+    const c = makeCtx();
+    convs.startLocalConversations(a.ctx, {});
+    const guardA = (loadLocalConversations.mock.calls[0][0] as { isCurrent: () => boolean })
+      .isCurrent;
+    expect(guardA()).toBe(true);
+    convs.startLocalConversations(c.ctx, {});
+    const guardC = (loadLocalConversations.mock.calls[1][0] as { isCurrent: () => boolean })
+      .isCurrent;
+    expect(guardA(), "A's load still writes under C's login").toBe(false);
+    expect(guardC()).toBe(true);
+  });
+
   it('a restore of a store that started no local load runs its own, never the other one', async () => {
     const convs = useConversations();
     const a = makeCtx();

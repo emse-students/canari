@@ -20,6 +20,8 @@ import { flushSync, mount, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { vi } from 'vitest';
 import type { SelectionCause } from '$lib/utils/chat/selectionCause';
+import { notifNav } from '$lib/stores/notifNav.svelte';
+import { landingPreviewDiscardReason } from '$lib/utils/chat/landingPreviewDiscard';
 
 vi.mock('$lib/stores/globalChatSingleton.svelte', async () => {
   const { chatPageFakes } = await import('./mainChatPageHarness.svelte');
@@ -160,6 +162,8 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
     localReady: options.localReady ?? false,
     settled: options.settled ?? false,
     selected: null as string | null,
+    landingKey: (options.landingPreviewKey ?? null) as string | null,
+    holds: 0,
     channelSelected: null as string | null,
   });
   const session = recordingFake(
@@ -192,7 +196,27 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
       get currentConvo() {
         return state.selected ? (conversations.get(state.selected) ?? null) : null;
       },
-      landingPreviewKey: options.landingPreviewKey ?? null,
+      get landingPreviewKey() {
+        return state.landingKey;
+      },
+      // THE LANDING'S OWN BOOKKEEPING, as `useConversations` does it: a selection of another
+      // conversation ends the landing (`endLandingUnlessTarget`), and `discardLandingPreview` takes
+      // the preview row off the map. The background service's discard effect is reproduced in
+      // `mountMainChatPage` from the same decision function the real service uses.
+      get landingHoldsPending() {
+        return state.holds;
+      },
+      noteLandingHolds(count: number) {
+        state.holds = count;
+      },
+      discardLandingPreview(reason: string) {
+        calls.push({ target: 'convs', method: 'discardLandingPreview', args: [reason] });
+        const key = state.landingKey;
+        if (key === null) return;
+        state.landingKey = null;
+        conversations.delete(key);
+        if (state.selected === key) state.selected = null;
+      },
       localListAnswered: options.localListAnswered ?? true,
       setReadMarkGate(_gate: () => boolean) {},
       acknowledgeRead(key: string) {
@@ -203,6 +227,9 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
       selectConversation(key: string, from: SelectionCause) {
         calls.push({ target: 'convs', method: 'selectConversation', args: [key, from] });
         selections.push([key, from]);
+        // `endLandingUnlessTarget`: opening anything but the landing's target ends the landing.
+        const pending = notifNav.pending;
+        if (pending && pending !== key) notifNav.clear();
         state.selected = key;
       },
       async loadHistoryForConversation(...args: unknown[]) {
@@ -342,6 +369,20 @@ export async function mountMainChatPage(
   process.on('unhandledRejection', onUnhandled);
   process.on('uncaughtException', onUnhandled);
   const { default: MainChatPage } = await import('$lib/components/MainChatPage.svelte');
+  // A landing preview is a notification landing still pending, as in the app.
+  if (options.landingPreviewKey) notifNav.navigate(options.landingPreviewKey, 'notif-click');
+  // The background service's discard effect (`ChatBackgroundService.svelte`), by the same decision.
+  const stopDiscardEffect = $effect.root(() => {
+    $effect(() => {
+      const reason = landingPreviewDiscardReason({
+        previewed: fakes.convs.landingPreviewKey as string | null,
+        loggedIn: fakes.session.isLoggedIn as boolean,
+        pending: notifNav.pending,
+        holdsPending: fakes.convs.landingHoldsPending as number,
+      });
+      if (reason !== null) (fakes.convs.discardLandingPreview as (r: string) => void)(reason);
+    });
+  });
   const target = document.body.appendChild(document.createElement('div'));
   const instance = mount(MainChatPage, { target, props: { routeMode: 'chat' } });
   flushSync();
@@ -356,6 +397,8 @@ export async function mountMainChatPage(
       await new Promise<void>((done) => setImmediate(done));
     },
     unmount: () => {
+      stopDiscardEffect();
+      notifNav.clear();
       unmount(instance);
       target.remove();
       current = null;

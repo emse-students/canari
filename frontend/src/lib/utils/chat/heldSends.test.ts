@@ -9,13 +9,13 @@
 import { createHeldSendQueue } from './heldSends';
 
 describe('the held-send queue', () => {
-  it('sends every hold, in order, each into ITS OWN target', () => {
+  it('sends every hold, in order, each into ITS OWN target', async () => {
     const q = createHeldSendQueue();
     const ran: string[] = [];
-    q.hold({ what: 'a', target: 'g1', run: (t) => ran.push(`a>${t}`) });
-    q.hold({ what: 'b', target: 'g2', run: (t) => ran.push(`b>${t}`) });
-    q.hold({ what: 'c', target: 'g1', run: (t) => ran.push(`c>${t}`) });
-    const { sent } = q.release();
+    q.hold({ what: 'a', target: 'g1', run: (t) => void ran.push(`a>${t}`) });
+    q.hold({ what: 'b', target: 'g2', run: (t) => void ran.push(`b>${t}`) });
+    q.hold({ what: 'c', target: 'g1', run: (t) => void ran.push(`c>${t}`) });
+    const { sent } = await q.release();
     expect(ran).toEqual(['a>g1', 'b>g2', 'c>g1']);
     expect(sent.map((h) => h.what)).toEqual(['a', 'b', 'c']);
     expect(q.size).toBe(0);
@@ -30,7 +30,48 @@ describe('the held-send queue', () => {
     expect(q.size).toBe(0);
   });
 
-  it('releases what a send owns only when it is NOT run - dropped - and never when it is sent', () => {
+  it('settles each hold before the next starts, so a text never overtakes the files before it', async () => {
+    const q = createHeldSendQueue();
+    const order: string[] = [];
+    let finishStaging: () => void = () => {};
+    const stagingDone = new Promise<void>((r) => (finishStaging = r));
+    q.hold({
+      what: 'files',
+      target: 'g1',
+      run: async () => {
+        order.push('files start');
+        await stagingDone;
+        order.push('files staged');
+      },
+    });
+    q.hold({ what: 'text', target: 'g1', run: () => void order.push('text sent') });
+    const released = q.release();
+    // The text must still be waiting while the files are not staged.
+    await Promise.resolve();
+    expect(order).toEqual(['files start']);
+    finishStaging();
+    await released;
+    expect(order).toEqual(['files start', 'files staged', 'text sent']);
+  });
+
+  it('a hold that throws is reported and the rest still go', async () => {
+    const q = createHeldSendQueue();
+    const ran: string[] = [];
+    const errors: string[] = [];
+    q.hold({
+      what: 'bad',
+      target: 'g1',
+      run: () => {
+        throw new Error('boom');
+      },
+    });
+    q.hold({ what: 'good', target: 'g1', run: () => void ran.push('good') });
+    await q.release((h) => errors.push(h.what));
+    expect(errors).toEqual(['bad']);
+    expect(ran).toEqual(['good']);
+  });
+
+  it('releases what a send owns only when it is NOT run - dropped - and never when it is sent', async () => {
     const q = createHeldSendQueue();
     const discarded: string[] = [];
     const held = (what: string, target: string) => ({
@@ -41,7 +82,7 @@ describe('the held-send queue', () => {
     });
     q.hold(held('sent', 'g1'));
     q.hold(held('elsewhere', 'g2'));
-    q.release();
+    await q.release();
     expect(discarded).toEqual([]);
     q.hold(held('dropped', 'g1'));
     q.drop();

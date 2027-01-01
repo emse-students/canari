@@ -126,18 +126,20 @@ describe('MainChatPage at localReady', () => {
       ],
     });
     await page.settle();
-    (sidebarProbe.props.onSelectConversation as (name: string) => void)('other');
-    await page.settle();
-    expect(chatAreaProbe.props.composerLocked, 'a thread other than the landing is writable').toBe(
-      true
-    );
-    expect(chatAreaProbe.props.localPreview, 'the thread is not inert').toBe(true);
-    (sidebarProbe.props.onSelectConversation as (name: string) => void)('landing');
+    const select = sidebarProbe.props.onSelectConversation as (name: string) => void;
+    select('landing');
     await page.settle();
     expect(
       chatAreaProbe.props.composerLocked,
       'the landing thread lost its held-send composer'
     ).toBe(false);
+    // A tap on another tile ends the landing: that thread is read-only until MLS is ready.
+    select('other');
+    await page.settle();
+    expect(chatAreaProbe.props.composerLocked, 'a thread other than the landing is writable').toBe(
+      true
+    );
+    expect(chatAreaProbe.props.localPreview, 'the thread is not inert').toBe(true);
   });
 
   it('the same tap once MLS is ready loads the history', async () => {
@@ -237,6 +239,41 @@ describe('MainChatPage at localReady', () => {
     expect(stageSharedFiles).toHaveBeenCalledTimes(1);
     expect(stageSharedFiles.mock.calls[0][1], 'the share went to the selected conversation').toBe(
       'landing'
+    );
+  });
+
+  it('a tile tap with NOTHING held ends the landing preview, as before', async () => {
+    const t = await landingThenTap();
+    await t.tapOtherThenGoLive();
+    expect(callsOf('discardLandingPreview'), 'the preview was kept for no hold').toHaveLength(1);
+  });
+
+  it('a tile tap with a send held keeps the landing preview until MLS releases the hold into it', async () => {
+    const t = await landingThenTap();
+    page.fakes.drafts.set('landing', 'keep me');
+    (chatAreaProbe.props.onSend as () => void)();
+    await page.settle();
+    t.select('other');
+    await page.settle();
+    expect(callsOf('discardLandingPreview'), 'the preview was discarded under a hold').toEqual([]);
+    expect(page.fakes.convs.landingPreviewKey).toBe('landing');
+    expect(page.fakes.conversations.has('landing'), 'the landing row left the map').toBe(true);
+  });
+
+  it('a sign-out at localReady drops the hold, and nothing is released after the next sign-in', async () => {
+    const t = await landingThenTap();
+    page.fakes.drafts.set('landing', 'must not follow the next account');
+    (chatAreaProbe.props.onSend as () => void)();
+    await page.settle();
+    t.select('other');
+    await page.settle();
+    // The sign-out withdraws the preview (`withdrawLandingPreview`), which is what ends the hold.
+    (page.fakes.convs.discardLandingPreview as (reason: string) => void)('signed out');
+    await page.settle();
+    page.fakes.goLive();
+    await page.settle();
+    expect(callsOf('handleSendChat'), 'a dropped hold was released into the next session').toEqual(
+      []
     );
   });
 

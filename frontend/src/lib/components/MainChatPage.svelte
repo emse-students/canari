@@ -1461,9 +1461,13 @@
   const heldSends = createHeldSendQueue();
   let heldCount = $state(0);
 
-  function whenSessionUp(what: string, run: (target: string | null) => void, discard?: () => void) {
+  function whenSessionUp(
+    what: string,
+    run: (target: string | null) => void | Promise<void>,
+    discard?: () => void
+  ) {
     if (session.isLoggedIn) {
-      run(convs.selectedContact);
+      void run(convs.selectedContact);
       return;
     }
     heldSends.hold({ what, target: convs.selectedContact, run, discard });
@@ -1481,17 +1485,25 @@
     );
   }
 
+  // The landing preview is kept while a send is held on it (`landingPreviewDiscard.ts`).
+  $effect(() => {
+    convs.noteLandingHolds(heldCount);
+  });
+
   $effect(() => {
     const up = session.isLoggedIn;
     const previewing = isLocalPreview;
     if (heldCount === 0) return;
     untrack(() => {
       if (up) {
-        const { sent } = heldSends.release();
-        heldCount = 0;
         log(
-          `[LANDING_PREVIEW] session up - sending ${sent.length} held send(s), each into its own conversation`
+          `[LANDING_PREVIEW] session up - sending ${heldSends.size} held send(s), each into its own conversation`
         );
+        // Sequential and settled one by one (`heldSends.release`); the count is cleared at once.
+        void heldSends.release((h, e) =>
+          log(`[LANDING_PREVIEW] held send (${h.what}) threw on release: ${String(e)}`)
+        );
+        heldCount = 0;
         return;
       }
       if (previewing) return;
@@ -1521,6 +1533,7 @@
   // unmounting while the landing routes to `/chat`, has not drawn it and must not end it.
   onDestroy(() => {
     const dropped = heldSends.drop();
+    convs.noteLandingHolds(0);
     reportUnsent(
       dropped,
       'the chat page was left before the session came up',
@@ -1537,9 +1550,9 @@
     if (notifNav.pending === key) notifNav.clear();
   });
 
-  function sendTextNow(text: string, target: string | null, onRefused?: () => void) {
+  function sendTextNow(text: string, target: string | null, onRefused?: () => void): Promise<void> {
     const sentFrom = target;
-    void messaging
+    return messaging
       .handleSendChat(msgCtxFor(target), text)
       .then((delivered) => {
         if (delivered === false) onRefused?.();
@@ -1607,7 +1620,8 @@
       const stillWanted = () => signOutGeneration() === generation;
       // The same pick-time vetting as the post composers: a video too long is refused here, and a
       // reduced encode is told once (a file the native picker encoded is not told again).
-      pickChain = pickChain
+      // Returned: a release waits for the staging before the next hold (`heldSends.release`).
+      return (pickChain = pickChain
         .then(() => vetPickedFiles(files, new MediaService()))
         .then((kept) => {
           if (!stillWanted()) {
@@ -1624,7 +1638,7 @@
         })
         .catch((e: unknown) => {
           log(`[SEND] pick vetting threw, the files were NOT queued: ${String(e)}`);
-        });
+        }));
     });
   }
 
@@ -1638,7 +1652,7 @@
    */
   function handleSendVoiceNote(file: File, loudness: MediaLoudness | null) {
     whenSessionUp('a voice note', (target) => {
-      void messaging.sendVoiceNote(file, msgCtxFor(target), loudness).catch((e: unknown) => {
+      return messaging.sendVoiceNote(file, msgCtxFor(target), loudness).catch((e: unknown) => {
         convs.sendError = m.chat_send_error_generic();
         log(`[SEND] sendVoiceNote threw - the recording was NOT queued: ${String(e)}`);
       });
@@ -1674,7 +1688,7 @@
       const generation = signOutGeneration();
       whenSessionUp(
         `a share of ${files.length} file(s)`,
-        () => void stageShare(files, destination, generation),
+        () => stageShare(files, destination, generation),
         // Held, then never run: its copies are this share's to delete.
         () =>
           void discardSharedFiles(

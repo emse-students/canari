@@ -321,6 +321,12 @@ export function useConversations() {
    * generation.
    */
   let localListAnswered = $state(false);
+  /**
+   * How many sends the chat page holds for the session (`heldSends`): a landing preview with a send
+   * held on it is kept when the reader taps another conversation, so the hold can be released into
+   * it at `mlsReady` (`landingPreviewDiscard.ts`). Set by the page.
+   */
+  let landingHoldsPending = $state(0);
   // True once THIS session's restore SUCCEEDED, replay included: every row's `unreadCount` is then
   // the derived one (`publishBootCount`), not the 0 a restored row starts at. Set false when a pass
   // begins (its rows restart at 0) and at sign-out. The seen-dot baseline reads it: a total
@@ -1715,6 +1721,8 @@ export function useConversations() {
      * consumes only the load of the store it restores.
      */
     localLoadStorage: unknown;
+    /** Whether a later login's start replaced this load's store: its guard then turns false. */
+    localLoadLive: { superseded: boolean } | null;
   }
 
   function newRestoreGeneration(id: number): RestoreGeneration {
@@ -1731,6 +1739,7 @@ export function useConversations() {
       owedForegroundOff: null,
       localLoad: null,
       localLoadStorage: null,
+      localLoadLive: null,
     };
   }
 
@@ -1864,6 +1873,7 @@ export function useConversations() {
     retired.retired = true;
     retired.localLoad = null;
     retired.localLoadStorage = null;
+    retired.localLoadLive = null;
     retired.owedReconnectOff?.();
     retired.owedReconnectOff = null;
     retired.owedForegroundOff?.();
@@ -1917,7 +1927,11 @@ export function useConversations() {
    * The context of the LOCAL half: the store and the key, guarded by the generation. No MLS client
    * is named (and none created): the local half makes no `mlsService` call, by type.
    */
-  function localContextFor(gen: RestoreGeneration, ctx: ConversationContext): LocalLoadContext {
+  function localContextFor(
+    gen: RestoreGeneration,
+    ctx: ConversationContext,
+    live: { superseded: boolean } = { superseded: false }
+  ): LocalLoadContext {
     return {
       preserveMessagesOf: notifNav.pending,
       userId: ctx.userId,
@@ -1926,7 +1940,9 @@ export function useConversations() {
       conversations,
       messageReactions: ctx.messageReactions,
       log: ctx.log,
-      isCurrent: () => !gen.retired,
+      // Guarded by the generation AND by the login it was started for: a later login's store
+      // replacing it (`live.superseded`) stops it writing into the shared map.
+      isCurrent: () => !gen.retired && !live.superseded,
     };
   }
 
@@ -1980,7 +1996,10 @@ export function useConversations() {
         `[RESTORE] generation ${gen.id} holds another login's local load - this store starts its own`
       );
     }
-    const load = loadLocalConversations(localContextFor(gen, ctx), opts)
+    if (gen.localLoadLive) gen.localLoadLive.superseded = true;
+    const live = { superseded: false };
+    gen.localLoadLive = live;
+    const load = loadLocalConversations(localContextFor(gen, ctx, live), opts)
       .catch((e: unknown) => {
         // The network half falls back to a local load of its own: said, never swallowed.
         console.error(`[RESTORE] the local load failed (generation ${gen.id}):`, e);
@@ -4350,6 +4369,12 @@ export function useConversations() {
     /** Reactive SvelteMap of all conversations keyed by conversation name. */
     conversations,
     /** True once the initial IndexedDB restore finished; the map is then authoritative. */
+    get landingHoldsPending() {
+      return landingHoldsPending;
+    },
+    noteLandingHolds(count: number) {
+      landingHoldsPending = count;
+    },
     get localListAnswered() {
       return localListAnswered;
     },

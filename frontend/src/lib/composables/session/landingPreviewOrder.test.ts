@@ -136,15 +136,14 @@ describe('the landing effect before the session', () => {
     expect(preSession).not.toMatch(/loadHistoryForConversation|selectConversation\(/);
   });
 
-  it('ends the preview when a second landing names another conversation, not only when none is pending', () => {
-    const effect = landing.slice(
-      at(
-        landing,
-        'const previewed = globalConvs.landingPreviewKey;\n    if (previewed === null || globalSession.isLoggedIn) return;'
-      )
-    );
+  it('decides the preview discard by `landingPreviewDiscardReason`, which ends it on a second landing and keeps it under a hold', () => {
+    // The decision is behavioural in `landingPreviewDiscard.test.ts`; this pins the call site: the
+    // effect asks it with the pending landing AND the holds, and discards only on a reason.
+    const effect = landing.slice(at(landing, 'const reason = landingPreviewDiscardReason({'));
     const body = effect.slice(0, at(effect, 'discardLandingPreview('));
-    expect(body).toContain('if (pending === previewed) return;');
+    expect(body).toContain('pending: notifNav.pending,');
+    expect(body).toContain('holdsPending: globalConvs.landingHoldsPending,');
+    expect(body).toContain('if (reason === null) return;');
     expect(body).not.toContain('if (notifNav.pending !== null) return;');
   });
 });
