@@ -98,10 +98,10 @@ async function walk(dir, visit) {
   }
 }
 
-// The attribution notice is served in the kit but is NOT a downloaded asset: it lives beside
+// The attribution notice and licence text are served in the kit but are NOT downloaded assets: they live beside
 // `files` so the client never fetches it. Same pin (size and SHA-256), built into the same tree.
 // Decided 2027-01-01 by the lead during the owner's absence (Apache-2.0 attribution as a NOTICE).
-const built = manifest.notice ? [...manifest.files, manifest.notice] : manifest.files;
+const built = manifest.notices ? [...manifest.files, ...manifest.notices] : manifest.files;
 let total = 0;
 for (const entry of built) {
   const kept = await keptBytes(entry);
