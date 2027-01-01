@@ -208,6 +208,13 @@ const viewHeld = new Set<string>();
 /** The one subscription to the view edge, taken while `viewHeld` is not empty. */
 let offViewEdge: (() => void) | null = null;
 
+/**
+ * Ids of takes {@link keepSalonTakeAtTap} made durable whose attachment is not yet registered: LIVE for
+ * the orphan sweep (`livingSalonAttachmentIds`), or a salon opening in that window would take the
+ * entry as an orphan of a past life and upload it while the original send uploads it too.
+ */
+const keptAtTap = new Set<string>();
+
 const owedKey = (messageId: string) => `attachment:${messageId}`;
 
 /**
@@ -246,6 +253,7 @@ export function startSalonAttachment(input: {
   if (signOutGeneration() !== item.generation) {
     // Signed out between the tap and here (the echo write is an await): nothing of the leaving
     // account may start, and its row goes.
+    keptAtTap.delete(item.messageId);
     input.deps.log(
       `[MEDIA] salon attachment ${item.messageId.slice(0, 8)}… not started: signed out since the tap`
     );
@@ -253,6 +261,7 @@ export function startSalonAttachment(input: {
     return;
   }
   attachments.set(item.messageId, item);
+  keptAtTap.delete(item.messageId);
   setUploadOwner(item.messageId, {
     retry: () => retrySalonAttachment(item.messageId),
     cancel: () => cancelSalonAttachment(item.messageId),
@@ -364,6 +373,7 @@ export async function keepSalonTakeAtTap(
       await dropSalonAttachment(userId, messageId);
       return null;
     }
+    keptAtTap.add(messageId);
     log(`[MEDIA] ${messageId.slice(0, 8)}... salon take file and ledger entry kept at the tap`);
     return blobKeyB64;
   } catch (error) {
@@ -388,7 +398,35 @@ function enqueue(item: Attachment): void {
 
 /** The ids of the attachments this page life still owns (before their POST): not orphans of a past one. */
 export function livingSalonAttachmentIds(): string[] {
-  return [...attachments.keys()];
+  return [...attachments.keys(), ...keptAtTap];
+}
+
+/** Whether a take kept at the tap is still owned by its tapping send (not yet registered or abandoned). */
+export function isSalonTakeKeptAtTap(messageId: string): boolean {
+  return keptAtTap.has(messageId);
+}
+
+/**
+ * Gives up a take kept at the tap that never reached {@link startSalonAttachment} (its echo failed, or
+ * the account signed out): its entry and file go, so the next salon opening never sends what the
+ * member never saw. Never throws.
+ */
+export async function abandonSalonTake(
+  userId: string,
+  messageId: string,
+  why: string,
+  log: (line: string) => void
+): Promise<void> {
+  log(`[MEDIA] salon take ${messageId.slice(0, 8)}... abandoned before it started: ${why}`);
+  keptAtTap.delete(messageId);
+  clearUnsentSalonText(userId, messageId);
+  try {
+    await dropSalonAttachment(userId, messageId);
+  } catch (error) {
+    console.warn(
+      `[MEDIA] ${messageId.slice(0, 8)}... abandoned take's file not dropped (the boot sweep will): ${String(error)}`
+    );
+  }
 }
 
 /** Whether `messageId` is an attachment this module still owns (before its POST). */
@@ -440,6 +478,7 @@ export function forgetSalonAttachments(): void {
     item.deps.withdraw();
   }
   tails.clear();
+  keptAtTap.clear();
   viewHeld.clear();
   offViewEdge?.();
   offViewEdge = null;

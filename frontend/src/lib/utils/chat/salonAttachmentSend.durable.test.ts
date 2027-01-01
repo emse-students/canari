@@ -29,13 +29,14 @@ import { OutboxBlobWriteError } from '$lib/db/outboxBlob';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import {
   cancelSalonAttachment,
+  abandonSalonTake,
   forgetSalonAttachments,
   keepSalonTakeAtTap,
   livingSalonAttachmentIds,
   startSalonAttachment,
   type SalonAttachmentDeps,
 } from './salonAttachmentSend';
-import { heldSalonAttachmentIds } from './salonUnsent';
+import { heldSalonAttachmentIds, takeOrphanedSalonTexts } from './salonUnsent';
 
 const USER = 'member-1';
 const KEY = 'channel_c1';
@@ -190,6 +191,32 @@ describe('the durable point of a take sent to a salon (RC-8 step 4)', () => {
     expect(ledger()).toEqual([]);
     expect(h.end).not.toHaveBeenCalled();
     expect(console.warn).toHaveBeenCalled();
+  });
+
+  it('a take kept at the tap is LIVE, so an orphan sweep before its start takes nothing (no double send)', async () => {
+    const log = vi.fn();
+    await keepSalonTakeAtTap({ ...input('tap-4'), log });
+    // The real composition of liveSalonSendIds: the sweep asks the living attachment ids.
+    expect(await takeOrphanedSalonTexts(USER, null, new Set(livingSalonAttachmentIds()))).toEqual(
+      []
+    );
+    expect(ledger()).toHaveLength(1);
+    // Registered: still live, still not an orphan, and the entry is untouched.
+    start('tap-4', deps(), { alreadyKept: true });
+    expect(await takeOrphanedSalonTexts(USER, null, new Set(livingSalonAttachmentIds()))).toEqual(
+      []
+    );
+    expect(ledger()).toHaveLength(1);
+    expect(h.keep).toHaveBeenCalledTimes(1);
+  });
+
+  it('an abandoned take leaves no entry and no file, and is no longer live', async () => {
+    await keepSalonTakeAtTap(input('tap-5'));
+    expect(ledger()).toHaveLength(1);
+    await abandonSalonTake(USER, 'tap-5', 'echo failed', vi.fn());
+    expect(ledger()).toEqual([]);
+    expect(h.drop).toHaveBeenCalledWith(USER, 'tap-5');
+    expect(livingSalonAttachmentIds()).toEqual([]);
   });
 
   it('an attachment handed over already kept is not kept a second time', async () => {

@@ -40,11 +40,14 @@ const startSalonMock = vi.fn();
 // The take's durable keep (blob + ledger entry) is its own tests'; here it records WHEN it ran.
 const keepTakeMock = vi.fn();
 const recordEntryMock = vi.fn();
+const abandonMock = vi.fn();
 vi.mock('$lib/utils/chat/salonAttachmentSend', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/utils/chat/salonAttachmentSend')>()),
   startSalonAttachment: (...args: unknown[]) => startSalonMock(...args),
   keepSalonTakeAtTap: (...args: unknown[]) => keepTakeMock(...args),
   recordSalonTakeEntry: (...args: unknown[]) => recordEntryMock(...args),
+  isSalonTakeKeptAtTap: () => true,
+  abandonSalonTake: (...args: unknown[]) => abandonMock(...args),
 }));
 const deliverSalonMock = vi.fn();
 vi.mock('$lib/utils/chat/messaging', async (importOriginal) => ({
@@ -115,6 +118,7 @@ beforeEach(() => {
   startSalonMock.mockReset();
   keepTakeMock.mockReset().mockResolvedValue('key-b64');
   recordEntryMock.mockReset().mockReturnValue(true);
+  abandonMock.mockReset().mockResolvedValue(undefined);
   deliverSalonMock.mockReset().mockResolvedValue(null);
   uploadQueuedMock.mockReset().mockResolvedValue({ mediaId: 'm1' });
   enqueueTakeMock.mockReset();
@@ -282,17 +286,54 @@ describe('sendChatReelTakeTo into salons (RC-8)', () => {
       order.push(`keep:${input.conversationKey}`);
       // A kill at this await: nothing is drawn, nothing started, and the tone is not played.
       expect(ctx.conversations.get(input.conversationKey)!.messages).toHaveLength(0);
-      expect(startSalonMock).not.toHaveBeenCalled();
-      expect(ctx.playSendTone).not.toHaveBeenCalled();
+      // Nothing of THIS salon has started, and the tone waits for the first bubble.
+      expect(
+        startSalonMock.mock.calls.some(([i]) => i.conversationKey === input.conversationKey)
+      ).toBe(false);
+      if (order.length === 1) expect(ctx.playSendTone).not.toHaveBeenCalled();
       return 'key-b64';
     });
     startSalonMock.mockImplementation(() => order.push('start'));
     await messaging.sendChatReelTakeTo(take(), ['channel_s1', 'channel_s2'], ctx);
-    expect(order).toEqual(['keep:channel_s1', 'keep:channel_s2', 'start', 'start']);
+    // Each bubble follows ITS OWN keep: the first tap is answered after one write, not two.
+    expect(order).toEqual(['keep:channel_s1', 'start', 'keep:channel_s2', 'start']);
     // The attachment is handed over as already kept: the keep is not done a second time.
     expect(started().every((i) => (i as unknown as { alreadyKept: boolean }).alreadyKept)).toBe(
       true
     );
+  });
+
+  it('a take whose echo cannot be drawn is ABANDONED (entry and file dropped), never left to the next salon opening', async () => {
+    const messaging = await freshMessaging();
+    const ctx = salonContext();
+    // The salon leaves the map right after the keep, so its echo is never found.
+    keepTakeMock.mockImplementationOnce(async (input: { conversationKey: string }) => {
+      ctx.conversations.delete(input.conversationKey);
+      ctx.conversations.set(input.conversationKey, undefined as never);
+      return 'key-b64';
+    });
+    await messaging.sendChatReelTakeTo(take(), ['channel_s1'], ctx);
+    expect(startSalonMock).not.toHaveBeenCalled();
+    expect(abandonMock).toHaveBeenCalledTimes(1);
+    expect(abandonMock.mock.calls[0][1]).toEqual(expect.any(String));
+  });
+
+  it('a sign-out after the keep abandons the kept take and starts nothing', async () => {
+    const messaging = await freshMessaging();
+    keepTakeMock.mockImplementationOnce(async () => {
+      signOut.count += 1;
+      return 'key-b64';
+    });
+    const out = await messaging.sendChatReelTakeTo(
+      take(),
+      ['channel_s1', 'channel_s2'],
+      salonContext()
+    );
+    expect(out).toBeNull();
+    expect(startSalonMock).not.toHaveBeenCalled();
+    expect(abandonMock).toHaveBeenCalledTimes(1);
+    // The second salon is never kept: the loop stops at the sign-out.
+    expect(keepTakeMock).toHaveBeenCalledTimes(1);
   });
 
   it('a take the device could not keep goes on in memory: the attachment is NOT marked kept, so it says so', async () => {

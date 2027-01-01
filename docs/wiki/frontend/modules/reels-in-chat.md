@@ -1859,7 +1859,12 @@ It is behind the same switch as the rest (`CHAT_REEL_WRITER_ENABLED`).
   NOT `alreadyKept` so it tries once more and tells the member. Pinned by `salonAttachmentSend.durable.test.ts`
   (no entry while the blob write is pending, entry on resolve) and `useMessaging.reelTakeTo.svelte.test.ts`
   (keep before any bubble, attachment or tone). Not native: the take is a web `File`; the camera's own
-  native step is not involved in this path. A kill still loses the take if it lands during the blob write
+  native step is not involved in this path. **The id is LIVE from the keep** (`keptAtTap`, fed into `livingSalonAttachmentIds`), or a salon opening in the window would take the entry as an
+  orphan and upload it beside the original send; a take whose echo fails or whose account signs out is ABANDONED (`abandonSalonTake`: entry and
+  file dropped), never left for the next opening. Each bubble is drawn right after ITS OWN keep (the first tap waits one write, not N), and the
+  poster's ThumbHash is computed during that write. **The DM and group path (`sendChatReelTakeToGroups`) keeps a smaller window**: its poster
+  ThumbHash and the file read come before its one outbox transaction, so a kill in those first hundreds of milliseconds loses the take (decision:
+  not moved, the row carries the placeholder; a re-read on a pre-release says whether it is worth a rewrite). A kill still loses the take if it lands during the blob write
   itself (the bytes must reach disk); RC-8 step 4 is to be re-read on the next pre-release.
 - **The file is a `chat-reel`** (swept by age, counted in the member's chat-reel budget, always
   through a resumable session) and **the message declares it**: `reelMediaId` in clear beside the

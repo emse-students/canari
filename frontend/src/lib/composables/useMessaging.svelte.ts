@@ -44,6 +44,8 @@ import { mediaPlaceholder } from '$lib/utils/chat/mediaPlaceholder';
 import {
   forgetSalonAttachments,
   SalonEchoNotDrawnError,
+  abandonSalonTake,
+  isSalonTakeKeptAtTap,
   keepSalonTakeAtTap,
   recordSalonTakeEntry,
   startSalonAttachment,
@@ -5235,16 +5237,26 @@ export function useMessaging() {
       prepare: 'chat-reel',
       ...declaration,
     });
-    // PHASE 1, THE DURABLE POINT: the take's file and ledger entry are written BEFORE the poster is
-    // read, a bubble drawn or the tone played (RC-8 step 4: a kill 0.3 s after the tap lost the take
-    // when the keep started after those awaits). Nothing here claims "sent".
-    const planned: Array<{
-      key: string;
-      convo: NonNullable<ReturnType<typeof ctx.conversations.get>>;
-      messageId: string;
-      at: number;
-      blobKeyB64: string | null;
-    }> = [];
+    // THE POSTER'S THUMBHASH is computed while the first file is written (started now, awaited only
+    // after the first keep), so it never delays the durable point.
+    const poster = capturePosterOf(file);
+    const placeholderP: Promise<string | undefined> = poster
+      ? import('$lib/utils/mediaPlaceholder')
+          .then(({ placeholderForImageFile }) =>
+            placeholderForImageFile(new File([poster], 'poster.jpg', { type: poster.type }))
+          )
+          .then((p) => p ?? undefined)
+          .catch((e) => {
+            console.warn('[MEDIA] reel poster ThumbHash failed - the tile has no placeholder:', e);
+            return undefined;
+          })
+      : Promise.resolve(undefined);
+    let started = 0;
+    // ONE SALON AT A TIME, each bubble drawn right after ITS OWN keep: the first tap is answered
+    // after one file write, not N. THE DURABLE POINT comes first (RC-8 step 4: a kill 0.3 s after
+    // the tap lost the take when the keep started after the poster and the echo): the file and the
+    // ledger entry are written BEFORE the bubble, the tone or the upload, and the id is LIVE from then
+    // (`keptAtTap`), so no orphan sweep takes it while this loop still owns it.
     for (const [index, key] of salonKeys.entries()) {
       const convo = ctx.conversations.get(key);
       if (!convo) {
@@ -5252,7 +5264,7 @@ export function useMessaging() {
         continue;
       }
       if (signOutGeneration() !== tapGeneration) {
-        ctx.log(`[MEDIA] reel to salons: signed out before the take was kept - the rest dropped`);
+        ctx.log(`[MEDIA] reel to salons: signed out after ${started} salon(s) - the rest dropped`);
         break;
       }
       const messageId = crypto.randomUUID();
@@ -5266,24 +5278,13 @@ export function useMessaging() {
         media: describe(),
         log: ctx.log,
       });
-      planned.push({ key, convo, messageId, at, blobKeyB64 });
-    }
-    let placeholder: string | undefined;
-    const poster = planned.length > 0 ? capturePosterOf(file) : null;
-    if (poster) {
-      const { placeholderForImageFile } = await import('$lib/utils/mediaPlaceholder');
-      placeholder =
-        (await placeholderForImageFile(new File([poster], 'poster.jpg', { type: poster.type }))) ??
-        undefined;
-    }
-    let started = 0;
-    for (const { key, convo, messageId, at, blobKeyB64 } of planned) {
-      if (signOutGeneration() !== tapGeneration) {
-        ctx.log(`[MEDIA] reel to salons: signed out after ${started} salon(s) - the rest dropped`);
-        break;
-      }
+      const kept = blobKeyB64 !== null;
+      const placeholder = await placeholderP;
       const described = describe(placeholder);
       try {
+        if (signOutGeneration() !== tapGeneration) {
+          throw new Error('signed out since the tap');
+        }
         await addMessageToChat(ctx.userId, mediaPlaceholder(described, undefined), key, ctx, {
           messageId,
           status: 'pending',
@@ -5294,18 +5295,21 @@ export function useMessaging() {
         if (!ctx.conversations.get(key)?.messages.some((row) => row.id === messageId)) {
           throw new SalonEchoNotDrawnError(messageId);
         }
-        // The entry gains the poster's ThumbHash the recipients need, after a kill too.
-        if (blobKeyB64 && placeholder) {
-          recordSalonTakeEntry(
-            {
-              userId: ctx.userId,
-              messageId,
-              conversationKey: key,
-              sentAt: at,
-              media: described,
-            },
+        if (signOutGeneration() !== tapGeneration) {
+          throw new Error('signed out since the tap');
+        }
+        // The entry gains the poster's ThumbHash the recipients need, after a kill too - only while
+        // this send still owns it. A refused rewrite leaves the valid entry without the poster.
+        if (kept && placeholder && isSalonTakeKeptAtTap(messageId)) {
+          const rewrote = recordSalonTakeEntry(
+            { userId: ctx.userId, messageId, conversationKey: key, sentAt: at, media: described },
             blobKeyB64
           );
+          if (!rewrote) {
+            console.warn(
+              `[MEDIA] ${messageId.slice(0, 8)}... ledger refused the poster rewrite - a restart resumes the take without its placeholder`
+            );
+          }
         }
         startSalonAttachment({
           generation: tapGeneration,
@@ -5316,19 +5320,25 @@ export function useMessaging() {
           media: described,
           deps: salonAttachmentDeps(ctx, key, convo, messageId, {}, true),
           userId: ctx.userId,
-          alreadyKept: blobKeyB64 !== null,
+          alreadyKept: kept,
         });
         started += 1;
+        if (started === 1) ctx.playSendTone?.();
       } catch (e) {
-        // ONE SALON'S FAILURE IS ITS OWN: said, and the others still go.
+        // ONE SALON'S FAILURE IS ITS OWN: said, and the others still go. What was kept for a take the
+        // member never saw is dropped, or the next salon opening would send it.
         console.error(`[MEDIA] reel take NOT queued in salon ${key.slice(0, 8)}…:`, e);
         ctx.log(`[MEDIA] reel take NOT queued in salon ${key.slice(0, 8)}…: ${String(e)}`);
+        if (kept) await abandonSalonTake(ctx.userId, messageId, String(e), ctx.log);
+        if (signOutGeneration() !== tapGeneration) {
+          ctx.log(`[MEDIA] reel to salons: signed out - the rest dropped`);
+          break;
+        }
       }
     }
     ctx.log(
       `[MEDIA] reel take of ${file.size} bytes handed to ${started} of ${salonKeys.length} salon(s)`
     );
-    if (started > 0) ctx.playSendTone?.();
     return started;
   }
 
