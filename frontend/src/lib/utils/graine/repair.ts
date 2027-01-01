@@ -2100,9 +2100,8 @@ export function forgetWorkspaceRepairState(
   historyAsked.delete(workspaceId);
   forgetStateAsks(workspaceId);
   forgetOpenedNicknames(workspaceId);
-  // The roster and the wanted re-seals of a community that left this device go with it.
+  // The roster of a community that left this device goes with it (its wanted re-seals below).
   forgetCommunityRoster(workspaceId);
-  forgetWantedNicknamesOf(workspaceId);
   // And the list reads' ordering state: a read still in flight is no longer current, so it holds
   // nothing of a community that left.
   forgetNicknameListState(workspaceId);
@@ -2115,6 +2114,7 @@ export function forgetWorkspaceRepairState(
     forgetPagedHistoryAnswer(userId, workspaceId);
     forgetStateSeedNotes(userId, workspaceId);
     forgetStateIntents(userId, workspaceId);
+    forgetWantedNicknamesOf(userId, workspaceId);
   } else {
     // Left in place: it names this community's key group and epoch, which a re-join replaces, so it
     // answers nothing then - but a leave with no runtime is worth naming.

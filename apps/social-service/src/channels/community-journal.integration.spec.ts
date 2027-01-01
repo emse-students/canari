@@ -24,6 +24,7 @@ import { Workspace } from './entities/workspace.entity';
 import { Channel } from './entities/channel.entity';
 import { ChannelRole } from './entities/channel-role.entity';
 import { ChannelMember } from './entities/channel-member.entity';
+import { SealedNicknameRecord } from './entities/sealed-nickname-record.entity';
 import { ChannelMessage } from './entities/channel-message.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
 import { ContentReport } from '../moderation/entities/content-report.entity';
@@ -88,6 +89,8 @@ maybe('the community moderation journal against PostgreSQL (migration 257)', () 
         WorkspaceInvite,
         ContentReport,
         UserModeration,
+        // A nickname write reads it: a version may stand in a sealed record alone.
+        SealedNicknameRecord,
       ],
       synchronize: false,
       uuidExtension: 'pgcrypto',

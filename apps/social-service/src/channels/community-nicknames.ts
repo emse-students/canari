@@ -115,6 +115,21 @@ export function communityModeratesNicknameReportSql(r: string, reader: string): 
 }
 
 /**
+ * SQL: member row `m` HAS a nickname, as opposed to a CLEARED one - in the plaintext, or, once the
+ * server holds none, in a current sealed record that states no reset and mirrors the row's revision
+ * or a later one. A clear stamps the instant and moves the revision, so a record it passed is behind
+ * and a sealed clear says `isReset`: neither stands. Presence only: the server never reads the text.
+ *
+ * Where the server must know that a version stands without holding it: accepting a report of it, and
+ * journaling its clear.
+ */
+export function nicknameStandsSql(m: string): string {
+  return `(${m}.nickname IS NOT NULL OR EXISTS (SELECT 1 FROM sealed_nickname_records snr
+      WHERE snr."memberId" = ${m}.id AND snr."status" = 'current' AND snr."isReset" = false
+        AND snr."basedOnPlainRev" >= ${m}."nicknameRev"))`;
+}
+
+/**
  * SQL: `r`'s subject is the version `m` shows NOW (member row id and set-at instant, both). One
  * definition, for the moderators' list, the clear and its re-check under the lock.
  *

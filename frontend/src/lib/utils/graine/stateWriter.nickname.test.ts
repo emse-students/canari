@@ -11,10 +11,13 @@ import { openStateRecord } from './stateRecord';
 import { stateChannelIdOf, type StateScope } from './stateScope';
 import { notedStateCounter } from './stateSeedNotes';
 import { pendingStateIntents, stateIntentOf } from './stateIntentJournal';
+import { saveWantedNickname, wantedNicknamesOf } from './wantedNicknames';
+import { ChannelApiError } from '$lib/services/ChannelService';
+import { ACCOUNT_KEY } from '../accountLocalKeys';
 import {
   resumeStateWrites,
-  setNicknameIntentEndedListener,
   writeStateRecord,
+  writeWantedNickname,
   type StateWriterDeps,
 } from './stateWriter';
 
@@ -56,6 +59,7 @@ vi.mock('./graineMirror', () => ({
   forgetGraineChannelMirror: vi.fn(),
 }));
 
+const DEVICE_KEY = btoa('k'.repeat(32));
 const WS = '0b9f6a53-1c2d-4e7f-8a90-123456789abc';
 const MEMBER = '7c1d2e3f-0a1b-4c5d-8e9f-0123456789ab';
 const OTHER_MEMBER = '8d2e3f40-1b2c-4d6e-9fa0-123456789abc';
@@ -90,7 +94,7 @@ function deps(): StateWriterDeps {
         return ids.length;
       },
     } as never,
-    deviceKey: () => 'key',
+    deviceKey: () => DEVICE_KEY,
     api: {
       // The names' routes: a nickname write must never reach them.
       getStateRecords: async () => {
@@ -323,26 +327,11 @@ describe('a lost reply and a crash', () => {
     expect(pendingStateIntents('carol')).toEqual([]);
   });
 
-  it('a newer edit meeting an unended earlier write waits (retry-later), and the resume that ENDS the earlier one says so, with the member (N4 preparation)', async () => {
-    const ended = vi.fn();
-    setNicknameIntentEndedListener(ended);
-    try {
-      confirmFails = () => new Error('network down');
-      expect(await writeStateRecord(request, deps())).toBe('retry-later');
-      // The writer says WHICH: the first kept its own intent, the second met an earlier one.
-      expect(await writeStateRecord(request, deps())).toBe('earlier-unended');
-      expect(ended).not.toHaveBeenCalled();
-      confirmFails = null;
-      await resumeStateWrites(deps());
-      // MUTATION: dropping the listener call in the resume leaves the newer edit unsealed for good.
-      expect(ended).toHaveBeenCalledWith(
-        'carol',
-        WS,
-        request.scope.kind === 'nickname' ? request.scope.memberId : ''
-      );
-    } finally {
-      setNicknameIntentEndedListener(null);
-    }
+  it('a second write meeting an unended earlier one says so and starts nothing', async () => {
+    confirmFails = () => new Error('network down');
+    expect(await writeStateRecord(request, deps())).toBe('retry-later');
+    expect(await writeStateRecord(request, deps())).toBe('earlier-unended');
+    expect(putBodies).toHaveLength(1);
   });
 
   it('ends a plaintext-moved confirm as lost and drops the secret', async () => {
@@ -350,5 +339,92 @@ describe('a lost reply and a crash', () => {
     expect(await writeStateRecord(request, deps())).toBe('lost');
     expect(pendingStateIntents('carol')).toEqual([]);
     expect(sessions.size).toBe(0);
+  });
+});
+
+describe('a wanted nickname is kept until a record or an intent carries it (N4 preparation)', () => {
+  const wanted = { workspaceId: WS, memberId: MEMBER, nickname: 'Capitaine', plainRev: 3 };
+  const newer = { ...wanted, nickname: 'Amiral', plainRev: 4 };
+  const failingView = (error: Error): StateWriterDeps => {
+    const d = deps();
+    d.api.nicknames!.getNicknameRecords = async () => {
+      throw error;
+    };
+    return d;
+  };
+  const openedText = async (put: NicknameRecordPutBody) => (await openPut(put))!.content;
+
+  it('a write that failed before anything was journaled is sealed by the next resume, once', async () => {
+    expect(await writeWantedNickname(wanted, failingView(new Error('offline')))).toBe(
+      'retry-later'
+    );
+    expect(pendingStateIntents('carol')).toEqual([]);
+    // MUTATION: dropping the entry on every retry-later leaves this resume nothing to seal.
+    await resumeStateWrites(deps());
+    expect(putBodies).toHaveLength(1);
+    expect(await openedText(putBodies[0])).toEqual({ kind: 'nickname', nickname: 'Capitaine' });
+    expect(wantedNicknamesOf('carol')).toEqual([]);
+    await resumeStateWrites(deps());
+    expect(putBodies).toHaveLength(1);
+  });
+
+  it('is not written a second time when its own intent carries it', async () => {
+    confirmFails = () => new Error('network down');
+    expect(await writeWantedNickname(wanted, deps())).toBe('retry-later');
+    // MUTATION: keeping the entry beside its own intent puts a second record on the next resume.
+    expect(wantedNicknamesOf('carol')).toEqual([]);
+    confirmFails = null;
+    await resumeStateWrites(deps());
+    expect(putBodies).toHaveLength(1);
+  });
+
+  it('a newer edit behind an unended write is sealed by the resume that ends it', async () => {
+    confirmFails = () => new Error('network down');
+    await writeWantedNickname(wanted, deps());
+    expect(await writeWantedNickname(newer, deps())).toBe('earlier-unended');
+    confirmFails = null;
+    await resumeStateWrites(deps());
+    expect(putBodies.map((b) => b.basedOnPlainRev)).toEqual([3, 4]);
+    expect(await openedText(putBodies[1])).toEqual({ kind: 'nickname', nickname: 'Amiral' });
+    expect(wantedNicknamesOf('carol')).toEqual([]);
+  });
+
+  it("an edit in a follower tab whose leader was not reached is sealed by the leader's resume", async () => {
+    const follower = { ...deps(), isLeader: () => false };
+    follower.handOver = async () => 'leader-unreachable';
+    expect(await writeWantedNickname(wanted, follower)).toBe('leader-unreachable');
+    expect(wantedNicknamesOf('carol')).toHaveLength(1);
+    await resumeStateWrites(deps());
+    expect(putBodies).toHaveLength(1);
+    expect(wantedNicknamesOf('carol')).toEqual([]);
+  });
+
+  it('a handed-over write, which the leader runs as its own, settles the shared entry', async () => {
+    await saveWantedNickname('carol', DEVICE_KEY, wanted);
+    await writeStateRecord({ ...request, expectedUserId: 'carol' }, deps());
+    expect(wantedNicknamesOf('carol')).toEqual([]);
+  });
+
+  it('keeps the highest revision: a late older answer never replaces a newer one', async () => {
+    await saveWantedNickname('carol', DEVICE_KEY, newer);
+    await saveWantedNickname('carol', DEVICE_KEY, wanted);
+    await resumeStateWrites(deps());
+    expect(await openedText(putBodies[0])).toEqual({ kind: 'nickname', nickname: 'Amiral' });
+  });
+
+  it('rests sealed, and one the device key no longer opens is dropped, never sealed', async () => {
+    await saveWantedNickname('carol', DEVICE_KEY, wanted);
+    expect(localStorage.getItem(ACCOUNT_KEY.stateWantedNicknames('carol'))).not.toContain(
+      'Capitaine'
+    );
+    await resumeStateWrites({ ...deps(), deviceKey: () => btoa('z'.repeat(32)) });
+    expect(putBodies).toHaveLength(0);
+    expect(wantedNicknamesOf('carol')).toEqual([]);
+  });
+
+  it('is dropped when the server refuses to answer for the community (a 4xx)', async () => {
+    const refused = new ChannelApiError(403, 'FORBIDDEN', 'no');
+    expect(await writeWantedNickname(wanted, failingView(refused))).toBe('refused');
+    expect(wantedNicknamesOf('carol')).toEqual([]);
   });
 });
