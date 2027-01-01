@@ -346,6 +346,18 @@ describe('waitForGroupReplayBarrier', () => {
       },
       'live'
     );
+    // ANOTHER GROUP'S FRAME BEHIND THE WELCOME: the drain yields between the two, so the Welcome's
+    // frame has ended and the drain has not - the window a per-frame release would pass through.
+    (real as unknown as { enqueueMessage(m: unknown, c: 'live'): void }).enqueueMessage(
+      {
+        senderId: 'peer',
+        ciphertext: new Uint8Array([2]),
+        groupId: 'g-z',
+        isWelcome: false,
+        isCommit: false,
+      },
+      'live'
+    );
     let settled = false;
     const barrier = real
       .waitForGroupReplayBarrier('archive replay', 'g-w', null)
@@ -359,6 +371,120 @@ describe('waitForGroupReplayBarrier', () => {
     await barrier;
     expect(settled).toBe(true);
     resetUnackedFrames();
+  });
+
+  /**
+   * ONE LINK-DOWN RULE. The Welcome's re-fetch used to be dropped whenever the socket was closed,
+   * while the barrier took a closed socket with the network up for pullable: on a cold start with the
+   * socket still connecting nothing was asked, nothing moved, and the replay decrypted the rows the
+   * reconnect's pull then delivered again.
+   */
+  it('does not resolve before the Welcome re-fetch lists, with the socket still CONNECTING and the network up', async () => {
+    const real = makeService();
+    let listing!: () => void;
+    const pullPending = vi
+      .fn()
+      // The barrier's own first listing, before the Welcome is applied...
+      .mockResolvedValueOnce(undefined)
+      // ...and the re-fetch the Welcome causes, which the test holds open.
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            listing = resolve;
+          })
+      )
+      .mockResolvedValue(undefined);
+    poke(real, {
+      userId: 'user-a',
+      isWsOpen: () => false,
+      mailboxEmptiedByAPull: true,
+      environment: { ...pageServiceEnvironment, connectivity: { isOffline: false } },
+      messageCallback: vi.fn().mockImplementation(async () => {
+        (real as unknown as { noteWelcomeInstalled(g: string): void }).noteWelcomeInstalled('g-w');
+        noteUnackedFrame('g-w', 'unknown-group');
+        return true;
+      }),
+      delivery: { ackMessages: vi.fn(), pullPendingMessagesJson: pullPending },
+    });
+    // Step 3 is held until the barrier's first listing is done and the Welcome is queued.
+    let openBucketWait!: () => void;
+    const bucketWaitOpen = new Promise<void>((resolve) => (openBucketWait = resolve));
+    const realWait = (
+      real as unknown as {
+        messageScheduler: {
+          waitUntilGroupIdle(g: string, w: boolean): Promise<void>;
+        };
+      }
+    ).messageScheduler;
+    const original = realWait.waitUntilGroupIdle.bind(realWait);
+    vi.spyOn(realWait, 'waitUntilGroupIdle').mockImplementationOnce(async (g, w) => {
+      await bucketWaitOpen;
+      return original(g, w);
+    });
+    let settled = false;
+    const barrier = real
+      .waitForGroupReplayBarrier('archive replay', 'g-w', null)
+      .then(() => (settled = true));
+    await turns();
+    expect(pullPending).toHaveBeenCalledTimes(1);
+    (real as unknown as { enqueueMessage(m: unknown, c: 'live'): void }).enqueueMessage(
+      {
+        senderId: 'peer',
+        ciphertext: new Uint8Array([1]),
+        groupId: 'g-w',
+        isWelcome: true,
+        isCommit: false,
+      },
+      'live'
+    );
+    openBucketWait();
+    await turns();
+    expect(pullPending).toHaveBeenCalledTimes(2);
+    expect(settled).toBe(false);
+    listing();
+    await barrier;
+    expect(settled).toBe(true);
+    resetUnackedFrames();
+  });
+
+  it('counts an ask that JOINS an owed pull as moved, and still reads a pull nobody may issue once', async () => {
+    // A pull is owed already (O'), the bucket wait is held open, and a refetch joins O' meanwhile.
+    let listedOwed!: () => void;
+    const fetched = new Promise<void>((resolve) => (listedOwed = resolve));
+    const owed = {
+      groups: new Set([GROUP]),
+      fetched: { promise: fetched },
+      done: { promise: fetched },
+    };
+    poke(svc, {
+      mailboxEmptiedByAPull: true,
+      messageScheduler: {
+        waitUntilIdle,
+        waitUntilGroupIdle,
+        hasQueuedFrom: () => false,
+        draining: true,
+      },
+    });
+    let release!: () => void;
+    waitUntilGroupIdle.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (release = resolve))
+    );
+    let settled = false;
+    const barrier = svc
+      .waitForGroupReplayBarrier('archive replay', GROUP, null)
+      .then(() => (settled = true));
+    await turns();
+    // The ask that joins an existing record (same object), as `owePull` does, while step 3 waits.
+    poke(svc, { owedPull: owed });
+    (svc as unknown as { owePull(g: string[]): Promise<void> }).owePull([GROUP]);
+    release();
+    await turns();
+    // Moved: the barrier went back to the listing and waits on the owed pull's `fetched`.
+    expect(settled).toBe(false);
+    poke(svc, { owedPull: null });
+    listedOwed();
+    await barrier;
+    expect(settled).toBe(true);
   });
 
   it('takes the WHOLE-mailbox barrier for a key group, whose frames change other conversations', async () => {

@@ -5,6 +5,10 @@ import {
   type MlsQueuedMessage,
 } from './mlsPerGroupScheduler';
 import { flushMacrotask } from '../../test/flush';
+import {
+  noteUnackedFrame,
+  resetUnackedFrames,
+} from '$lib/mls-client/messagePipeline/unackedFrames';
 
 function msg(
   groupId: string,
@@ -682,21 +686,43 @@ describe('MlsPerGroupScheduler', () => {
       expect(seen).toEqual([false, false]);
     });
 
-    it('with welcomesToo, holds until the DRAIN that applied a Welcome has ended - its re-fetch is asked there', async () => {
+    it('with welcomesToo, holds a group the Welcome named (or with frames left behind) until the DRAIN ends', async () => {
+      noteUnackedFrame('group-u', 'unknown-group');
       const scheduler = new MlsPerGroupScheduler('web');
       scheduler.enqueue(msg('group-y', 'w', { isWelcome: true }));
       scheduler.enqueue(msg('group-z', 'z1'));
 
-      let afterWelcome: boolean | null = null;
+      const during: Record<string, boolean> = {};
       let count = 0;
       await scheduler.drain(async (m) => {
         count += 1;
         if (m.isWelcome) scheduler.releaseWelcomeBuffer('group-y', 'done');
-        else afterWelcome = scheduler.isGroupIdle('group-x', true);
+        else {
+          during.named = scheduler.isGroupIdle('group-y', true);
+          during.ledger = scheduler.isGroupIdle('group-u', true);
+          // Neither named nor in the ledger: the hold does not apply to it.
+          during.other = scheduler.isGroupIdle('group-x', true);
+        }
       });
 
       expect(count).toBe(2);
-      expect(afterWelcome).toBe(false);
+      expect(during).toEqual({ named: false, ledger: false, other: true });
+      expect(scheduler.isGroupIdle('group-y', true)).toBe(true);
+      expect(scheduler.isGroupIdle('group-u', true)).toBe(true);
+      resetUnackedFrames();
+    });
+
+    it('with welcomesToo, counts a Welcome of a LEADING group out once it is picked', async () => {
+      const scheduler = new MlsPerGroupScheduler('web');
+      const release = scheduler.leadGroup('group-y');
+      scheduler.enqueue(msg('group-y', 'w', { isWelcome: true }));
+      expect(scheduler.isGroupIdle('group-x', true)).toBe(false);
+
+      await scheduler.drain(async (m) => {
+        if (m.isWelcome) scheduler.releaseWelcomeBuffer('group-y', 'done');
+      });
+      release();
+
       expect(scheduler.isGroupIdle('group-x', true)).toBe(true);
     });
 

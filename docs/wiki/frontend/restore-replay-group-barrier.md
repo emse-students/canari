@@ -19,7 +19,7 @@ the whole-mailbox barrier minus the other groups' frames and NOTHING else taken 
    over. It waits for the LISTING (`askPull(...).listed`), never for the drain that ends a pull. A follower
    tab pulls nothing; a link known down leaves the pull to the reconnect, as `settleBarrier` does.
 3. **The group's bucket, the untagged bucket, and every Welcome anywhere** (`isGroupIdle(id, true)`), a Welcome
-   counting until the END of the drain that applied it (`welcomeAppliedInDrain`): the client asks, in that
+   counting until the END of the drain that applied it (`welcomedInDrain`, held only for a group that Welcome named, an untagged Welcome, or a group with an `unknown-group` entry in the ledger: the ledger is a filter, the drain's end is the bound): the client asks, in that
    drain's `onDrainEnd`, for the frames left unacknowledged for the group while it was unknown
    (`refetchFramesLeftBehind('unknown-group')`), so a waiter released on the Welcome frame would pass before
    that ask existed. Those frames are in `unackedFrames`' work list, but the barrier does NOT wait on the
@@ -27,8 +27,11 @@ the whole-mailbox barrier minus the other groups' frames and NOTHING else taken 
    external commit would hang the boot), so the wait is tied to the event that is certain to come.
 4. **Back to 2 while the listing moved.** A wait that ends with a pull in flight or owed that step 2 did not
    stand on, or with a new link generation (socket reopened, a held live key-group frame owing a pull), lists
-   again. By identity of the pull and the generation, never a clock: a pull owed that nobody may issue is read
-   once and cannot spin it.
+   again: a pull in flight that is not the one stood on, an ask owed since (`owedAskSerial`, bumped by every
+   `owePull` so an ask that JOINS an owed pull counts), or a new link generation. Never a clock; a pull owed that
+   nobody may issue adds no ask and is read once. The refetch and the barrier share ONE link-down rule
+   (`linkKnownDown`: socket closed AND server unreachable): a socket still connecting with the network up owes
+   its pull, which the single-flight folds into the reconnect's.
 
 It keeps the two refusals of the whole-mailbox barrier: called from inside a session on the same group it
 says so at `error` and returns (the drain needs the mutex that session holds), and with no inbound pipeline

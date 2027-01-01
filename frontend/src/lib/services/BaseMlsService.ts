@@ -3520,7 +3520,7 @@ export abstract class BaseMlsService implements IMlsService {
       // mailbox is owed is the reconnect's (`initializeConnection` pulls after every connect), and
       // the first answered request clears `isOffline` - an event, not a clock - so a barrier taken
       // after it pulls again. Said once per spell, not once per barrier.
-      if (!this.isWsOpen() && this.environment.connectivity.isOffline) {
+      if (this.linkKnownDown()) {
         if (!this.barrierPullHeldSaid) {
           this.barrierPullHeldSaid = true;
           console.info(
@@ -3535,6 +3535,15 @@ export abstract class BaseMlsService implements IMlsService {
       );
     }
     return this.settleMailbox();
+  }
+
+  /**
+   * THE ONE LINK-DOWN RULE of every place that decides whether a pull can be asked: the socket is
+   * closed AND the server is known unreachable. A socket that is merely still connecting while the
+   * network is up is not down - a pull goes over HTTP.
+   */
+  private linkKnownDown(): boolean {
+    return !this.isWsOpen() && this.environment.connectivity.isOffline;
   }
 
   /** Whether {@link settleBarrier} already said, this spell, that it holds its pull for the reconnect. */
@@ -3621,12 +3630,6 @@ export abstract class BaseMlsService implements IMlsService {
       );
       await this.waitForGroupCatchUpIdle(groupId);
     }
-    // A FOLLOWER TAB HAS NO MAILBOX OF ITS OWN TO PULL (see `settleBarrier`): it waits for its own
-    // scheduler only. Read AFTER the session wait, which can take a tab-leadership change with it.
-    if (getTabLeadership() === 'follower') {
-      await this.messageScheduler.waitUntilGroupIdle(groupId, true);
-      return;
-    }
     // 2 AND 3, AGAIN WHILE THE LISTING MOVED. The listing (2) is a fact about one link and one
     // moment; the bucket wait (3) can take long - a Welcome's drain, a session on another group - and
     // in that time the link can reopen, a held live key-group frame can owe a pull, and the Welcome
@@ -3636,18 +3639,24 @@ export abstract class BaseMlsService implements IMlsService {
     // them standing, so it is bounded by the events that move the listing.
     const listed: { onLink: number | null } = { onLink: null };
     for (;;) {
+      // A FOLLOWER TAB HAS NO MAILBOX OF ITS OWN TO PULL (see `settleBarrier`): it waits for its own
+      // scheduler only. Read at the top of EVERY pass: leadership can change during a long wait.
+      if (getTabLeadership() === 'follower') {
+        await this.messageScheduler.waitUntilGroupIdle(groupId, true);
+        return;
+      }
       // 2. THE LISTING. A reopened socket has listed nothing (`noteSocketOpened`), so frames queued
       //    on the server for this group while the link was down are in no bucket yet: a bucket wait
       //    alone resolves on an empty scheduler and the replay would decrypt rows that live delivery
       //    is about to hand over. The LISTING is waited for, never the drain that ends a pull - the
       //    other groups' work, which this barrier exists to skip.
       await this.listMailboxForReplay(caller, groupId, listed);
-      // WHAT THE LISTING STANDS ON, by identity: only a pull that is not this one, or a link that is
-      // not this one, counts as moved. A pull owed that nobody may issue stays the same object, so it
-      // is read once and never spins the loop.
+      // WHAT THE LISTING STANDS ON: a pull that is not this one, an ask owed since (counted, so one
+      // joining an existing record still counts), or a link that is not this one, is "moved". A pull
+      // owed that nobody may issue adds no ask, so it is read once and never spins the loop.
       const stood = {
         pull: this.pendingPullInFlight,
-        owed: this.owedPull,
+        asks: this.owedAskSerial,
         link: this.linkGeneration,
       };
       // 3. THIS GROUP'S FRAMES (and the untagged bucket's), every Welcome anywhere - up to the end of
@@ -3655,7 +3664,7 @@ export abstract class BaseMlsService implements IMlsService {
       await this.messageScheduler.waitUntilGroupIdle(groupId, true);
       const moved =
         (this.pendingPullInFlight !== null && this.pendingPullInFlight !== stood.pull) ||
-        (this.owedPull !== null && this.owedPull !== stood.owed) ||
+        this.owedAskSerial !== stood.asks ||
         this.linkGeneration !== stood.link;
       if (!moved) return;
       console.debug(
@@ -3688,7 +3697,7 @@ export abstract class BaseMlsService implements IMlsService {
     if (listed.onLink === this.linkGeneration && !this.pendingPullInFlight && !this.owedPull) {
       return;
     }
-    if (!this.isWsOpen() && this.environment.connectivity.isOffline) {
+    if (this.linkKnownDown()) {
       if (!this.barrierPullHeldSaid) {
         this.barrierPullHeldSaid = true;
         console.info(
@@ -3700,7 +3709,8 @@ export abstract class BaseMlsService implements IMlsService {
     console.debug(
       `[QUEUE] group replay barrier for "${caller}" on ${groupId.slice(0, 8)}: the mailbox is not listed on this link - pulling`
     );
-    // Joins the pull in flight or owed when there is one: its `listed` is that pull's listing.
+    // With a pull in flight and nothing owed this OWES a new pull (single-flight); with one owed it
+    // joins it. Either way `listed` is the listing of the pull that will actually run.
     await this.askPull([groupId]).listed;
     listed.onLink = this.linkGeneration;
   }
@@ -4600,10 +4610,12 @@ export abstract class BaseMlsService implements IMlsService {
       for (const g of groups) taken.add(g);
     }
     if (taken.size === 0) return false;
-    if (!this.isWsOpen()) {
+    if (this.linkKnownDown()) {
       // Nothing to re-fetch over: the reconnect runs a pull of its own, and the handler will note
-      // whatever still fails. Dropping the note here is safe for the same reason `take` is.
-      console.log(`[QUEUE] ${trigger}: socket closed, the reconnect pull covers it`);
+      // whatever still fails. Dropping the note here is safe for the same reason `take` is. ONE
+      // RULE with the barrier (`linkKnownDown`): a socket still connecting while the network is up
+      // owes its pull - the single-flight folds it into the reconnect's.
+      console.log(`[QUEUE] ${trigger}: link down, the reconnect pull covers it`);
       return true;
     }
     console.log(
@@ -5009,8 +5021,15 @@ export abstract class BaseMlsService implements IMlsService {
     done: { promise: Promise<void>; resolve: () => void };
   } | null = null;
 
+  /** Bumped by every {@link owePull}. */
+  private owedAskSerial = 0;
+
   /** Records an ask that cannot run now. See {@link fetchPendingMessages}. */
   private owePull(forGroups: readonly string[]): Promise<void> {
+    // EVERY ask is counted, including one that JOINS an owed pull: a barrier reads the count to know
+    // whether something asked for a listing since it last looked, which a record's identity cannot
+    // say when the ask joined the record it already had.
+    this.owedAskSerial += 1;
     if (!this.owedPull) {
       const settle = () => {
         let resolve!: () => void;
