@@ -315,7 +315,7 @@
       {m.form_responses_mark_paid()}
     </Button>
   {/if}
-  {@const payment = refundablePayment(sub)}
+  {const payment = $derived(refundablePayment(sub))}
   {#if payment}
     <Button
       variant="secondary"
@@ -517,7 +517,7 @@
         />
       </div>
       {#each totals as view (view.item.id)}
-        {@const closed = new Set(view.item.productGrid.closedCells ?? [])}
+        {const closed = $derived(new Set(view.item.productGrid.closedCells ?? []))}
         <section class="border-cn-border rounded-2xl border p-4" data-testid="grid-totals">
           <header class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
             <h3 class="text-text-main font-bold whitespace-pre-line">{view.item.label}</h3>
@@ -541,8 +541,8 @@
                   <tr class={index % 2 === 0 ? 'bg-cn-surface-alt' : ''}>
                     <th class="text-text-main py-1.5 pr-3 text-left font-semibold">{row.label}</th>
                     {#each view.totals.columns as col (col.id)}
-                      {@const key = productGridCellKey(row.id, col.id)}
-                      {@const value = view.totals.cells[key]?.units ?? 0}
+                      {const key = $derived(productGridCellKey(row.id, col.id))}
+                      {const value = $derived(view.totals.cells[key]?.units ?? 0)}
                       <td class="px-2 py-1.5 text-center tabular-nums">
                         {#if closed.has(key) && value === 0}
                           <span class="text-text-muted line-through">{col.label}</span>
@@ -588,8 +588,8 @@
 </div>
 
 {#if refundTarget && form.associationId}
-  {@const target = refundTarget}
-  {@const standing = refunds?.standingByPurchase.get(target.purchase.id)}
+  {const target = $derived(refundTarget)}
+  {const standing = $derived(refunds?.standingByPurchase.get(target.purchase.id))}
   {#if standing}
     <RefundDialog
       associationId={form.associationId}

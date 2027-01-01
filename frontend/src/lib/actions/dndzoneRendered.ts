@@ -3,6 +3,15 @@ import type { ActionReturn } from 'svelte/action';
 import { dndzone, type DndZoneAttributes, type Item, type Options } from 'svelte-dnd-action';
 
 /**
+ * The `onconsider` / `onfinalize` handlers of a zone, typed over its item, to be SPREAD on the zone
+ * element. The library types both events through the return of `dndzone`, which the compiler reads
+ * for `use:` only; spreading them keeps each zone's own item type without augmenting every element.
+ */
+export function dndZoneEvents<T>(handlers: DndZoneAttributes<T>): DndZoneAttributes<T> {
+  return handlers;
+}
+
+/**
  * `dndzone` for a zone whose children are rendered by Svelte, whichever order Svelte runs the
  * action and the `{#each}` in.
  *

@@ -330,7 +330,7 @@
           </div>
           <div class="flex flex-wrap gap-3">
             {#each overview.grid.campuses as campus (campus.slug)}
-              {@const attached = formation.campuses.includes(campus.slug)}
+              {const attached = $derived(formation.campuses.includes(campus.slug))}
               <label class="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"

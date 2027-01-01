@@ -46,7 +46,7 @@
         <h3>{m.canaquiz_brainstorm_group_title({ n: card.ideas.length })}</h3>
         <ul>
           {#each card.ideas as idea (idea.ideaId)}
-            <li class:hid={idea.hidden}>
+            <li class={{ hid: idea.hidden }}>
               <span class="tx">{idea.text}</span>
               {#if idea.hidden}<em>{m.canaquiz_brainstorm_idea_hidden()}</em>{/if}
               <Button

@@ -70,7 +70,7 @@
         <p class="text-red-err text-sm">{error}</p>
       </div>
     {:else if post}
-      {@const postId = post.id}
+      {const postId = $derived(post.id)}
       <Card class="border-cn-border/80 overflow-hidden shadow-sm">
         <PostHeader {post} showFollow={false} />
         <PostContent {post} fullContent reelAlone />

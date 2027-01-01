@@ -55,7 +55,7 @@
       <EmojiText text={toast.message} />
     </button>
     {#if toast?.action}
-      {@const action = toast.action}
+      {const action = $derived(toast.action)}
       <button
         type="button"
         onclick={(event) => {

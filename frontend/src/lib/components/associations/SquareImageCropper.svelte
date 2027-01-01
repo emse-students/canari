@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import { composerDropZone } from '$lib/utils/composerDropZone';
@@ -223,10 +224,10 @@
   class="border-cn-border bg-cn-surface relative space-y-4 rounded-2xl border p-4"
   role="group"
   aria-label={m.asso_logo_preview_aria()}
-  use:composerDropZone={{
+  {@attach fromAction(composerDropZone, () => ({
     onFiles: (files) => takeFile(files[0]),
     onActiveChange: (v) => (dropActive = v),
-  }}
+  }))}
 >
   {#if dropActive}
     <DropOverlay label={m.drop_overlay_image()} />

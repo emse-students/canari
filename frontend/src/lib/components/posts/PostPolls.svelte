@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import { ChartBar, CircleCheck, Circle, SquareCheck, Square, Users } from '@lucide/svelte';
@@ -165,9 +166,9 @@
 {#if polls && polls.length > 0}
   <div class="space-y-2 {inset}" data-post-polls>
     {#each polls as poll (poll.id)}
-      {@const totalVotes = getTotalVotes(poll)}
-      {@const over = isOver(poll)}
-      {@const full = pollSelectionIsFull(selectionIn(poll), poll)}
+      {const totalVotes = $derived(getTotalVotes(poll))}
+      {const over = $derived(isOver(poll))}
+      {const full = $derived(pollSelectionIsFull(selectionIn(poll), poll))}
 
       <div class="bg-cn-surface rounded-2xl border border-black/5 p-4 dark:border-white/10">
         <!-- Poll header. -->
@@ -218,12 +219,12 @@
         <!-- Poll options. -->
         <div class="space-y-2.5">
           {#each poll.options as option (option.id)}
-            {@const isSelected = selectedOptions.includes(option.id)}
-            {@const refuses = over || locked(poll) || !canVote || (full && !isSelected)}
-            {@const percentage = getPercentage(option.votes, totalVotes)}
-            {@const voteCount = getVoteCount(option.votes)}
-            {@const voterIds = getVoterIds(option.votes)}
-            {@const showInfo = !poll.anonymous && voterIds.length > 0}
+            {const isSelected = $derived(selectedOptions.includes(option.id))}
+            {const refuses = $derived(over || locked(poll) || !canVote || (full && !isSelected))}
+            {const percentage = $derived(getPercentage(option.votes, totalVotes))}
+            {const voteCount = $derived(getVoteCount(option.votes))}
+            {const voterIds = $derived(getVoterIds(option.votes))}
+            {const showInfo = $derived(!poll.anonymous && voterIds.length > 0)}
 
             <div class="relative">
               <Button
@@ -378,9 +379,9 @@
 
 <!-- Fixed-position tooltip portal - renders above overflow-hidden containers -->
 {#if tooltipOptionId && tooltipPos}
-  {@const names = voterNames[tooltipOptionId]}
+  {const names = $derived(voterNames[tooltipOptionId])}
   <div
-    use:portal
+    {@attach fromAction(portal)}
     class="bg-cn-tooltip text-2xs pointer-events-none fixed z-(--z-tooltip) -mt-1.5 max-w-[16rem] min-w-[10rem] -translate-y-full overflow-hidden rounded-xl px-3 py-2 font-medium text-white shadow-xl"
     style="top: {tooltipPos.top}px; right: {tooltipPos.right}px; max-height: {Math.max(
       96,
@@ -392,7 +393,7 @@
       {m.post_poll_voters_label()}
     </p>
     {#if names}
-      {@const capped = capVoters(names)}
+      {const capped = $derived(capVoters(names))}
       <ul class="space-y-0.5">
         {#each capped.shown as voter (voter.id)}
           <li class="truncate">{voter.name}</li>
@@ -410,7 +411,7 @@
 {/if}
 
 {#if sheet}
-  {@const sheetPoll = polls?.find((p) => p.id === sheet!.pollId)}
+  {const sheetPoll = $derived(polls?.find((p) => p.id === sheet!.pollId))}
   {#if sheetPoll}
     <PollVotersSheet
       options={sheetPoll.options.map((o) => ({

@@ -139,7 +139,7 @@
 
   <ul class="divide-cn-border/50 mt-2 divide-y">
     {#each dimension.buckets as bucket (bucket.id)}
-      {@const values = bucketValues(dimension, bucket, sources)}
+      {const values = $derived(bucketValues(dimension, bucket, sources))}
       <li class="flex items-start gap-2 py-1.5" data-testid="group-row">
         <Input
           bind:value={bucket.label}

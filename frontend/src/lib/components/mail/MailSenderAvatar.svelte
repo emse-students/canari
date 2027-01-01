@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * THE FACE OF A MAIL SENDER, in this order (docs/wiki/mail-client.md, D13 then D14):
    * 1. the sender's Canari profile photo when their school address belongs to a member the reader
@@ -92,7 +93,7 @@
 {:else}
   <div
     class="relative shrink-0 overflow-hidden {className}"
-    use:nearViewport={{ onnear: () => (near = true) }}
+    {@attach fromAction(nearViewport, () => ({ onnear: () => (near = true) }))}
   >
     <AvatarPlaceholder seed={address ?? seed} initials={getInitials(name)} class="h-full w-full" />
     {#if gravatar}

@@ -390,12 +390,12 @@
 
     <span
       class="inline-flex shrink-0"
-      use:nativeGlassPiece={{
+      {@attach fromAction(nativeGlassPiece, () => ({
         id: 'chat-menu',
         label: m.chat_more_actions_label(),
         icon: Ellipsis,
         items: menuItems,
-      }}
+      }))}
     >
       <GlassMenuButton
         icon={Ellipsis}

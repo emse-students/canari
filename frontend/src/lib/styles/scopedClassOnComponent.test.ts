@@ -9,6 +9,7 @@
  * THIS file is the test that makes a miss fail rather than ship.
  */
 import { describe, expect, it } from 'vitest';
+import { classValues } from './classValues';
 import { withoutAnyComments } from './markupSources';
 import { svelteSources } from './markupTree';
 
@@ -43,7 +44,10 @@ export function scopedClassesOf(text: string): Set<string> {
 }
 
 /** The literal class tokens each component tag of the markup passes, with their line. */
-export function componentClassTokens(text: string): { tag: string; token: string; line: number }[] {
+export function componentClassTokens(
+  text: string,
+  file = 'planted'
+): { tag: string; token: string; line: number }[] {
   const commentFree = withoutAnyComments(text);
   const block = styleBlockOf(commentFree);
   // The markup is what lies outside the style block: slice around it, nothing is substituted.
@@ -66,7 +70,7 @@ export function componentClassTokens(text: string): { tag: string; token: string
       else if (c === '>' && depth <= 0) break;
     }
     const attrs = markup.slice(open.index, i);
-    const cls = /(?:^|\s)class="([^"]*)"/.exec(attrs)?.[1] ?? '';
+    const cls = classValues(attrs, file).join(' ');
     // Literal text only: the `{...}` parts of a class value are expressions, not tokens.
     const literal = cls.replace(/\{[^}]*\}/g, ' ');
     const line = markup.slice(0, open.index).split('\n').length;
@@ -89,6 +93,12 @@ describe('the scoped-class helpers', () => {
     expect(componentClassTokens(text).map((t) => t.token)).toEqual(['x', 'y']);
   });
 
+  it('reads the array and object forms a component tag receives', () => {
+    const text =
+      "<Button class={['glass', { lit: on }]}>t</Button><Card class={{ plain: true }} />";
+    expect(componentClassTokens(text).map((t) => t.token)).toEqual(['glass', 'lit', 'plain']);
+  });
+
   it('catches a scoped class handed to a component, and ignores the style block itself', () => {
     const text = `<Button class="glass">t</Button><style>.glass { color: red } .x::after { content: "<Fake class="glass">" }</style><Card class="plain" />`;
     const scoped = scopedClassesOf(text);
@@ -106,7 +116,7 @@ describe('a scoped class on a component', () => {
     for (const { path, text } of svelteSources('src/lib', 'src/routes')) {
       const scoped = scopedClassesOf(text);
       if (scoped.size === 0) continue;
-      for (const { tag, token, line } of componentClassTokens(text)) {
+      for (const { tag, token, line } of componentClassTokens(text, path)) {
         if (scoped.has(token)) offenders.push(`${path}:${line} <${tag} class="... ${token}">`);
       }
     }

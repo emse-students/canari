@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { ChevronDown, CornerDownRight, ImageIcon, ImagePlus, Send, X } from '@lucide/svelte';
   import { onMount } from 'svelte';
@@ -466,11 +467,11 @@
   class="relative flex flex-col gap-2"
   role="group"
   aria-label={m.post_comment_add_image_label()}
-  use:composerDropZone={{
+  {@attach fromAction(composerDropZone, () => ({
     onFiles: (files) => void takePickedFiles(files),
     onActiveChange: (v) => (dropActive = v),
     disabled: preparingMedia || (gifLoad !== null && !gifLoad.error),
-  }}
+  }))}
 >
   {#if dropActive}
     <DropOverlay label={m.drop_overlay_image()} />
@@ -651,7 +652,7 @@
               {:else if option.value === ''}
                 <Avatar fill userId={currentUserId} fallbackLabel={personalLabel} />
               {:else}
-                {@const asso = associations.find((a) => a.id === option.value)}
+                {const asso = $derived(associations.find((a) => a.id === option.value))}
                 <AssociationAvatar
                   id={asso?.id ?? option.value}
                   fill
@@ -668,13 +669,13 @@
       <div
         class="flex min-w-0 flex-1 items-end rounded-3xl bg-black/5 py-0.5 pr-0.5 pl-3.5 transition-all dark:bg-white/10"
         onfocusin={() => void ensureAssociations()}
-        use:keyboardMediaTarget={{
+        {@attach fromAction(keyboardMediaTarget, () => ({
           surface: 'comment',
           accept: (file) => {
             void stageMediaFile(file);
             return true;
           },
-        }}
+        }))}
       >
         <!-- Several lines now (it was `singleLine`), growing to about five and scrolling after: a
              long comment could not be read back or edited in one line. The send button and GIF sit

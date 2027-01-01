@@ -4,6 +4,7 @@
  * `.sidebar-panel` in a row (folders, list) must not leave half the gap of the others. The gate
  * reads the rule and the markup; no rendering test sees the layout.
  */
+import { classValues } from '$lib/styles/classValues';
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
@@ -27,7 +28,8 @@ describe('the Mail panels gutters', () => {
     expect(wide.match(/class="sidebar-panel /g)).toHaveLength(2);
     expect(wide).toContain('class="chat-thread-panel ');
     // Margins between the cards come from the shared classes, never from a class on the Mail markup.
-    expect(wide.slice(0, wide.indexOf('</div>'))).not.toMatch(/class="[^"]*[ ]m[xy]?-\d/);
+    const cards = classValues(wide.slice(0, wide.indexOf('</div>')), 'MailScreen.svelte');
+    expect(cards.filter((value) => /(?:^| )m[xy]?-\d/.test(value))).toEqual([]);
   });
 });
 

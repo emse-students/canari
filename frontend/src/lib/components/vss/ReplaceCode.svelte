@@ -56,7 +56,7 @@
     <KeyRound size={16} class="mr-1.5" />{m.vss_replace_start()}
   </Button>
 {:else}
-  {@const code = next}
+  {const code = $derived(next)}
   <div class="mt-4" data-testid="vss-next-code">
     <FollowUpCode code={code.text()} />
     <div class="mt-4">

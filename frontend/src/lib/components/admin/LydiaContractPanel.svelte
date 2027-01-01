@@ -212,7 +212,7 @@
             <h5 class="text-text-main text-xs font-bold">{m.admin_lydia_breakdown_title()}</h5>
             <ul class="space-y-2">
               {#each counter.flux.byAssociation as share (share.associationId)}
-                {@const percent = sharePercent(share.fluxCents)}
+                {const percent = $derived(sharePercent(share.fluxCents))}
                 <li class="border-cn-border rounded-lg border px-3 py-2 text-xs">
                   <p class="text-text-main font-semibold">
                     {share.name ?? m.admin_lydia_breakdown_deleted()}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { Grip } from '@lucide/svelte';
   import { clickOutside } from '$lib/actions/clickOutside';
@@ -65,7 +66,10 @@
   );
 </script>
 
-<div class="flex shrink-0 items-center" use:clickOutside={() => close('outside')}>
+<div
+  class="flex shrink-0 items-center"
+  {@attach fromAction(clickOutside, () => () => close('outside'))}
+>
   <Button
     variant="bare"
     bind:el={buttonEl}
@@ -85,7 +89,7 @@
   {#if open}
     <div
       bind:this={panelEl}
-      use:portal
+      {@attach fromAction(portal)}
       role="menu"
       tabindex="-1"
       aria-label={m.ecosystem_launcher_label()}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * The in-app camera as a FULL-SCREEN LAYER over the page that asked for it - a conversation or the
    * new-post composer (user, 2026-10-11, D-camera: no native camera, this one is the only capture path).
@@ -117,9 +118,9 @@
 </script>
 
 <div
-  use:portal
-  use:coversScreen
-  use:swipeBack={{
+  {@attach fromAction(portal)}
+  {@attach fromAction(coversScreen, () => true)}
+  {@attach fromAction(swipeBack, () => ({
     onBack: () => {
       const arm = gestureArm;
       gestureArm = null;
@@ -127,7 +128,7 @@
     },
     onArm: () => (gestureArm = armHistoryOverlayGesture()),
     enabled: narrow,
-  }}
+  }))}
   style:z-index={layer.z}
   class="fixed inset-0 bg-black text-white"
   role="dialog"

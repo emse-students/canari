@@ -37,9 +37,9 @@
 
 <div class="grid grid-cols-7" data-agenda-week-strip>
   {#each days as day, i (day.getTime())}
-    {@const marks = dayMarks(events, day)}
-    {@const today = isToday(day)}
-    {@const selected = isSelected(day)}
+    {const marks = $derived(dayMarks(events, day))}
+    {const today = $derived(isToday(day))}
+    {const selected = $derived(isSelected(day))}
     <Button
       variant="bare"
       aria-pressed={selected}

@@ -60,7 +60,7 @@
         </h3>
         <ul>
           {#each group.events as ev (eventKey(ev))}
-            {@const owners = eventOwnersLabel(ev, null)}
+            {const owners = $derived(eventOwnersLabel(ev, null))}
             <li>
               <Button
                 variant="bare"

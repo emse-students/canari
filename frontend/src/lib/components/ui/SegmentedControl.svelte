@@ -95,7 +95,7 @@
   style:grid-template-columns="repeat({items.length}, minmax(0, 1fr))"
 >
   {#each items as item, i (item.key)}
-    {@const selected = item.key === value}
+    {const selected = $derived(item.key === value)}
     <button
       bind:this={buttons[i]}
       type="button"
@@ -114,7 +114,7 @@
           : `flex-col gap-1 rounded-lg px-1 py-2 text-xs font-semibold sm:flex-row sm:gap-2 sm:text-sm ${selected ? ACTIVE[tone] : IDLE}`}"
     >
       {#if item.icon}
-        {@const Icon = item.icon}
+        {const Icon = $derived(item.icon)}
         <Icon size={16} />
       {/if}
       {#if variant === 'overlay'}

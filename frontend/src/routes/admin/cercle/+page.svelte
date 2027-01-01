@@ -567,7 +567,7 @@
           </p>
           <ul class="space-y-2">
             {#each parkedDeliveries as delivery (delivery.id)}
-              {@const days = parkedAgeDays(delivery, Date.now())}
+              {const days = $derived(parkedAgeDays(delivery, Date.now()))}
               <li class="border-cn-border flex items-center gap-3 rounded-xl border px-4 py-3">
                 <div class="min-w-0 flex-1 space-y-0.5">
                   <p class="text-text-main text-xs font-semibold">

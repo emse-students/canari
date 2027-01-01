@@ -141,7 +141,7 @@
     <PushPermissionSetting />
     {#each NOTIFICATION_CATEGORIES as category (category)}
       {#if !SWITCHED_ELSEWHERE_CATEGORIES.includes(category)}
-        {@const on = notificationPreferences.isEnabled(category)}
+        {const on = $derived(notificationPreferences.isEnabled(category))}
         {#if !PUSH_ONLY_CATEGORIES.includes(category)}
           <div data-category={category}>
             <Toggle
@@ -154,8 +154,8 @@
           </div>
         {/if}
         {#if PUSH_COPY[category]}
-          {@const push = PUSH_COPY[category]!}
-          {@const pushOn = notificationPreferences.isPushEnabled(category)}
+          {const push = $derived(PUSH_COPY[category]!)}
+          {const pushOn = $derived(notificationPreferences.isPushEnabled(category))}
           <div data-category-push={category}>
             <Toggle
               layout="row"

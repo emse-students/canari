@@ -112,7 +112,7 @@
               <Avatar fill userId={globalSession.userId} fallbackLabel={personalLabel} />
             {/if}
           {:else}
-            {@const asso = associations.find((a) => a.id === option.value)}
+            {const asso = $derived(associations.find((a) => a.id === option.value))}
             <AssociationAvatar
               id={asso?.id ?? option.value}
               fill

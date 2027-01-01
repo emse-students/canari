@@ -27,7 +27,7 @@
       <ul class="space-y-2">
         <!-- KEYED BY POSITION: no identity here is unique (same-name placeholders, one person as parrain AND adoption), and a duplicate key throws in Svelte 5 and took the whole profile page down. -->
         {#each members as member, i (i)}
-          {@const inner = fullName(member)}
+          {const inner = $derived(fullName(member))}
           <li>
             <svelte:element
               this={member.sub ? 'a' : 'div'}

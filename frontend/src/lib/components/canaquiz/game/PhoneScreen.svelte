@@ -421,7 +421,7 @@
           {m.canaquiz_game_order_undo()}
         </Button>
       {:else}
-        <div class="tiles" class:one={tileCount === 2}>
+        <div class={['tiles', { one: tileCount === 2 }]}>
           {#each { length: tileCount } as _, i (i)}
             <Button
               variant="bare"

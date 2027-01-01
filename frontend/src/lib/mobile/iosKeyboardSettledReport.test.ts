@@ -60,7 +60,7 @@ describe('the settled-keyboard geometry report (canari_ios.mm)', () => {
 
   it('reads the composer footer the chat actually renders', () => {
     expect(native).toContain(`document.querySelector('.chat-composer-footer')`);
-    expect(composer).toContain('class="chat-composer-footer"');
+    expect(composer).toContain("'chat-composer-footer'");
   });
 
   it('reads the thread pane the chat actually renders, and its rows by their id', () => {

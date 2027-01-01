@@ -237,8 +237,8 @@
     <p class="text-text-muted text-2xs mb-1.5 font-semibold">{m.post_reach_spaces_label()}</p>
     <div class="space-y-2">
       {#each campuses as campus (campus)}
-        {@const group = drawable.filter((o) => o.campus === campus)}
-        {@const whole = allTicked(group)}
+        {const group = $derived(drawable.filter((o) => o.campus === campus))}
+        {const whole = $derived(allTicked(group))}
         <div class="flex flex-wrap items-center gap-1.5" data-reach-campus-row={campus}>
           <label
             class="{chip} {whole ? on : off}"
@@ -257,7 +257,7 @@
             {campusLabel(campus as Campus)}
           </label>
           {#each group as space (space.formation)}
-            {@const ticked = isTicked(space)}
+            {const ticked = $derived(isTicked(space))}
             <label class="{chip} {ticked ? on : off}">
               <input
                 type="checkbox"
@@ -277,8 +277,8 @@
         <div class="flex flex-wrap items-center gap-1.5">
           <span class="text-text-muted text-2xs font-semibold">{m.post_reach_formation_row()}</span>
           {#each sharedFormations as formation (formation)}
-            {@const group = drawable.filter((o) => o.formation === formation)}
-            {@const whole = allTicked(group)}
+            {const group = $derived(drawable.filter((o) => o.formation === formation))}
+            {const whole = $derived(allTicked(group))}
             <label class="{chip} {whole ? on : off}">
               <input
                 type="checkbox"
@@ -304,7 +304,7 @@
     </p>
     <div class="flex flex-wrap gap-1.5" role="radiogroup" aria-labelledby="{uid}-public">
       {#each INSTITUTION_REACH_PUBLICS as option (option)}
-        {@const chosen = reach.public === option}
+        {const chosen = $derived(reach.public === option)}
         <label class="{chip} {chosen ? on : off}">
           <input
             type="radio"

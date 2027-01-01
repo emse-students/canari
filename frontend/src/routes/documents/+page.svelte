@@ -172,8 +172,8 @@
 
         <div class="space-y-3">
           {#each filtered as group (group.associationId)}
-            {@const logo = associationLogoSrc(group.logoUrl)}
-            {@const isOpen = expanded.has(group.associationId)}
+            {const logo = $derived(associationLogoSrc(group.logoUrl))}
+            {const isOpen = $derived(expanded.has(group.associationId))}
             <div class="border-cn-border overflow-hidden rounded-2xl border bg-(--cn-surface)">
               <Button
                 variant="bare"

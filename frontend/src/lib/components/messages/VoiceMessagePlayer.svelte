@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { Pause, Play, Download } from '@lucide/svelte';
   import { untrack } from 'svelte';
@@ -301,7 +302,7 @@
 >
   <audio
     bind:this={audioEl}
-    use:arbitratePlayback
+    {@attach fromAction(arbitratePlayback)}
     {src}
     preload="auto"
     onloadedmetadata={() => {
@@ -404,7 +405,7 @@
           aria-hidden="true"
         >
           {#each bars as bar, index (index)}
-            {@const played = (index + 1) / bars.length <= playedFraction}
+            {const played = $derived((index + 1) / bars.length <= playedFraction)}
             <div
               class="min-w-0 flex-1 rounded-full transition-colors duration-150 {played
                 ? 'bg-accent'
@@ -430,7 +431,7 @@
   {/if}
 
   <!-- Actions (Vitesse et Téléchargement) - masquées si format non supporté -->
-  <div class="flex shrink-0 items-center gap-0.5" class:hidden={cannotPlay}>
+  <div class={['flex shrink-0 items-center gap-0.5', { hidden: cannotPlay }]}>
     <Button
       variant="bare"
       onclick={(e) => {

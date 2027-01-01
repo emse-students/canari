@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { tick, type Snippet } from 'svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
@@ -403,7 +404,7 @@
                 </span>
                 <textarea
                   rows="1"
-                  use:fitLabel
+                  {@attach fromAction(fitLabel)}
                   data-axis-input="rows"
                   value={row.label}
                   oninput={(e) => onRowLabelInput(row.id, e)}

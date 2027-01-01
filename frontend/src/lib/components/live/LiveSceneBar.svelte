@@ -106,7 +106,7 @@
     aria-label={m.live_scene_bar_label()}
   >
     {#each LIVE_SCENES as scene, index (scene)}
-      {@const Icon = SCENE_ICON[scene]}
+      {const Icon = $derived(SCENE_ICON[scene])}
       {#if scene === 'pause'}
         <span class="mx-0.5 h-5 w-px shrink-0 bg-white/30" aria-hidden="true"></span>
       {/if}
@@ -167,7 +167,7 @@
         data-live-overlay-shapes
       >
         {#each SHAPES as shape (shape)}
-          {@const ShapeIcon = shape === 'round' ? Circle : RectangleHorizontal}
+          {const ShapeIcon = $derived(shape === 'round' ? Circle : RectangleHorizontal)}
           <Button
             variant={variantOf(studio.overlay.shape === shape)}
             size="compact"

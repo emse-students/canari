@@ -24,6 +24,7 @@ import type { Conversation } from '$lib/types';
 import Sidebar from './Sidebar.svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 import { LONG_PRESS_MS } from '$lib/actions/longPress';
+import { historyOverlayStackDepth, initHistoryOverlayStack } from '$lib/utils/historyOverlayStack';
 import { m } from '$lib/paraglide/messages';
 
 const mounted: (() => void)[] = [];
@@ -48,6 +49,7 @@ const beta = { id: 'w2', name: 'Beta', avatarUserId: 'u', channels: [] };
 function mountRail(conversations = new SvelteMap<string, Conversation>(), withHandler = true) {
   const onMarkCommunityRead = vi.fn();
   const onSelectCommunity = vi.fn();
+  const onReorderCommunities = vi.fn();
   const target = document.createElement('div');
   document.body.appendChild(target);
   const app = mount(Sidebar, {
@@ -61,13 +63,14 @@ function mountRail(conversations = new SvelteMap<string, Conversation>(), withHa
       onCreateGroup: async () => ({ ok: true }) as never,
       onSelectConversation: () => {},
       onSelectCommunity,
+      onReorderCommunities,
       ...(withHandler ? { onMarkCommunityRead } : {}),
       currentUserId: 'me',
     },
   });
   mounted.push(() => unmount(app));
   flushSync();
-  return { onMarkCommunityRead, onSelectCommunity };
+  return { onMarkCommunityRead, onSelectCommunity, onReorderCommunities };
 }
 
 const railButton = (name: string) =>
@@ -177,11 +180,47 @@ describe('community rail menu', () => {
     expect(document.activeElement).toBe(railButton('Alpha'));
   });
 
+  it('the system Back closes it, and it holds no history entry once closed', () => {
+    mounted.push(initHistoryOverlayStack());
+    mountRail(unread());
+    rightClick(railButton('Alpha'));
+    expect(historyOverlayStackDepth()).toBe(1);
+
+    window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+    flushSync();
+    expect(menu()).toBeNull();
+    expect(historyOverlayStackDepth()).toBe(0);
+  });
+
   it('is not offered where no handler is wired', () => {
     mountRail(unread(), false);
     rightClick(railButton('Alpha'));
     expect(menu()).toBeNull();
     expect(railButton('Alpha').hasAttribute('aria-haspopup')).toBe(false);
+  });
+});
+
+describe('community rail reorder', () => {
+  it('follows the zone while dragging and persists the order it was dropped in', () => {
+    const { onReorderCommunities } = mountRail();
+    const zone = railZone();
+    const order = () =>
+      Array.from(zone.querySelectorAll('button'), (b) => b.getAttribute('aria-label')?.[0]);
+    const fire = (type: 'consider' | 'finalize', trigger: string) => {
+      zone.dispatchEvent(
+        new CustomEvent(type, {
+          detail: { items: [beta, alpha], info: { trigger, id: 'w2', source: 'pointer' } },
+        })
+      );
+      flushSync();
+    };
+
+    fire('consider', TRIGGERS.DRAGGED_OVER_INDEX);
+    expect(order()).toEqual(['B', 'A']);
+    expect(onReorderCommunities).not.toHaveBeenCalled();
+
+    fire('finalize', TRIGGERS.DROPPED_INTO_ZONE);
+    expect(onReorderCommunities).toHaveBeenCalledExactlyOnceWith([beta, alpha]);
   });
 });
 

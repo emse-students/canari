@@ -10,7 +10,7 @@
   import { flipShown } from '$lib/utils/flipShown';
   import { SvelteMap } from 'svelte/reactivity';
   import { TRIGGERS, type DndEvent } from 'svelte-dnd-action';
-  import { dndzoneRendered } from '$lib/actions/dndzoneRendered';
+  import { dndzoneRendered, dndZoneEvents } from '$lib/actions/dndzoneRendered';
   import { keepRowActivationKeys } from '$lib/utils/dndActivationKeys';
   import { longPress } from '$lib/actions/longPress';
   import CommunityRailMenu from './CommunityRailMenu.svelte';
@@ -691,17 +691,20 @@
     >
       <div
         class="flex flex-col items-center gap-3"
-        use:dndzoneRendered={{
+        {@attach fromAction(dndzoneRendered, () => ({
+          // REASSIGN `items`, never mutate it: `fromAction` does not deep-read its argument.
           items: orderedWorkspaces,
           flipDurationMs: 150,
           type: 'community',
           dragDisabled: previewOnly,
-        }}
-        onconsider={handleCommunityDndConsider}
-        onfinalize={handleCommunityDndFinalize}
+        }))}
+        {...dndZoneEvents<ChannelWorkspace>({
+          onconsider: handleCommunityDndConsider,
+          onfinalize: handleCommunityDndFinalize,
+        })}
       >
         {#each orderedWorkspaces as workspace (workspace.id)}
-          {@const hasUnread = communityHasUnread(workspace.channels, conversations)}
+          {const hasUnread = $derived(communityHasUnread(workspace.channels, conversations))}
           <div animate:flipShown={{ duration: 150 }} class="relative">
             <!-- THE MENU IS A HOLD UNDER A FINGER AND A RIGHT CLICK UNDER A MOUSE (`longPress`), and
                  the mouse's main button is left to the drag: held on an icon, it starts a reorder.
@@ -758,7 +761,7 @@
               ></span>
             {/if}
             {#if railMenu?.workspaceId === workspace.id && onMarkCommunityRead}
-              {@const menuWorkspaceId = workspace.id}
+              {const menuWorkspaceId = $derived(workspace.id)}
               <CommunityRailMenu
                 anchor={railMenu.anchor}
                 communityName={workspace.name}
@@ -873,10 +876,10 @@
       'discussions'
         ? 'pt-0'
         : 'pt-2.5'}"
-      use:pullToRefresh={{
+      {@attach fromAction(pullToRefresh, () => ({
         onRefresh: onRefresh ?? (() => Promise.resolve()),
         enabled: canRefresh ?? (() => false),
-      }}
+      }))}
     >
       {#if activeSidebarTab === 'discussions' && chatSearch.active}
         <SidebarChatSearchResults
@@ -965,11 +968,11 @@
           </div>
         {/if}
       {:else}
-        {@const currentWorkspace = channelWorkspaces.find(
-          (w) => w.id === selectedCommunityWorkspaceId
+        {const currentWorkspace = $derived(
+          channelWorkspaces.find((w) => w.id === selectedCommunityWorkspaceId)
         )}
         {#if currentWorkspace}
-          {@const canReorderChannels = currentWorkspace.viewerCanManageChannels === true}
+          {const canReorderChannels = $derived(currentWorkspace.viewerCanManageChannels === true)}
           <div class="px-2 py-2">
             <p class="sr-only" aria-live="polite">{channelMoveAnnouncement}</p>
             {#if canReorderChannels}
@@ -979,8 +982,9 @@
                  Space for a keyboard drag, cancelling the button - Enter opened no salon for whoever
                  may reorder them. Reordering by keyboard is Alt + arrows, never the library's. -->
             <div
-              use:keepRowActivationKeys
-              use:dndzoneRendered={{
+              {@attach fromAction(keepRowActivationKeys)}
+              {@attach fromAction(dndzoneRendered, () => ({
+                // REASSIGN `items`, never mutate it: `fromAction` does not deep-read its argument.
                 items: draggedChannels ?? currentWorkspace.channels,
                 flipDurationMs: 150,
                 type: `channels-${currentWorkspace.id}`,
@@ -991,13 +995,15 @@
                 zoneItemTabIndex: -1,
                 autoAriaDisabled: true,
                 dropTargetStyle: {},
-              }}
-              onconsider={handleChannelDndConsider}
-              onfinalize={(e) => handleChannelDndFinalize(currentWorkspace, e)}
+              }))}
+              {...dndZoneEvents<ChannelItem>({
+                onconsider: handleChannelDndConsider,
+                onfinalize: (e) => handleChannelDndFinalize(currentWorkspace, e),
+              })}
             >
               {#each draggedChannels ?? currentWorkspace.channels as channel (channel.id)}
-                {@const unjoined = channel.hasAccess === false}
-                {@const unreadCount = channelUnreadCount(channel, conversations)}
+                {const unjoined = $derived(channel.hasAccess === false)}
+                {const unreadCount = $derived(channelUnreadCount(channel, conversations))}
                 <!-- THE WHOLE ROW IN ONE NAME. Sighted users read three signals here - a lock, a
                    name, a badge - and only the middle one was ever exposed: the icon is decorative
                    markup and the badge announced a bare number, so "general 3" was all a screen

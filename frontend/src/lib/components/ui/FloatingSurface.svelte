@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
   import type { Snippet } from 'svelte';
   import { fade, fly } from 'svelte/transition';
@@ -96,7 +97,12 @@
 </script>
 
 {#if open && asSheet}
-  <div use:portal use:coversScreen style:z-index={layer.z} class="fixed inset-0">
+  <div
+    {@attach fromAction(portal)}
+    {@attach fromAction(coversScreen, () => true)}
+    style:z-index={layer.z}
+    class="fixed inset-0"
+  >
     <button
       type="button"
       class="absolute inset-0 cursor-default bg-black/45 outline-none"
@@ -127,8 +133,12 @@
 {:else if open}
   <div
     bind:this={panelEl}
-    use:portal
-    use:clickOutside={{ enabled: open, callback: () => onClose(false), ignore: () => anchor }}
+    {@attach fromAction(portal)}
+    {@attach fromAction(clickOutside, () => ({
+      enabled: open,
+      callback: () => onClose(false),
+      ignore: () => anchor,
+    }))}
     role="group"
     aria-label={label}
     tabindex="-1"

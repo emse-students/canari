@@ -13,6 +13,7 @@
  * refuse to shrink.
  */
 import { describe, it, expect } from 'vitest';
+import { classValues } from './classValues';
 import { withoutComments } from './markupSources';
 import { svelteSources } from './markupTree';
 import { readSource, relativeTo } from '../../test/sourceTree';
@@ -21,10 +22,9 @@ const src = 'src';
 
 const AGENDA_DIRS = ['lib/components/calendar', 'routes/calendar'];
 
-/** Every static `class="..."` value of a file, comments removed. */
-function classValues(file: string): string[] {
-  const body = withoutComments(readSource(file));
-  return [...body.matchAll(/class="([^"]*)"/g)].map((m) => m[1]);
+/** Every class attribute of a file, comments removed. */
+function classesOf(file: string): string[] {
+  return classValues(withoutComments(readSource(file)), file);
 }
 
 const FIXED_SQUARE = /(?:^|\s)(?:size-\d+(?:\.\d+)?|h-(\d+(?:\.\d+)?)\s(?:[^"]*\s)?w-\1)(?:\s|$)/;
@@ -41,7 +41,7 @@ describe('the agenda at 200 % text', () => {
     const offenders: string[] = [];
     for (const dir of AGENDA_DIRS) {
       for (const { path: file } of svelteSources(`${src}/${dir}`)) {
-        for (const value of classValues(file)) {
+        for (const value of classesOf(file)) {
           if (FIXED_SQUARE.test(value) && TYPE_SIZE.test(value)) {
             offenders.push(`${relativeTo(file, src)}: ${value.trim()}`);
           }
@@ -52,13 +52,13 @@ describe('the agenda at 200 % text', () => {
   });
 
   it('draws the day number in a circle that grows with it', () => {
-    const values = classValues(`${src}/lib/components/calendar/CalendarScheduleList.svelte`);
+    const values = classesOf(`${src}/lib/components/calendar/CalendarScheduleList.svelte`);
     expect(values.some((v) => /text-zoom-size-9/.test(v) && /rounded-full/.test(v))).toBe(true);
     expect(values.some((v) => /(?:^|\s)text-zoom-w-11(?:\s|$)/.test(v))).toBe(true);
   });
 
   it('lets the page actions shrink and wrap their label rather than leave their card', () => {
-    const values = classValues(`${src}/routes/calendar/+page.svelte`).filter(
+    const values = classesOf(`${src}/routes/calendar/+page.svelte`).filter(
       (v) => /(?:^|\s)rounded-xl(?:\s|$)/.test(v) && /(?:^|\s)inline-flex(?:\s|$)/.test(v)
     );
     // One since 2026-12-18: the rail's other actions became ui/Button (whose box wraps by itself) and
@@ -75,7 +75,7 @@ describe('the post comment controls at 200 % text', () => {
   it('wraps the sort row instead of widening the page', () => {
     // The show/hide toggle left this row with the inline thread (the thread is a sheet now): what
     // remains is the three sort buttons, which must still wrap when the text is doubled.
-    const values = classValues(`${src}/lib/components/posts/PostComments.svelte`);
+    const values = classesOf(`${src}/lib/components/posts/PostComments.svelte`);
     const row = values.find(
       (v) => /(?:^|\s)justify-end(?:\s|$)/.test(v) && /(?:^|\s)mb-2(?:\s|$)/.test(v)
     );

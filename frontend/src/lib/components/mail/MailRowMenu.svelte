@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * THE MENU OF ONE MAIL ROW: a right click (desktop), a long press (touch), the Menu key or
    * Shift+F10. It only NAMES what was picked: `MailScreen` runs the same handler as the button of
@@ -97,8 +98,12 @@
 
 <div
   bind:this={menuEl}
-  use:portal
-  use:clickOutside={{ enabled: true, callback: onClose, ignore: () => anchor }}
+  {@attach fromAction(portal)}
+  {@attach fromAction(clickOutside, () => ({
+    enabled: true,
+    callback: onClose,
+    ignore: () => anchor,
+  }))}
   role="presentation"
   data-mail-row-menu
   style:z-index={layer.z}

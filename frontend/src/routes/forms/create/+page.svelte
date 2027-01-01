@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
   import { kindHasSection } from '$lib/associations/editSections';
   import { providerRefusalMessage } from '$lib/associations/paymentRefusal';
@@ -600,7 +601,7 @@
   {/if}
 
   <!-- 1. What the form is -->
-  <div use:guideAnchor={'forms.create.general'}>
+  <div {@attach fromAction(guideAnchor, () => 'forms.create.general')}>
     <FormSection title={m.form_section_general()} icon={FileText}>
       <Input
         label={m.form_title_label()}
@@ -650,7 +651,7 @@
   />
 
   <!-- 3. Questions -->
-  <div use:guideAnchor={'forms.create.questions'}>
+  <div {@attach fromAction(guideAnchor, () => 'forms.create.questions')}>
     <FormQuestionsSection
       bind:items
       bind:requiresPayment
@@ -675,7 +676,7 @@
   </div>
 
   <!-- 4. Rarely wanted, and folded away -->
-  <div use:guideAnchor={'forms.create.settings'}>
+  <div {@attach fromAction(guideAnchor, () => 'forms.create.settings')}>
     <FormAdvancedSettings
       bind:maxSubmissions
       bind:allowMultipleSubmissions={

@@ -115,7 +115,7 @@
 
   <div class="flex flex-wrap justify-center gap-2">
     {#each chips as cents (cents)}
-      {@const selected = !keypadOpen && valueCents === cents}
+      {const selected = $derived(!keypadOpen && valueCents === cents)}
       <Button
         variant="bare"
         aria-pressed={selected}

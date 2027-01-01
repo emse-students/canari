@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { TrendingUp } from '@lucide/svelte';
   import { nearViewport } from '$lib/actions/nearViewport';
   import { placeholderDataUrl } from '$lib/utils/mediaPlaceholder';
@@ -108,7 +109,7 @@
   class="bg-cn-border/60 text-text-muted relative flex h-full w-full items-center justify-center overflow-hidden rounded-lg"
   aria-hidden="true"
   data-notif-trend-avatar={picture ? 'picture' : 'glyph'}
-  use:nearViewport={{ onnear: () => (isNear = true) }}
+  {@attach fromAction(nearViewport, () => ({ onnear: () => (isNear = true) }))}
 >
   <TrendingUp size={24} />
   {#if picture}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import MediaTrimChip from '$lib/components/posts/MediaTrimChip.svelte';
   import VideoTrimSheet from '$lib/components/posts/VideoTrimSheet.svelte';
   import { getVideoTrim } from '$lib/video/videoTrim';
@@ -896,18 +897,18 @@
   class="relative flex min-h-0 flex-1 flex-col"
   role="group"
   aria-label={m.post_create_message_placeholder()}
-  use:composerDropZone={{
+  {@attach fromAction(composerDropZone, () => ({
     onFiles: addFiles,
     onActiveChange: (v) => (dropActive = v),
     webImages: true,
-  }}
-  use:keyboardMediaTarget={{
+  }))}
+  {@attach fromAction(keyboardMediaTarget, () => ({
     surface: 'post',
     accept: (file) => {
       addFiles([file]);
       return true;
     },
-  }}
+  }))}
 >
   {#if dropActive}
     <div
@@ -1022,7 +1023,7 @@
         role="list"
       >
         {#each selectedFiles as file, i (`${i}:${file.name}`)}
-          {@const Icon = fileTypeIcon(file)}
+          {const Icon = $derived(fileTypeIcon(file))}
           <div class="flex w-28 shrink-0 snap-start flex-col gap-1.5" role="listitem">
             <div
               class="border-cn-border relative aspect-square w-full overflow-hidden rounded-lg border"

@@ -8,7 +8,7 @@
  * the same omission - the poll composer, every confirmation, every picker sheet, the PDF viewer.
  *
  * NOTHING TYPES A COMPONENT AS AN OVERLAY, so this reads the source. A file is a SURFACE when it
- * marks a node `use:coversScreen` (the iOS tab bar's registry of what covers the screen, which every
+ * marks a node `{@attach fromAction(coversScreen)}` (the iOS tab bar's registry of what covers the screen, which every
  * modal, sheet, drawer and viewer already joins), renders a `SidePanel` or a `FullScreenViewer` (two
  * wrappers that leave the entry to their consumer), or portals a `role="menu"` / `role="dialog"`.
  * A surface must call `bindHistoryOverlay` or `pushHistoryOverlay`, or sit in `EXEMPT` with the
@@ -65,11 +65,16 @@ const EXEMPT: Record<string, { reason: string; registeredBy?: string[] }> = {
 /** Why a file counts as a surface, or an empty list when it does not. */
 function surfaceMarks(body: string): string[] {
   const marks: string[] = [];
-  if (/use:coversScreen/.test(body)) marks.push('coversScreen');
+  if (/fromAction\(\s*coversScreen\b/.test(body)) marks.push('coversScreen');
   if (/<SidePanel\b/.test(body)) marks.push('SidePanel');
   if (/<FullScreenViewer\b/.test(body)) marks.push('FullScreenViewer');
-  const tags = body.match(/<[a-zA-Z][^<>]*>/g) ?? [];
-  if (tags.some((t) => /use:portal/.test(t) && /role="(?:menu|dialog|alertdialog)"/.test(t))) {
+  // `=>` inside an attachment's argument thunk must not read as the end of the tag.
+  const tags = body.replace(/=>/g, '=').match(/<[a-zA-Z][^<>]*>/g) ?? [];
+  if (
+    tags.some(
+      (t) => /fromAction\(\s*portal/.test(t) && /role="(?:menu|dialog|alertdialog)"/.test(t)
+    )
+  ) {
     marks.push('portalled menu or dialog');
   }
   return marks;

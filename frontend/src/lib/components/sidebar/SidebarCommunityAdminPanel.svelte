@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Input from '$lib/components/ui/Input.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { uploadFailureText } from '$lib/utils/mediaRequestLimits';
@@ -806,11 +807,11 @@
                 ? 'ring-accent-icon ring-4'
                 : ''}"
               role="presentation"
-              use:composerDropZone={{
+              {@attach fromAction(composerDropZone, () => ({
                 onFiles: (files) => void uploadCommunityImage(files[0]),
                 onActiveChange: (v) => (avatarDropActive = v),
                 disabled: !canManage || imageUploading,
-              }}
+              }))}
             >
               <div class="h-24 w-24 overflow-hidden rounded-full shadow-md">
                 <GroupAvatar
@@ -1182,7 +1183,7 @@
 </SidePanel>
 
 {#if onRenameWorkspace && selectedWorkspace?.workspaceDbId}
-  {@const renameWorkspaceDbId = selectedWorkspace.workspaceDbId}
+  {const renameWorkspaceDbId = $derived(selectedWorkspace.workspaceDbId)}
   <CommunityRenameModal
     open={renameOpen && canManage}
     currentName={selectedWorkspace.name}

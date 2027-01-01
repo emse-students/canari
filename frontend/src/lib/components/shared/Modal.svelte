@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { m } from '$lib/paraglide/messages';
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
   import type { Snippet } from 'svelte';
@@ -288,17 +289,17 @@
 <svelte:window onkeydown={open && dismissible ? handleKeydown : undefined} />
 
 {#if open}
-  <div use:portal>
+  <div {@attach fromAction(portal)}>
     <div
       role="presentation"
-      use:coversScreen
+      {@attach fromAction(coversScreen, () => true)}
       data-keyboard-aware-overlay
       style:z-index={layer.z}
       class="fixed flex justify-center bg-black/40 {backdropAlignClass} {phonePage
         ? 'modal-phone-full'
         : ''}"
       onclick={handleBackdropClick}
-      use:swipeBack={{
+      {@attach fromAction(swipeBack, () => ({
         onBack: () => {
           const arm = gestureArm;
           gestureArm = null;
@@ -306,7 +307,7 @@
         },
         onArm: () => (gestureArm = armHistoryOverlayGesture()),
         enabled: narrow && dismissible,
-      }}
+      }))}
       in:fly={{ duration: 200, y: 0, opacity: 0 }}
     >
       <!-- `overflow-hidden`: the panel owns its corners, so a child that paints its own background
@@ -316,7 +317,7 @@
         aria-modal="true"
         aria-label={title}
         tabindex="-1"
-        use:focusTrap
+        {@attach fromAction(focusTrap)}
         class="keyboard-aware-modal-panel border-cn-border w-full overflow-hidden border bg-(--cn-surface) shadow-2xl {isForm
           ? 'max-sm:max-w-none'
           : ''} {maxWidth} text-text-main flex flex-col sm:mx-4 {panelSizeClass} {panelClass}"

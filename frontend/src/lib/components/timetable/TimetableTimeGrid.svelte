@@ -175,7 +175,7 @@
               onfocus={(ev: FocusEvent) => onHover?.(p.event, ev.currentTarget as HTMLElement)}
               onblur={() => onHover?.(null, null)}
             >
-              {@const look = layoutOf(p)}
+              {const look = $derived(layoutOf(p))}
               <span
                 class="text-text-main overflow-hidden text-xs leading-tight font-bold wrap-anywhere"
                 style="display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:{look.titleLines}"

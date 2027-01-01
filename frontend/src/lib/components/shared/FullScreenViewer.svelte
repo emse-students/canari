@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
@@ -111,7 +112,7 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-<div use:portal>
+<div {@attach fromAction(portal)}>
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!--
     Backdrop: clicking outside the card closes. Escape is handled on the window above.
@@ -130,7 +131,7 @@
   -->
   <div
     role="presentation"
-    use:coversScreen
+    {@attach fromAction(coversScreen, () => true)}
     style:z-index={layer.z}
     class="fixed inset-0 flex items-center justify-center {immersive ? '' : 'bg-cn-scrim sm:p-4'}"
     style="{touchStyle}{immersive ? `background-color: rgb(0 0 0 / ${backdropOpacity});` : ''}"
@@ -142,7 +143,7 @@
       aria-modal="true"
       aria-label={ariaLabel}
       tabindex="-1"
-      use:focusTrap
+      {@attach fromAction(focusTrap)}
       class="relative flex h-dvh w-full flex-col overflow-hidden text-white {immersive
         ? ''
         : `sm:h-[90dvh] ${maxWidthClass} bg-black/20 sm:rounded-xl sm:border sm:border-white/8 sm:bg-white/4 sm:shadow-[0_20px_60px_rgba(0,0,0,0.7)]`}"

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { m } from '$lib/paraglide/messages';
   import { videoGlass } from '$lib/utils/videoGlass';
 
@@ -52,7 +53,7 @@
   data-video-controls
   data-video-volume
   role="presentation"
-  use:wheelVolume
+  {@attach fromAction(wheelVolume)}
   onpointerdown={(e) => e.stopPropagation()}
   onpointerup={(e) => e.stopPropagation()}
   ontouchstart={(e) => e.stopPropagation()}

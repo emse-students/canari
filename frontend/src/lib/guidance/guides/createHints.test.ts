@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { planGuide } from '../guideEngine.svelte';
 import type { GuideLayout } from '../guideTypes';
+import { marksAnchor } from './anchorMarks.test-helper';
 import { isHelpId } from '../helpIds';
 import { GUIDES } from './index';
 import { createEventHint } from './createEventHint';
@@ -78,11 +79,7 @@ describe.each(CASES)('$guide.id', ({ guide, route, files }) => {
     const source = files.map(src).join('\n');
     for (const step of guide.steps) {
       const anchor = step.anchor as string;
-      // The action on an element, or the attachment on a `Button` (an action cannot sit on a component).
-      expect(
-        source.includes(`use:guideAnchor={'${anchor}'}`) ||
-          source.includes(`fromAction(guideAnchor, () => '${anchor}')`)
-      ).toBe(true);
+      expect(marksAnchor(source, anchor)).toBe(true);
     }
   });
 });

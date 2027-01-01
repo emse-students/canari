@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * THE HOVER CARD of a desktop pointer: a small card beside the lesson under it, never taking the
    * pointer (the lesson itself stays the target), placed from the lesson's own rectangle.
@@ -70,7 +71,7 @@
   <!-- A pinned card is a focus target of its own (a non-modal dialog the page hands back on Escape). -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
-    use:portal
+    {@attach fromAction(portal)}
     bind:this={card}
     bind:offsetHeight={cardHeight}
     class="bg-surface-elevated border-cn-border fixed z-50 w-72 rounded-2xl border p-1 shadow-xl {pinned

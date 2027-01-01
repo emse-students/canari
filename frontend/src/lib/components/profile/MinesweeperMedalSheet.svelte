@@ -98,11 +98,15 @@
     <span class="flex flex-wrap gap-1">
       {#each card.chips as chip (chip.tier)}
         <span
-          class="text-2xs rounded-full px-2 py-0.5 font-bold"
-          class:bg-accent={chip.earned}
-          class:text-on-accent={chip.earned}
-          class:bg-cn-surface={!chip.earned}
-          class:text-text-muted={!chip.earned}
+          class={[
+            'text-2xs rounded-full px-2 py-0.5 font-bold',
+            {
+              'bg-accent': chip.earned,
+              'text-on-accent': chip.earned,
+              'bg-cn-surface': !chip.earned,
+              'text-text-muted': !chip.earned,
+            },
+          ]}
           data-earned={chip.earned}
         >
           {chip.text}<span class="sr-only">

@@ -83,7 +83,7 @@
             {m.form_results_suppressed({ min: results.minAnswers ?? 0 })}
           </p>
         {:else if question.kind === 'choice'}
-          {@const max = longest(question.options.map((o) => o.count))}
+          {const max = $derived(longest(question.options.map((o) => o.count)))}
           <p class="text-text-muted mb-3 text-xs">
             {question.multiple
               ? m.form_results_denominator_multiple({ answers: answers(question.answered) })
@@ -113,7 +113,7 @@
             {/each}
           </ul>
         {:else if question.kind === 'scale'}
-          {@const max = longest(question.distribution.map((d) => d.count))}
+          {const max = $derived(longest(question.distribution.map((d) => d.count)))}
           <p class="text-text-main mb-3 text-sm font-semibold" data-testid="scale-mean">
             {m.form_results_scale_mean({
               mean: formatMean(question.mean, intlLocale()),
@@ -170,7 +170,7 @@
             </table>
           </div>
         {:else if question.kind === 'grid'}
-          {@const closed = new Set(question.closedCells)}
+          {const closed = $derived(new Set(question.closedCells))}
           <p class="text-text-muted mb-3 text-xs">
             {m.form_results_grid_note({ orders: answers(question.answered) })} ·
             {m.form_responses_units({ count: question.totalUnits })}
@@ -190,7 +190,7 @@
                   <tr class={index % 2 === 0 ? 'bg-cn-surface-alt' : ''}>
                     <th class="text-text-main py-1.5 pr-3 text-left font-semibold">{row.label}</th>
                     {#each question.columns as column, c (column.id)}
-                      {@const key = productGridCellKey(row.id, column.id)}
+                      {const key = $derived(productGridCellKey(row.id, column.id))}
                       <td class="px-2 py-1.5 text-center tabular-nums">
                         {#if closed.has(key) && row.units[c] === 0}
                           <span class="text-text-muted line-through">{column.label}</span>

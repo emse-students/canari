@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { tick } from 'svelte';
   import FormBuilder from './FormBuilder.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -257,7 +258,7 @@
     {#each items as _item, i (_item.id)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
-        use:draggableCard
+        {@attach fromAction(draggableCard)}
         ondragstart={() => (dragIndex = i)}
         ondragover={(e) => handleDragOver(e, i)}
         ondrop={() => handleDrop(i)}

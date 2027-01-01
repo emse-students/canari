@@ -263,7 +263,7 @@
             { value: 'dark', label: m.profile_dark(), Icon: Moon },
           ] as opt (opt.value)
         }
-          {@const Icon = opt.Icon}
+          {const Icon = $derived(opt.Icon)}
           <Button
             variant="bare"
             role="radio"

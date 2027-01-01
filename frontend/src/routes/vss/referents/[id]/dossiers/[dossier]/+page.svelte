@@ -162,7 +162,7 @@
       <section class="border-cn-border bg-cn-surface space-y-3 rounded-2xl border p-5">
         <h2 class="text-text-main font-bold">{m.vss_ref_report()}</h2>
         {#if dossier.report?.identity}
-          {@const name = claimedName ?? dossier.report.identity.account}
+          {const name = $derived(claimedName ?? dossier.report.identity.account)}
           {#if identity.kind === 'verified' && identity.holds}
             <p class="bg-cn-bg text-text-main rounded-xl p-3 text-sm" role="note">
               {m.vss_ref_identity_checked({ name })}

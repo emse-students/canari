@@ -120,7 +120,7 @@
       </Button>
     </form>
   {:else}
-    {@const dossier = own}
+    {const dossier = $derived(own)}
     {#if dossier.scheme.demonstration}<DemonstrationNotice />{/if}
     {#if dossier.forked}
       <div

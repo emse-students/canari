@@ -181,7 +181,7 @@
         </div>
       {/if}
       {#each group.options as option (option.value)}
-        {@const isSelected = option.value === value}
+        {const isSelected = $derived(option.value === value)}
         <button
           type="button"
           role="option"

@@ -252,24 +252,27 @@
           {#if day === null}
             <div style="min-height:{CELL_H}px;" role="gridcell" aria-hidden="true"></div>
           {:else}
-            {@const dayEvents = eventsOnDay(day)}
-            {@const dayBreaks = breaksOnDay(day)}
-            {@const mark = breakMark(dayBreaks.length > 0, dayEvents.length)}
-            {@const nVisible = dayEvents.length > MAX_VISIBLE ? MAX_VISIBLE - 1 : dayEvents.length}
-            {@const visible = dayEvents.slice(0, nVisible)}
-            {@const overflowCount = dayEvents.length - nVisible}
+            {const dayEvents = $derived(eventsOnDay(day))}
+            {const dayBreaks = $derived(breaksOnDay(day))}
+            {const mark = $derived(breakMark(dayBreaks.length > 0, dayEvents.length))}
+            {const nVisible = $derived(
+              dayEvents.length > MAX_VISIBLE ? MAX_VISIBLE - 1 : dayEvents.length
+            )}
+            {const visible = $derived(dayEvents.slice(0, nVisible))}
+            {const overflowCount = $derived(dayEvents.length - nVisible)}
             <!-- The slot height the titles are fitted to, computed exactly as the export computes it
                (`CELL_H / nSlots`, floored). The "+N autres" row is a slot and is counted, and a
                lone event splits the cell in two - `daySlotLayout` decides both. -->
-            {@const square = new Date(focusDate.getFullYear(), focusDate.getMonth(), day)}
-            {@const layout = cellLayout(visible, overflowCount, square)}
-            {@const slotH = Math.floor((CELL_H - DAY_BAND_H) / (layout.nSlots || 1))}
-            {@const loneSlot =
+            {const square = $derived(new Date(focusDate.getFullYear(), focusDate.getMonth(), day))}
+            {const layout = $derived(cellLayout(visible, overflowCount, square))}
+            {const slotH = $derived(Math.floor((CELL_H - DAY_BAND_H) / (layout.nSlots || 1)))}
+            {const loneSlot = $derived(
               visible.length === 1 && overflowCount === 0 && layout.nSlots === 2
                 ? layout.slotOf[0]
-                : null}
-            {@const selected = selectedDay === day}
-            {@const today = isTodaySquare(day)}
+                : null
+            )}
+            {const selected = $derived(selectedDay === day)}
+            {const today = $derived(isTodaySquare(day))}
             <!-- THE CELL IS A DIV AND THE DAY IS A BUTTON BENEATH ITS CONTENT, because an event block is
                a button too (a button inside a button is not valid, and a click on the block must not
                also select the day). Everything drawn above `z-0` lets a click through to the day
@@ -336,10 +339,10 @@
                     <div class="flex-1"></div>
                   {/if}
                   {#each visible as ev (eventKey(ev))}
-                    {@const colors = eventColors(ev)}
-                    {@const fg = contrastColor(colors[0])}
-                    {@const logos = eventLogos(ev)}
-                    {@const fit = fitEventText(slotH, SCREEN_MIN_FONT)}
+                    {const colors = $derived(eventColors(ev))}
+                    {const fg = $derived(contrastColor(colors[0]))}
+                    {const logos = $derived(eventLogos(ev))}
+                    {const fit = $derived(fitEventText(slotH, SCREEN_MIN_FONT))}
                     <!-- A PENDING EVENT IS TOLD BY ITS DASHED OUTLINE AND TITLE, NEVER BY OPACITY: the
                        50 % it wore dimmed the text with the fill (grey on dark purple, unreadable),
                        while `fg` is already the contrast pair of this very fill. -->
@@ -378,7 +381,7 @@
                           </span>
                         {/if}
                       {:else if logos.length > 1}
-                        {@const bands = splitLogoBands(logos.length)}
+                        {const bands = $derived(splitLogoBands(logos.length))}
                         <!-- ONE circle, one band per owner, cut from the same geometry the PDF export
                            uses (splitLogoBands) so the screen and the export agree. `aspect-ratio`
                            rather than a percentage width: the two percentages resolve against
@@ -443,11 +446,12 @@
                         </span>
                       </div>
                     {/snippet}
-                    {@const blockStyle = `${eventBgStyle(ev)} color:${fg};`}
-                    {@const blockTitle =
+                    {const blockStyle = $derived(`${eventBgStyle(ev)} color:${fg};`)}
+                    {const blockTitle = $derived(
                       ev.status === 'pending'
                         ? m.calendar_event_pending_title({ title: ev.title })
-                        : eventTooltip(ev)}
+                        : eventTooltip(ev)
+                    )}
                     {#if onEventClick}
                       <Button
                         variant="bare"

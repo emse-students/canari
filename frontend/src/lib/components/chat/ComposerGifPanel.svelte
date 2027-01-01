@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { Keyboard, X } from '@lucide/svelte';
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
@@ -77,7 +78,7 @@
     }
     aria-hidden={!active}
     inert={!active}
-    use:coversScreen={fullscreen}
+    {@attach fromAction(coversScreen, () => fullscreen)}
   >
     <GifGrid {active} {onPick} {onSearchFocusChange}>
       {#snippet trailing()}

@@ -119,7 +119,7 @@
     ariaLabel={m.link_label_community()}
   />
 {:else if preview?.icon}
-  {@const Icon = ICONS[preview.icon]}
+  {const Icon = $derived(ICONS[preview.icon])}
   <div
     class="from-cn-ink to-accent/70 via-cn-ink-soft absolute inset-0 bg-gradient-to-br"
     aria-hidden="true"

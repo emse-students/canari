@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
   import { focusTrap } from '$lib/actions/focusTrap.svelte';
   import { portal } from '$lib/actions/portal';
@@ -49,16 +50,16 @@
   the form instead of covering the window, and the page's sticky submit bar - also `z-50`, written
   later - painted over the hint and the e-mail field (dev, 2026-10-07).
 -->
-<div use:portal>
+<div {@attach fromAction(portal)}>
   <div
-    use:coversScreen
+    {@attach fromAction(coversScreen, () => true)}
     data-keyboard-aware-overlay
     style:z-index={layer.z}
     class="flex items-end justify-center bg-black/40 sm:items-center"
     role="presentation"
   >
     <div
-      use:focusTrap
+      {@attach fromAction(focusTrap)}
       role="dialog"
       aria-modal="true"
       aria-label={guest ? m.form_guest_payer_email_title() : m.payer_email_title()}

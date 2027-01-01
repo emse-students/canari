@@ -11,7 +11,8 @@ import { readFileSync } from 'node:fs';
 describe('CommentsDrawer and the keyboard', () => {
   it('marks its sheet as a piece that rides the keyboard', () => {
     const source = readFileSync('src/lib/components/shared/CommentsDrawer.svelte', 'utf8');
-    const sheet = source.match(/<div[^>]*data-comments-drawer-sheet[^>]*>/)?.[0] ?? '';
+    const sheet =
+      source.match(/<div(?:=>|[^>])*data-comments-drawer-sheet(?:=>|[^>])*>/)?.[0] ?? '';
     expect(sheet).toContain('data-keyboard-ride="box"');
     expect(sheet).toContain('keyboard-aware-bottom');
   });
@@ -32,7 +33,8 @@ describe('CommentsDrawer and the keyboard', () => {
    */
   it('reads every keyboard term through the leaf channel, on the sheet itself', () => {
     const source = readFileSync('src/lib/components/shared/CommentsDrawer.svelte', 'utf8');
-    const sheet = source.match(/<div[^>]*data-comments-drawer-sheet[^>]*>/)?.[0] ?? '';
+    const sheet =
+      source.match(/<div(?:=>|[^>])*data-comments-drawer-sheet(?:=>|[^>])*>/)?.[0] ?? '';
     expect(sheet).toContain('data-keyboard-leaf');
     // No keyboard term left in the sheet's utilities, where no twin is read.
     expect(sheet).not.toMatch(/--keyboard-occlusion-bottom|--safe-area-inset-bottom/);

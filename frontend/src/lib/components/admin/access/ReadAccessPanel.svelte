@@ -251,7 +251,7 @@
 </AccessSection>
 
 {#if editing}
-  {@const userId = editing}
+  {const userId = $derived(editing)}
   <ReadGrantSheet
     open
     {userId}

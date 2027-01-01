@@ -17,7 +17,7 @@
   let { reveal, gained, large = false }: Props = $props();
 </script>
 
-<div class="br" class:large>
+<div class={['br', { large }]}>
   <h2>{m.canaquiz_brainstorm_reveal_title()}</h2>
   {#if reveal.top.length === 0}
     <p class="hint">{m.canaquiz_brainstorm_reveal_none()}</p>

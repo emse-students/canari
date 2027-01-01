@@ -17,7 +17,7 @@
 </script>
 
 {#if src}
-  <figure class="qi" class:large data-testid="canaquiz-question-image">
+  <figure class={['qi', { large }]} data-testid="canaquiz-question-image">
     <img {src} alt={alt ?? ''} loading="eager" decoding="async" />
   </figure>
 {/if}

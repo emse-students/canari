@@ -27,6 +27,7 @@
  * somebody finds one that does not also match a decorative `absolute inset-0 z-0` inside a calendar
  * cell, this class of layer is found by reading, which is how this one was found.
  */
+import { classValues } from './classValues';
 import { describe, it, expect } from 'vitest';
 import { allMarkup } from './markupTree';
 import { readSource } from '../../test/sourceTree';
@@ -124,23 +125,19 @@ describe('the layer ladder', () => {
   });
 
   /**
-   * Every class attribute in the markup, whitespace collapsed, so an attribute that spans lines is
-   * still read as one value. Two components were missed by a line-oriented sweep on 2026-09-13 for
-   * exactly that reason.
+   * Every class attribute in the markup, as one value each (`classValues.ts`), so an attribute that
+   * spans lines or is written as an array is still read whole. Two components were missed by a
+   * line-oriented sweep on 2026-09-13 for exactly that reason.
    */
-  function classValues(): { file: string; value: string }[] {
-    const out: { file: string; value: string }[] = [];
-    for (const { file, flat } of markup) {
-      for (const match of flat.matchAll(/class=(?:"([^"]*)"|\{([^}]*)\})/g)) {
-        out.push({ file, value: match[1] ?? match[2] ?? '' });
-      }
-    }
-    return out;
+  function classAttributes(): { file: string; value: string }[] {
+    return markup.flatMap(({ file, body }) =>
+      classValues(body, file).map((value) => ({ file, value }))
+    );
   }
 
   it('is reading the class attributes it thinks it is', () => {
     // The branch below asserts an ABSENCE, so a regex that stopped matching would pass forever.
-    const values = classValues();
+    const values = classAttributes();
 
     expect(values.length).toBeGreaterThan(500);
     expect(
@@ -162,7 +159,7 @@ describe('the layer ladder', () => {
     // floor to catch them would condemn every local `z-10` in the tree; this branch condemns
     // exactly the case the floor's reasoning excludes.
     const offenders: string[] = [];
-    for (const { file, value } of classValues()) {
+    for (const { file, value } of classAttributes()) {
       if (!/\bfixed\b/.test(value) || !/\binset-0\b/.test(value)) continue;
       for (const z of value.matchAll(/\bz-\[?(\d+)\]?/g)) offenders.push(`${file}: ${z[0]}`);
     }
@@ -179,11 +176,13 @@ describe('the layer ladder', () => {
   function keyboardAwareOverlays(): { file: string; tag: string; portalled: boolean }[] {
     const out: { file: string; tag: string; portalled: boolean }[] = [];
     for (const { file, flat } of markup) {
-      for (const match of flat.matchAll(/<div\b[^<]*?\bdata-keyboard-aware-overlay\b[^<]*?>/g)) {
+      // `=>` inside an attachment's argument thunk must not read as the end of the tag.
+      const tags = flat.replace(/=>/g, '=');
+      for (const match of tags.matchAll(/<div\b[^<]*?\bdata-keyboard-aware-overlay\b[^<]*?>/g)) {
         out.push({
           file,
           tag: match[0],
-          portalled: /\buse:portal\b/.test(flat),
+          portalled: /fromAction\(\s*portal\b/.test(flat),
         });
       }
     }
@@ -210,7 +209,7 @@ describe('the layer ladder', () => {
 
     expect(
       offenders,
-      'A keyboard-aware overlay covers the window: portal it (`use:portal`) and register it on the overlay stack: style:z-index={layer.z} (useOverlayLayer).'
+      'A keyboard-aware overlay covers the window: portal it (`{@attach fromAction(portal)}`) and register it on the overlay stack: style:z-index={layer.z} (useOverlayLayer).'
     ).toEqual([]);
   });
 
@@ -234,7 +233,7 @@ describe('the layer ladder', () => {
     // changes never transitions. Three such elements exist in the tree, all of them local `z-0` /
     // `z-10` orderings inside one card, and a gate that accused them would be silenced.
     const offenders: string[] = [];
-    for (const { file, value } of classValues()) {
+    for (const { file, value } of classAttributes()) {
       if (!/\btransition-all\b/.test(value)) continue;
       // Every spelling of the utility: `z-20`, `z-[160]` and the named `z-(--z-nav-rail)`.
       const rungs = new Set(

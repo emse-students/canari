@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { MEDIA_CORNER_CLASS } from '$lib/utils/chat/messageDisplay';
   import VideoPlayer from '$lib/components/shared/VideoPlayer.svelte';
   import Button from '../ui/Button.svelte';
@@ -460,7 +461,7 @@
     class="{bleed ? (mediaStack ? '' : 'overflow-hidden') : fanned ? '' : 'overflow-hidden'} {bleed
       ? '-mx-3 -mt-2'
       : MEDIA_CORNER_CLASS}"
-    use:nearViewport={{ onnear: () => onNear?.(), onleave: onLeave }}
+    {@attach fromAction(nearViewport, () => ({ onnear: () => onNear?.(), onleave: onLeave }))}
   >
     <!-- ================= IMAGE / VIDEO ================= -->
     <!-- ONE FRAME FOR THE SKELETON, THE FAILURE AND THE MEDIA (user, 2026-10-02: "le LAYOUT SHIFTING

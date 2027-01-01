@@ -207,11 +207,11 @@
       class="border-cn-border absolute right-3 bottom-full left-3 z-50 mb-2 flex items-center gap-0.5 rounded-full border bg-(--cn-surface) p-1 shadow-lg sm:right-auto sm:gap-1 sm:p-1.5"
       role="group"
       aria-label={m.post_reacter()}
-      use:clickOutside={{
+      {@attach fromAction(clickOutside, () => ({
         enabled: true,
         callback: onCloseReactionPicker,
         ignore: () => openers,
-      }}
+      }))}
     >
       {#each reactionList as reaction (reaction.type)}
         <Button

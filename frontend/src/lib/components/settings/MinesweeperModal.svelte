@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { onMount, tick, untrack } from 'svelte';
   import { edgeBackOff } from '$lib/actions/edgeBackOff';
   import { followBackLink } from '$lib/navigation/backToOrigin';
@@ -1194,7 +1195,7 @@
     <!-- The board takes the whole screen; every control floats over it. -->
     <div
       bind:this={vp.viewportEl}
-      use:edgeBackOff
+      {@attach fromAction(edgeBackOff)}
       role="presentation"
       class="bg-cn-bg absolute inset-0 overflow-hidden"
       style="touch-action: none;"
@@ -1258,7 +1259,7 @@
       {/if}
 
       {#if board.status !== 'playing'}
-        {@const isWin = board.status === 'won'}
+        {const isWin = $derived(board.status === 'won')}
         <!-- Game-over overlay: scoped to the viewport so the floating controls above it stay reachable. -->
         <div
           class="absolute inset-0 z-10 flex items-center justify-center bg-black/50 p-4"

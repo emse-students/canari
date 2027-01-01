@@ -54,7 +54,7 @@ export interface GuideStep {
   /** Stable within the help: the logs name it, the tests address it. */
   readonly id: string;
   /**
-   * The anchor id of the control this step points at (`use:guideAnchor={'nav.chat'}` on the
+   * The anchor id of the control this step points at (`{@attach fromAction(guideAnchor, () => 'nav.chat')}` on the
    * control), or `null` for a step about nothing on screen - a welcome, a gesture - which is drawn
    * centred with no halo.
    */

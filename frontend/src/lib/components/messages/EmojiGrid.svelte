@@ -134,8 +134,10 @@
 </script>
 
 {#snippet emojiButton(entry: EmojiEntry, eager: boolean)}
-  {@const emoji = withSkinTone(entry, tone)}
-  {@const src = emojiPictureSrc(emoji, emojiStyle) ?? emojiPictureSrc(entry.emoji, emojiStyle)}
+  {const emoji = $derived(withSkinTone(entry, tone))}
+  {const src = $derived(
+    emojiPictureSrc(emoji, emojiStyle) ?? emojiPictureSrc(entry.emoji, emojiStyle)
+  )}
   <Button
     variant="bare"
     onclick={(event) => pick(entry, event)}
@@ -227,7 +229,7 @@
       aria-label={m.emoji_picker_categories_label()}
     >
       {#each sections as section (section.category)}
-        {@const tabSrc = emojiPictureSrc(section.entries[0].emoji, emojiStyle)}
+        {const tabSrc = $derived(emojiPictureSrc(section.entries[0].emoji, emojiStyle))}
         <Button
           variant="bare"
           role="tab"

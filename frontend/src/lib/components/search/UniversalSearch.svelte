@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * THE ONE SEARCH OF THE APP (owner, 2026-11-26), drawn by the `/search` PAGE since 2026-12-08: a
    * field and results grouped by section like LinkedIn's - the top 3 of each with "Tout afficher", a
@@ -455,10 +456,10 @@
           </p>
         {/if}
         {#each shownSections as id (id)}
-          {@const state = stateOf(id)}
-          {@const Icon = ICONS[id]}
-          {@const source = SOURCES[search.sourceOf(id)]}
-          {@const SourceIcon = source.icon}
+          {const state = $derived(stateOf(id))}
+          {const Icon = $derived(ICONS[id])}
+          {const source = $derived(SOURCES[search.sourceOf(id)])}
+          {const SourceIcon = $derived(source.icon)}
           <section
             aria-labelledby="search-section-{id}"
             class="bg-cn-surface rounded-2xl p-3"
@@ -520,7 +521,7 @@
               <div class="space-y-5">
                 {#each search.posts.hits as p (p.id)}
                   <!-- A click anywhere on a feed card is opening a result: the search is remembered. -->
-                  <div use:onActivated={() => remember(search?.query ?? '')}>
+                  <div {@attach fromAction(onActivated, () => () => remember(search?.query ?? ''))}>
                     {@render post(p, () => search?.removePost(p.id))}
                   </div>
                 {/each}
@@ -586,7 +587,10 @@
                   {m.search_show_more()}
                 </Button>
               </div>
-              <div data-search-end use:reachEnd={() => search?.showMore(id)}></div>
+              <div
+                data-search-end
+                {@attach fromAction(reachEnd, () => () => search?.showMore(id))}
+              ></div>
             {/if}
             {#if id === 'people' && search.focus === 'people'}
               <div class="mt-1 px-2">

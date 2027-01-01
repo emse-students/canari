@@ -83,7 +83,7 @@
     <p class="text-text-muted mt-1 text-sm">{m.chat_role_names_description()}</p>
   </div>
   {#each sorted as role (role.id)}
-    {@const canonical = canonicalRoleOf(role.name)}
+    {const canonical = $derived(canonicalRoleOf(role.name))}
     <div class="space-y-2" data-testid="role-name-row">
       <Input
         label={m.chat_role_name_input_label({ role: defaultRoleLabel(canonical) })}

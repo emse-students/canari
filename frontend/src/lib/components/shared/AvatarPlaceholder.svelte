@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * THE ONE PLACEHOLDER every avatar without a photo or logo draws - a person, a group or community,
    * an association. It used to be three copies of "yellow initials on navy"; it is now a diagonal
@@ -48,7 +49,7 @@
 <div
   class="avatar-placeholder flex items-center justify-center font-bold select-none {className}"
   data-hue={hue}
-  use:nearViewportWhen={onnear}
+  {@attach fromAction(nearViewportWhen, () => onnear)}
   {title}
   aria-label={ariaLabel}
 >

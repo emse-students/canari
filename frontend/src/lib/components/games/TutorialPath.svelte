@@ -193,7 +193,7 @@
        tiles carry the path: no label beside them (a tile's accessible name is its full title), a banner marks each family. -->
   <div class="path-board relative flex flex-col-reverse gap-6" data-testid="path-stack">
     {#each families as family, fi (family.key)}
-      {@const scenery = SCENERY[fi % SCENERY.length]}
+      {const scenery = $derived(SCENERY[fi % SCENERY.length])}
       <section
         aria-labelledby="family-{tab}-{family.key}"
         data-testid="path-family"
@@ -214,9 +214,9 @@
         </h2>
         <ol class="relative flex flex-col-reverse">
           {#each family.lessons as lesson (lesson.id)}
-            {@const state = stateOf(lesson.id)}
-            {@const dx = offsetOf(lesson.id)}
-            {@const name = shortName(lesson.title())}
+            {const state = $derived(stateOf(lesson.id))}
+            {const dx = $derived(offsetOf(lesson.id))}
+            {const name = $derived(shortName(lesson.title()))}
             <!-- The CURRENT row carries `mt-6`: Le Pic (64px) is taller than the 58px row and its head reaches into the row ABOVE
                (the path runs upward), where the next tile's diamond overhangs too (Mi 9T: node 2 over the avatar). -->
             <li
@@ -269,8 +269,8 @@
     data-testid="tutorial-continue"
   >
     {#if current && currentFamily}
-      {@const total = currentFamily.lessons.length}
-      {@const count = countDone(currentFamily.lessons, done)}
+      {const total = $derived(currentFamily.lessons.length)}
+      {const count = $derived(countDone(currentFamily.lessons, done))}
       <div class="flex items-center gap-3">
         <span class="text-text-muted text-sm font-semibold">{currentFamily.label()}</span>
         <div

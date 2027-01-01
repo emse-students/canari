@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   /**
    * THE COMMENTS DRAWER - ONE BOTTOM SHEET FOR EVERY THREAD ON A PHONE (user, 2026-10-23: the
@@ -217,7 +218,7 @@
 <svelte:window onkeydown={onKeydown} />
 
 <div
-  use:overPage={scrim}
+  {@attach fromAction(overPage, () => scrim)}
   style:z-index={layer.z}
   class="{scrim ? 'fixed' : 'absolute'} inset-0 flex flex-col"
   data-comments-drawer
@@ -236,7 +237,7 @@
 
   <div
     bind:this={sheet}
-    use:holdFocus={scrim}
+    {@attach fromAction(holdFocus, () => scrim)}
     class="motion-sheet-in keyboard-aware-bottom bg-cn-surface text-text-main absolute inset-x-0 bottom-0 flex {heightClass} flex-col rounded-t-3xl shadow-2xl outline-none"
     style:transform="translate3d(0, {dragY}px, 0)"
     style:transition={

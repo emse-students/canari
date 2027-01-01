@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * THE "..." OF THE CANAREELS ACTION COLUMN (owner, 2026-12-14, Instagram's Reels): the column keeps
    * the heart, the comments and the share; everything else - the download, the information, the
@@ -95,7 +96,7 @@
 <div
   bind:this={rootEl}
   class="relative flex flex-col items-center"
-  use:clickOutside={() => close(false)}
+  {@attach fromAction(clickOutside, () => () => close(false))}
   data-reel-more
 >
   <Button

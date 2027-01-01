@@ -105,10 +105,10 @@
       </h3>
       <ul class="space-y-1.5">
         {#each day.rows as run (`${run.startMs}-${run.endMs}-${run.lane}`)}
-          {@const unit = run.units[0]}
-          {@const takeable = run.kind === 'free' && offered(unit)}
-          {@const text = unitText(unit, run.kind !== 'closed')}
-          {@const time = formatTimeRange(run.startMs, run.endMs, space.timeZone)}
+          {const unit = $derived(run.units[0])}
+          {const takeable = $derived(run.kind === 'free' && offered(unit))}
+          {const text = $derived(unitText(unit, run.kind !== 'closed'))}
+          {const time = $derived(formatTimeRange(run.startMs, run.endMs, space.timeZone))}
           <li>
             {#if run.kind === 'closed'}
               <div

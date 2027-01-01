@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   /**
    * Full-screen PDF reader for an already-decrypted document.
@@ -795,9 +796,10 @@
        handlers below need the element to carry a role. -->
   <div
     role="document"
-    class="min-h-0 flex-1 touch-pan-x touch-pan-y overflow-auto overscroll-contain px-2 py-3 sm:px-4"
-    class:cursor-grab={canPan && !isPanning}
-    class:cursor-grabbing={isPanning}
+    class={[
+      'min-h-0 flex-1 touch-pan-x touch-pan-y overflow-auto overscroll-contain px-2 py-3 sm:px-4',
+      { 'cursor-grab': canPan && !isPanning, 'cursor-grabbing': isPanning },
+    ]}
     bind:this={scrollEl}
     bind:clientWidth={viewportWidth}
     ontouchstart={handleTouchStart}
@@ -835,19 +837,19 @@
                transition: {pinchScale === 1 && !settling ? 'transform 120ms ease-out' : 'none'};"
       >
         {#each { length: pageCount } as _, index (index)}
-          {@const shown = sharp[index] ?? previews[index]}
+          {const shown = $derived(sharp[index] ?? previews[index])}
           <!-- `relative` so the text layer can be absolutely placed over the bitmap. -->
           <div
-            use:observePage={index}
+            {@attach fromAction(observePage, () => index)}
             class="relative w-full overflow-hidden rounded-lg bg-white shadow-lg"
             style={shown ? '' : `aspect-ratio: 1 / ${placeholderRatio(index)};`}
           >
             {#if shown}
               <div
-                use:showCanvas={{
+                {@attach fromAction(showCanvas, () => ({
                   canvas: shown.canvas,
                   label: m.pdf_viewer_page_alt({ page: index + 1, total: pageCount }),
-                }}
+                }))}
               ></div>
               <!--
                 The page's own displayed height, derived rather than measured: every page is

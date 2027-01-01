@@ -304,9 +304,10 @@ describe('the iOS keyboard hand-off (canari_ios.mm)', () => {
     // iOS the footer moves with its band, and both marked would ride it twice.
     const footerTag = composer.slice(
       composer.indexOf('<footer'),
-      composer.indexOf('>', composer.indexOf('<footer'))
+      // The tag ends at the first `>` that is not the arrow of an attachment's argument thunk.
+      composer.indexOf('<footer') + composer.slice(composer.indexOf('<footer')).search(/(?<!=)>/)
     );
-    expect(footerTag).toContain('class="chat-composer-footer"');
+    expect(footerTag).toContain("'chat-composer-footer'");
     expect(footerTag).toContain('data-keyboard-ride="box"');
     expect(chatArea).not.toContain('data-keyboard-ride="box"');
     const footerRule = appCss.slice(appCss.indexOf('.chat-composer-footer {'));

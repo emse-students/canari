@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { clickOutside } from '$lib/actions/clickOutside';
   import { m } from '$lib/paraglide/messages';
 
@@ -193,7 +194,10 @@
   }}
 />
 
-<div class="relative inline-block {className}" use:clickOutside={() => (open = false)}>
+<div
+  class="relative inline-block {className}"
+  {@attach fromAction(clickOutside, () => () => (open = false))}
+>
   <!-- Trigger swatch button -->
   <button
     type="button"

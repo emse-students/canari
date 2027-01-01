@@ -147,7 +147,7 @@
 </script>
 
 {#snippet folderRowView(row: Row)}
-  {@const current = isCurrent(row)}
+  {const current = $derived(isCurrent(row))}
   <li>
     <Button
       variant="bare"

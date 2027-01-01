@@ -244,7 +244,7 @@
       {error}
     </div>
   {:else if person}
-    {@const p = person}
+    {const p = $derived(person)}
     <section data-testid="admin-person-profile">
       <ProfileHeader userId={p.id} {name}>
         {#snippet details()}

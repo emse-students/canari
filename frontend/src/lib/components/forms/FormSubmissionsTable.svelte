@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { intlLocale } from '$lib/utils/intlLocale';
   import { paidMethodOf } from '$lib/forms/paymentMethod';
   import { ChevronDown, ChevronRight, Download, X } from '@lucide/svelte';
@@ -269,7 +270,7 @@
 {/snippet}
 
 {#snippet reviewPill(sub: Submission)}
-  {@const review = reviewOf(sub)}
+  {const review = $derived(reviewOf(sub))}
   {#if review.status}
     <span
       class="ml-2 inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap {reviewStatusClass(
@@ -284,7 +285,7 @@
 
 {#snippet submitter(sub: Submission)}
   {#if isGuestAnswer(sub, anonymous)}
-    {@const given = guestShownName(sub)}
+    {const given = $derived(guestShownName(sub))}
     <span class="inline-flex items-center gap-2">
       {#if given}<span data-testid="guest-name">{given}</span>{/if}
       {#if sub.reference}<span class="font-mono text-xs">{sub.reference}</span>{/if}
@@ -344,13 +345,13 @@
      label and a short answer side by side waste the width the panel was opened to use, while a
      paragraph needs all of it - so a long answer spans both. -->
 {#snippet answersPanel(sub: Submission)}
-  {@const answered = answersById.get(sub.id) ?? []}
+  {const answered = $derived(answersById.get(sub.id) ?? [])}
   {#if answered.length === 0}
     <p class="text-text-muted text-xs">{m.form_list_answers_none()}</p>
   {:else}
     <dl class="grid gap-x-6 gap-y-3 sm:grid-cols-2">
       {#each answered as { item, text, comment = '' } (item.id)}
-        {@const file = liveFile(sub, item)}
+        {const file = $derived(liveFile(sub, item))}
         <div class={text.length > 80 || comment.length > 80 ? 'sm:col-span-2' : ''}>
           <dt class="text-text-muted text-2xs font-semibold whitespace-pre-line">
             {item.label}
@@ -393,7 +394,7 @@
     </dl>
   {/if}
   {#if reviewable}
-    {@const review = reviewOf(sub)}
+    {const review = $derived(reviewOf(sub))}
     {#key sub.id}
       <AnswerReview
         {formId}
@@ -445,7 +446,7 @@
     </thead>
     <tbody class="divide-cn-border/50 divide-y">
       {#each submissions as sub (sub.id)}
-        {@const answered = answersById.get(sub.id) ?? []}
+        {const answered = $derived(answersById.get(sub.id) ?? [])}
         <tr class="text-text-main">
           <td class="py-2">{@render expandControl(sub, answered, columns)}</td>
           <td class="text-text-muted py-2 pr-4 font-mono text-xs whitespace-nowrap">
@@ -457,28 +458,28 @@
             <td class="py-2 pr-4 whitespace-nowrap">{@render submitter(sub)}</td>
           {/if}
           {#each identityColumns as field (field)}
-            {@const text = identityCellText(sub.respondentIdentity, field)}
+            {const text = $derived(identityCellText(sub.respondentIdentity, field))}
             <td class="py-2 pr-4 text-xs whitespace-nowrap">
               {#if text}{text}{:else}<span class="text-text-muted">-</span>{/if}
             </td>
             {#if field === 'cursus' && cursusSource}
-              {@const source = cursusSourceText(sub.respondentIdentity)}
+              {const source = $derived(cursusSourceText(sub.respondentIdentity))}
               <td class="py-2 pr-4 text-xs whitespace-nowrap" data-testid="identity-source-cell">
                 {#if source}{source}{:else}<span class="text-text-muted">-</span>{/if}
               </td>
             {/if}
           {/each}
           {#each columns as column (column.id)}
-            {@const text = answered.find((a) => a.item.id === column.id)?.text}
+            {const text = $derived(answered.find((a) => a.item.id === column.id)?.text)}
             <td class="py-2 pr-4">
               <div
                 class="max-w-48 truncate"
                 title={text ?? ''}
-                use:reportClipped={{
+                {@attach fromAction(reportClipped, () => ({
                   key: cellKey(sub.id, column.id),
                   text: text ?? '',
                   onMeasure: noteClipped,
-                }}
+                }))}
               >
                 {#if text}{text}{:else}<span class="text-text-muted">-</span>{/if}
               </div>
@@ -523,7 +524,7 @@
 <!-- BELOW `sm`: the same rows as cards. -->
 <ul class="space-y-2 sm:hidden">
   {#each submissions as sub (sub.id)}
-    {@const answered = answersById.get(sub.id) ?? []}
+    {const answered = $derived(answersById.get(sub.id) ?? [])}
     <li class="border-cn-border rounded-2xl border bg-(--cn-surface) p-3">
       <div class="flex items-start gap-2">
         <div class="min-w-0 flex-1">

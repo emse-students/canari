@@ -242,7 +242,7 @@
     {:else}
       <div class="relative" style="height: {layout.height}px">
         {#each shown as tile (results[tile.index].id)}
-          {@const gif = results[tile.index]}
+          {const gif = $derived(results[tile.index])}
           <Button
             variant="bare"
             type="button"
@@ -261,7 +261,7 @@
               class="bg-black/5 dark:bg-white/10"
             >
               {#snippet children(frame)}
-                {@const rendition = pickGridRendition(gif, tile.width)}
+                {const rendition = $derived(pickGridRendition(gif, tile.width))}
                 <GifTileImage
                   src={proxiedGifUrl(rendition.url)}
                   width={rendition.width}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   /**
    * The partnerships an association offers, and the ONE place they are created and changed.
@@ -149,7 +150,7 @@
   <!-- A NEW partnership has no card to stand in for, so its editor opens here, above the list.
        Editing an existing one opens IN THE PLACE OF ITS CARD, inside the grid, below. -->
   {#if editing === 'new'}
-    <div use:revealOnMount>
+    <div {@attach fromAction(revealOnMount)}>
       <PartnershipEditor
         {asso}
         card={null}
@@ -176,7 +177,7 @@
                "Modifier" looked dead (owner, 2026-12-05). Keyed on the card id so a switch reseeds. -->
           <li class="col-span-full" data-testid="partnership-editor-slot">
             {#key card.id}
-              <div use:revealOnMount>
+              <div {@attach fromAction(revealOnMount)}>
                 <PartnershipEditor
                   {asso}
                   card={editingCard}

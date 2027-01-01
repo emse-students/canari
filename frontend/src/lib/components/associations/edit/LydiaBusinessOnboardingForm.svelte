@@ -285,7 +285,7 @@
     <!-- A GLOBAL ADMIN's read of a historical-account bridge (owner, 2026-11-13): the managers never
          receive `bridge`, the historical account is invisible to them. -->
     {#if isGlobalAdmin() && account?.bridge}
-      {@const bridge = account.bridge}
+      {const bridge = $derived(account.bridge)}
       <div class="border-cn-border space-y-1 rounded-lg border p-3 text-sm" role="status">
         <p class="text-text-main font-semibold">{m.asso_lydia_bridge_title()}</p>
         <p class="text-text-muted leading-relaxed">

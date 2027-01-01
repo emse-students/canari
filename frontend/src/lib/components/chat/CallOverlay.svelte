@@ -658,7 +658,9 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<!-- The voice: hidden, mounted for the whole call, in either shape. -->
+<!-- The voice: hidden, mounted for the whole call, in either shape. It must be heard: a muted remote
+     voice is a silent call, and the reader has already joined it. -->
+<!-- svelte-ignore a11y_autoplay -->
 <audio bind:this={remoteAudioSink} autoplay class="hidden"></audio>
 <!-- The caller's ringback (`utils/callRingback.ts`): beside the voice, on the same output. -->
 <audio bind:this={ringbackSink} preload="auto" class="hidden"></audio>
@@ -667,9 +669,11 @@
 
 {#if fullScreen}
   <div
-    use:portal
-    use:coversScreen
-    use:focusTrap={{ initial: isIncoming ? '[data-testid="call-accept"]' : undefined }}
+    {@attach fromAction(portal)}
+    {@attach fromAction(coversScreen, () => true)}
+    {@attach fromAction(focusTrap, () => ({
+      initial: isIncoming ? '[data-testid="call-accept"]' : undefined,
+    }))}
     role={isIncoming ? 'alertdialog' : 'dialog'}
     aria-modal="true"
     aria-label={primary?.displayName || m.call_label()}

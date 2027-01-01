@@ -228,7 +228,7 @@
         </p>
         <ul class="-mx-2 min-h-0 flex-1 overflow-y-auto">
           {#each recentPeers as peer (peer.peerId)}
-            {@const selected = chosenIds.includes(peer.peerId.toLowerCase())}
+            {const selected = $derived(chosenIds.includes(peer.peerId.toLowerCase()))}
             <li>
               <Button
                 variant="bare"

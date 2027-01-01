@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { uploadFailureText } from '$lib/utils/mediaRequestLimits';
   import { X, ImagePlus, Link2, UserCheck } from '@lucide/svelte';
@@ -447,11 +448,11 @@
             </div>
           {:else}
             <label
-              use:composerDropZone={{
+              {@attach fromAction(composerDropZone, () => ({
                 onFiles: (files) => void uploadPoster(files[0]),
                 onActiveChange: (v) => (posterDropActive = v),
                 disabled: poster.uploading,
-              }}
+              }))}
               class="border-cn-border bg-cn-bg text-text-muted hover:border-accent/50 flex cursor-pointer items-center gap-2 rounded-xl border-2 border-dashed px-4 py-3 text-sm transition-colors {poster.uploading
                 ? 'pointer-events-none opacity-50'
                 : ''} {posterDropActive ? 'border-accent-icon bg-accent/15' : ''}"

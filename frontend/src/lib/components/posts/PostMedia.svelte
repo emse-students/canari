@@ -597,13 +597,13 @@
         src={blobUrl}
         alt={media.fileName ?? m.post_image_alt()}
         class="h-full w-full object-contain select-none"
-        use:pinchPeek={{ enabled: peek }}
+        {@attach fromAction(pinchPeek, () => ({ enabled: peek }))}
       />
     {:else if mediaType === 'video'}
       <!-- A streamed `playUrl` reaches the element untouched: `VideoPlayer` never appends to it.
            The wrapper carries the pinch to peek of a CLIP (owner, 2026-12-15, `actions/pinchPeek`):
            a canvas copy follows the fingers while the real video goes on playing. -->
-      <div class="h-full w-full" use:pinchPeek={{ enabled: peek }}>
+      <div class="h-full w-full" {@attach fromAction(pinchPeek, () => ({ enabled: peek }))}>
         <VideoPlayer
           src={playUrl!}
           disableRemotePlayback={streamManaged}

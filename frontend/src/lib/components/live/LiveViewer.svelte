@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * THE FULL-SCREEN LIVE VIEWER (WP-L5, viewer half): the live playing as it grows, the LIVE badge,
    * the time on air, who broadcasts, a sound toggle - and a screen for every way a live can refuse:
@@ -389,10 +390,10 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<div use:portal>
+<div {@attach fromAction(portal)}>
   <div
-    use:coversScreen
-    use:focusTrap
+    {@attach fromAction(coversScreen, () => true)}
+    {@attach fromAction(focusTrap)}
     style:z-index={layer.z}
     class="fixed inset-0 overflow-hidden bg-black text-white"
     role="dialog"
@@ -402,12 +403,16 @@
     data-live-state={viewerState.kind}
   >
     <!-- svelte-ignore a11y_media_has_caption: a live has no caption track; its sound is the broadcaster's own -->
+    <!-- A live starts with its sound; a start the engine refuses is retried muted (`videoFor`). -->
+    <!-- svelte-ignore a11y_autoplay -->
     <video
       bind:this={video}
-      use:followVideoSound
-      use:videoGestures={{ onTap: onPictureTap, enabled: !terminal }}
-      class="absolute inset-0 h-full w-full object-contain [-webkit-touch-callout:none]"
-      class:opacity-40={terminal}
+      {@attach fromAction(followVideoSound, () => 'app' as const)}
+      {@attach fromAction(videoGestures, () => ({ onTap: onPictureTap, enabled: !terminal }))}
+      class={[
+        'absolute inset-0 h-full w-full object-contain [-webkit-touch-callout:none]',
+        { 'opacity-40': terminal },
+      ]}
       playsinline
       autoplay
       disableremoteplayback

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * THE CONVERSATION LIST: search, quick filters, the rows, the next page, pull to refresh, and the
    * row swipes (docs/wiki/mail-client-transport.md#as-built---lot-3).
@@ -229,7 +230,10 @@
 
   <div
     class="relative min-h-0 flex-1 overflow-y-auto overscroll-contain"
-    use:pullToRefresh={{ onRefresh, enabled: () => store.selected.length === 0 }}
+    {@attach fromAction(pullToRefresh, () => ({
+      onRefresh,
+      enabled: () => store.selected.length === 0,
+    }))}
   >
     {#if store.error && store.conversations.length === 0}
       <MailStatePanel
@@ -249,11 +253,16 @@
         title={store.query ? m.mail_list_empty_search() : m.mail_list_empty()}
       />
     {:else}
-      <ul class="flex flex-col" data-owns-horizontal-swipe use:rowSwipes aria-busy={store.loading}>
+      <ul
+        class="flex flex-col"
+        data-owns-horizontal-swipe
+        {@attach fromAction(rowSwipes)}
+        aria-busy={store.loading}
+      >
         {#each store.conversations as conversation, index (conversation.id)}
           <!-- A STICKY DAY HEADING where the day group changes (Material 3, Outlook "Today /
                Yesterday"): the list is newest first, so a group is one run. The row keeps its own date. -->
-          {@const group = mailDayGroup(conversation.date, now)}
+          {const group = $derived(mailDayGroup(conversation.date, now))}
           {#if
             headed &&
             (index === 0 || group !== mailDayGroup(store.conversations[index - 1].date, now))
@@ -264,7 +273,7 @@
               </h3>
             </li>
           {/if}
-          {@const offset = swipe?.id === conversation.id ? swipe.offset : 0}
+          {const offset = $derived(swipe?.id === conversation.id ? swipe.offset : 0)}
           <MailRow
             {conversation}
             {self}
@@ -289,7 +298,10 @@
         {#key store.conversations.length}
           <div
             class="flex justify-center py-4"
-            use:nearViewport={{ onnear: () => void store.loadMore(), rootMargin: '600px' }}
+            {@attach fromAction(nearViewport, () => ({
+              onnear: () => void store.loadMore(),
+              rootMargin: '600px',
+            }))}
           >
             <LoaderCircle size={22} class="text-text-muted animate-spin" aria-hidden="true" />
             <span class="sr-only">{m.mail_loading()}</span>

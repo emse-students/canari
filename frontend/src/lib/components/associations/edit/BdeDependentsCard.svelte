@@ -54,8 +54,10 @@
     <ul class="text-text-main flex flex-wrap gap-1.5 text-sm">
       {#each dependents as entity (entity.id)}
         <li
-          class="border-cn-border rounded-full border px-2.5 py-0.5"
-          class:opacity-60={entity.archived}
+          class={[
+            'border-cn-border rounded-full border px-2.5 py-0.5',
+            { 'opacity-60': entity.archived },
+          ]}
         >
           {entity.name}
         </li>

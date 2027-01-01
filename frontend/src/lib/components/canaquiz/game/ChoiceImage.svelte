@@ -17,8 +17,7 @@
 
 {#if src}
   <img
-    class="ci"
-    class:large
+    class={['ci', { large }]}
     {src}
     {alt}
     loading="eager"

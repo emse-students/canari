@@ -1131,7 +1131,7 @@
   {/if}
 
   {#if capture.kind === 'review'}
-    {@const clip = capture.clip}
+    {const clip = $derived(capture.clip)}
     {#if sendOpen && sendHost && sendTargetCap !== null && chatCapMs !== null}
       <ReelSendSheet
         {clip}

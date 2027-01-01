@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { onMount } from 'svelte';
   import { Bell, ChevronDown } from '@lucide/svelte';
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
@@ -104,7 +105,7 @@
       <section
         class="space-y-3"
         aria-labelledby="bookings-mine-heading"
-        use:guideAnchor={'bookings.mine'}
+        {@attach fromAction(guideAnchor, () => 'bookings.mine')}
       >
         <h2 id="bookings-mine-heading" class="text-text-main text-lg font-bold">
           {m.bookings_mine_heading()}
@@ -164,7 +165,7 @@
         {:else if spaces.length === 0}
           <p class="text-text-muted text-sm">{m.bookings_spaces_empty()}</p>
         {:else}
-          <div use:guideAnchor={'bookings.spaces'}>
+          <div {@attach fromAction(guideAnchor, () => 'bookings.spaces')}>
             <SpaceList {spaces} label={m.bookings_spaces_heading()} />
           </div>
         {/if}

@@ -98,7 +98,7 @@
     <div>
       <dt class="text-text-muted text-sm font-semibold">{line.label}</dt>
       {#if line.file}
-        {@const file = line.file}
+        {const file = $derived(line.file)}
         <dd class="text-text-main mt-1 flex items-center gap-2 text-sm">
           <Paperclip size={16} class="text-text-muted shrink-0" />
           <span class="min-w-0 flex-1 truncate">{file.name}</span>

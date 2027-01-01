@@ -29,6 +29,7 @@
  * own bubble. Held BY FILE AND BY COUNT so the list cannot go stale in either direction - a new
  * unswept button in one of these files fails, and so does an entry whose buttons have gone.
  */
+import { classValues } from './classValues';
 import { describe, it, expect } from 'vitest';
 import { withoutComments } from './markupSources';
 import { svelteSources } from './markupTree';
@@ -247,8 +248,7 @@ const ICON_BUTTONS: Site[] = ALL_FILES.flatMap(({ path: full, text: source }) =>
       .filter((b) => !/\brole="switch"/.test(b.attrs))
       .filter((b) => isIconOnly(b.body))
       .map((b) => {
-        const cm = /\bclass="([^"]*)"/.exec(b.attrs);
-        const classes = cm ? cm[1] : '';
+        const classes = classValues(b.attrs, file).join(' ');
         return { file, line: b.line, classes, tokens: classes.split(/\s+/).filter(Boolean) };
       })
   );

@@ -76,7 +76,7 @@
 </ul>
 
 {#if chosen !== null}
-  {@const account = chosen}
+  {const account = $derived(chosen)}
   <div class="border-red-err/40 mt-4 rounded-2xl border p-4" data-testid="vss-exclude">
     <p class="text-text-main text-sm font-bold">
       {m.vss_exclude_title({ name: nameOf(account) })}

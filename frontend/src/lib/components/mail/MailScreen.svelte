@@ -1265,8 +1265,8 @@
     <MailNotifPrompt userId={client.userId} remembered={session.remembered} />
   {/if}
   {#each heldItems as item (item.slot)}
-    {@const hold = item.held!}
-    {@const subject = item.subject || m.mail_no_subject()}
+    {const hold = $derived(item.held!)}
+    {const subject = $derived(item.subject || m.mail_no_subject())}
     <div
       class="flex flex-wrap items-center gap-2 px-4 pb-2"
       role="alert"
@@ -1442,7 +1442,7 @@
   panelClass="bg-cn-surface h-full w-full max-w-3xl overflow-hidden sm:h-[min(85vh,100%)] sm:rounded-2xl"
 >
   {#if compose}
-    {@const retakenSlot = compose.retakenSlot}
+    {const retakenSlot = $derived(compose.retakenSlot)}
     <!-- Keyed on the request: a NEW compose (a retake, an undo, a mailto) while one is open remounts the
          composer, which reads its `initial` once - else it keeps the old draft and its uploads in flight. -->
     {#key compose}
@@ -1485,7 +1485,7 @@
       onSelect={(key) => void moveTo(key)}
     />
   {:else if sheet}
-    {@const ids = sheet.ids}
+    {const ids = $derived(sheet.ids)}
     <MenuList
       sections={sheetSections}
       label={m.mail_action_more()}

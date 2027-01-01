@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { X } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import type { Snippet } from 'svelte';
@@ -52,7 +53,7 @@
 </script>
 
 {#if open}
-  <div use:portal class="fixed inset-0 z-(--z-page-overlay)" data-agenda-drawer>
+  <div {@attach fromAction(portal)} class="fixed inset-0 z-(--z-page-overlay)" data-agenda-drawer>
     <Button
       variant="bare"
       class="absolute inset-0 cursor-default bg-black/40"
@@ -67,7 +68,7 @@
       aria-label={title}
       tabindex="-1"
       bind:this={dialog}
-      use:focusTrap
+      {@attach fromAction(focusTrap)}
       onkeydown={onKeydown}
       class="bg-cn-surface absolute inset-y-0 right-0 flex w-96 max-w-full flex-col shadow-xl"
     >

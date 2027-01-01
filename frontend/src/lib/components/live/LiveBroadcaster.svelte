@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * THE BROADCASTER'S SCREEN (WP-L5): the pre-live preview with the rules of a live, the broadcast
    * on air, the camera away, and the end. Every decision is the state machine's
@@ -464,10 +465,10 @@
   data-live-scenes={studio ? 'on' : 'off'}
   bind:clientWidth={displayWidth}
   bind:clientHeight={displayHeight}
-  use:previewDoubleTap={{
+  {@attach fromAction(previewDoubleTap, () => ({
     onDoubleTap: flip,
     enabled: flipAllowed && broadcast.phase === 'preview' && studio === null,
-  }}
+  }))}
 >
   <!-- One element per stream: WKWebView keeps a video's layer at its FIRST layout's size, and a
        re-acquired camera is a new stream (CameraScreen, iPhone 12, 2026-10-02). On a desktop the
@@ -699,7 +700,7 @@
              (the old eye-off icon hid ONE LINE and is now in that line's tap menu), and the small
              End - destructive, so it asks (`confirmEnd`). -->
         {#if broadcast.liveId}
-          {@const sharedId = broadcast.liveId}
+          {const sharedId = $derived(broadcast.liveId)}
           <CameraControlButton
             label={m.live_share_label()}
             onclick={() => shareLiveLink(sharedId)}
@@ -739,7 +740,7 @@
           : m.live_prelive_as_member()}
       </p>
       {#if titleMax}
-        {@const max = titleMax}
+        {const max = $derived(titleMax)}
         <label class="flex flex-col gap-1 text-sm" data-live-title-field>
           <span class="flex items-center justify-between gap-2">
             <span class="font-semibold">{m.live_title_label()}</span>

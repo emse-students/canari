@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import type { HubRow } from './breadcrumb';
   import { guideAnchorWhen } from '$lib/guidance/guideAnchors.svelte';
   import { Log } from '$lib/utils/Log';
@@ -30,8 +31,8 @@
 <ul role="list" aria-label={label} class="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-5">
   {#each tiles as row (row.key)}
     {#if row.icon}
-      {@const Icon = row.icon}
-      <li use:guideAnchorWhen={row.guideAnchor}>
+      {const Icon = $derived(row.icon)}
+      <li {@attach fromAction(guideAnchorWhen, () => row.guideAnchor)}>
         <a
           href={row.href}
           data-hub-tile={row.key}

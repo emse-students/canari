@@ -777,8 +777,8 @@
                     },
                   ] as option (option.isPrivate)
                 }
-                  {@const current = option.isPrivate === accessIsPrivate}
-                  {@const Icon = option.icon}
+                  {const current = $derived(option.isPrivate === accessIsPrivate)}
+                  {const Icon = $derived(option.icon)}
                   <li
                     class="flex items-start gap-3 {current ? 'text-text-main' : 'text-text-muted'}"
                     aria-current={current ? 'true' : undefined}

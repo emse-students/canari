@@ -234,15 +234,19 @@
             : m.live_chat_arrivals_more_other({ count: line.more ?? 0 })}
         </li>
       {:else}
-        {@const key = lineKey(line)}
-        {@const id = line.id}
-        {@const canReport = !!report && !line.mine && id !== null && line.status !== 'failed'}
-        {@const canHide = canModerate && id !== null && line.status !== 'failed'}
-        {@const hasActions = canReport || canHide}
+        {const key = $derived(lineKey(line))}
+        {const id = $derived(line.id)}
+        {const canReport = $derived(
+          !!report && !line.mine && id !== null && line.status !== 'failed'
+        )}
+        {const canHide = $derived(canModerate && id !== null && line.status !== 'failed')}
+        {const hasActions = $derived(canReport || canHide)}
+        {const mentioned = $derived(mentionsViewer(line.text, viewerId))}
         <li
-          class="live-chat-line text-sm text-white"
-          class:live-chat-line-mentioned={mentionsViewer(line.text, viewerId)}
-          class:opacity-60={line.status === 'pending'}
+          class={[
+            'live-chat-line text-sm text-white',
+            { 'live-chat-line-mentioned': mentioned, 'opacity-60': line.status === 'pending' },
+          ]}
           data-live-chat-line={line.id ?? 'pending'}
           data-live-chat-status={line.status}
         >

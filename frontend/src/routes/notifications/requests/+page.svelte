@@ -158,7 +158,9 @@
             <p class="text-text-muted text-xs">
               {m.republication_requests_reach({ count: request.details.newlyReached })}
             </p>
-            {@const warning = institutionAudienceWarning(request.details.institutionAudience)}
+            {const warning = $derived(
+              institutionAudienceWarning(request.details.institutionAudience)
+            )}
             {#if warning.length > 0}
               <div
                 class="border-amber-warn/30 bg-amber-warn/10 space-y-1 rounded-lg border px-3 py-2 text-xs"

@@ -140,8 +140,8 @@
 {:else}
   <div class={CARD_GRID}>
     {#each cards as card (card.id)}
-      {@const locked = card.membersOnly && !card.viewerIsCotisant}
-      {@const claimedCode = claimResults[card.id]?.code}
+      {const locked = $derived(card.membersOnly && !card.viewerIsCotisant)}
+      {const claimedCode = $derived(claimResults[card.id]?.code)}
       <CardTile
         iconUrl={card.iconUrl}
         fallbackIcon={PARTNERSHIP_FALLBACK_ICON}

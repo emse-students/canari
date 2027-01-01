@@ -416,8 +416,8 @@
 
         <div class="space-y-4">
           {#each rows as row (row.key)}
-            {@const latest = row.sessions[0]}
-            {@const browser = sessionBrowserLabel(row)}
+            {const latest = $derived(row.sessions[0])}
+            {const browser = $derived(sessionBrowserLabel(row))}
 
             <!-- `data-device-id`: the rig's hook for the row (purge-devices.mjs); no visible effect, absent
                  on a login-only row, which holds no device. -->

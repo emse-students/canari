@@ -857,7 +857,9 @@
             {/if}
 
             <!-- ID + navigation (a live carries its own id link in its block) -->
-            <div class="mb-3 flex items-center gap-2" class:hidden={report.contentType === 'live'}>
+            <div
+              class={['mb-3 flex items-center gap-2', { hidden: report.contentType === 'live' }]}
+            >
               <Button
                 variant="bare"
                 onclick={() => void copyId(report.contentId)}

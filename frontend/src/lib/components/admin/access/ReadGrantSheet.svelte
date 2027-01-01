@@ -64,7 +64,7 @@
       <p class="text-red-err text-sm" role="alert">{error}</p>
     {/if}
     {#if lastChange}
-      {@const change = lastChange}
+      {const change = $derived(lastChange)}
       <div
         class="border-cn-border flex items-center gap-3 rounded-lg border px-3 py-2"
         data-testid="read-grant-last-change"
@@ -83,8 +83,8 @@
         <legend class="text-text-main mb-1 text-sm font-semibold">{campusLabel(campus)}</legend>
         <div class="grid grid-cols-2 gap-1">
           {#each campusScopes(campus) as scope (scope ?? '*')}
-            {@const key = cellKey(userId, campus, scope)}
-            {@const busy = saving.has(key)}
+            {const key = $derived(cellKey(userId, campus, scope))}
+            {const busy = $derived(saving.has(key))}
             <label
               class="hover:bg-cn-surface-alt flex min-h-11 items-center gap-3 rounded-lg px-2 text-sm {scope ===
               null

@@ -153,7 +153,7 @@
     <div id="reactors-panel" role="tabpanel" aria-labelledby="reactors-tab-{activeKey}">
       <ul>
         {#each rows as row (row.userId + row.key)}
-          {@const name = names.get(row.userId) ?? row.userId}
+          {const name = $derived(names.get(row.userId) ?? row.userId)}
           <li class="flex min-h-14 items-center gap-3 py-1.5">
             <a
               href="/profile/{encodeURIComponent(row.userId)}"

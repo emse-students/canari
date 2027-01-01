@@ -452,7 +452,7 @@
           {/if}
         </span>
         {#if currentType}
-          {@const CurIcon = currentType.Icon}
+          {const CurIcon = $derived(currentType.Icon)}
           <CurIcon size={14} class="text-text-muted shrink-0" />
           <span class="text-text-muted text-2xs hidden shrink-0 font-medium sm:inline">
             {currentType.label()}
@@ -498,7 +498,7 @@
         inputClass="text-base font-semibold sm:text-lg"
       />
       {#if isBlock && currentType}
-        {@const BlockIcon = currentType.Icon}
+        {const BlockIcon = $derived(currentType.Icon)}
         <!-- A block's kind is fixed: said, not offered as a menu. -->
         <span
           class="text-text-muted flex min-h-11 shrink-0 items-center gap-1.5 px-2 text-xs font-medium"
@@ -526,7 +526,7 @@
           class="shrink-0 gap-1.5 text-left text-xs font-medium"
         >
           {#if currentType}
-            {@const CurIcon = currentType.Icon}
+            {const CurIcon = $derived(currentType.Icon)}
             <CurIcon size={15} class="text-text-muted shrink-0" />
             <span class="hidden max-w-32 truncate sm:inline">{currentType.label()}</span>
           {:else}
@@ -561,11 +561,11 @@
     <div
       class="relative mb-3 space-y-3"
       role="group"
-      use:composerDropZone={{
+      {@attach fromAction(composerDropZone, () => ({
         onFiles: (files) => void uploadQuestionImage(files[0]),
         onActiveChange: (v) => (imageDropActive = v),
         disabled: !offersImage || uploadingImage,
-      }}
+      }))}
     >
       {#if imageDropActive}
         <DropOverlay label={m.drop_overlay_image()} />

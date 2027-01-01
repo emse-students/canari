@@ -202,7 +202,7 @@ function armScreenWatch() {
 }
 
 /**
- * Registers a media element - a Svelte action (`use:arbitratePlayback`) or called directly.
+ * Registers a media element - a Svelte action (`{@attach fromAction(arbitratePlayback)}`) or called directly.
  * Unregisters on `destroy`, so nothing outlives its element.
  */
 export function arbitratePlayback(el: HTMLMediaElement, options: PlaybackOptions = {}) {

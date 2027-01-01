@@ -50,7 +50,7 @@
 -->
 <div class="mb-3 space-y-1.5 text-xs" data-moderation-chat-line>
   {#if line}
-    {@const liveId = line.liveId}
+    {const liveId = $derived(line.liveId)}
     <p
       class="flex items-center gap-1.5 font-semibold {verified
         ? 'text-green-600'
@@ -78,7 +78,7 @@
       </Button>
     </div>
     {#if onHide}
-      {@const target = line}
+      {const target = $derived(line)}
       <Button
         variant="secondary"
         size="compact"

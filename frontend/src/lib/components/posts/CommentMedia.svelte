@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import PostMedia from './PostMedia.svelte';
   import { nearViewport } from '$lib/actions/nearViewport';
   import type { PostComment } from '$lib/posts/api';
@@ -47,7 +48,7 @@
       ? 'max-w-24'
       : 'max-w-[20rem]'}"
   style={reserved ? mediaAspectStyle(media.width, media.height) : ''}
-  use:nearViewport={{ onnear: () => (near = true) }}
+  {@attach fromAction(nearViewport, () => ({ onnear: () => (near = true) }))}
 >
   <PostMedia {media} deferred={compact && !near} postInfo={info} />
 </div>

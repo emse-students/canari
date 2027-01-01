@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * The broadcaster's screen as a FULL-SCREEN LAYER over the composer that opened it (WP-L5) - the
    * shape of the in-app camera's `CameraOverlay`, for the same reasons: portalled to `document.body`
@@ -80,9 +81,9 @@
 </script>
 
 <div
-  use:portal
-  use:coversScreen
-  use:swipeBack={{
+  {@attach fromAction(portal)}
+  {@attach fromAction(coversScreen, () => true)}
+  {@attach fromAction(swipeBack, () => ({
     onBack: () => {
       const arm = gestureArm;
       gestureArm = null;
@@ -90,7 +91,7 @@
     },
     onArm: () => (gestureArm = armHistoryOverlayGesture()),
     enabled: narrow,
-  }}
+  }))}
   style:z-index={layer.z}
   class="fixed inset-0 bg-black text-white outline-none"
   role="dialog"

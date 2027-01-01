@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import {
     MENTION_EVERYONE_ROW_ID,
@@ -59,7 +60,7 @@
 {#if shown}
   <ul
     bind:this={listEl}
-    use:portal
+    {@attach fromAction(portal)}
     style:z-index={layer.z}
     data-mention-list
     class="bg-cn-surface fixed overflow-auto rounded-xl border border-black/10 shadow-xl dark:border-white/10"

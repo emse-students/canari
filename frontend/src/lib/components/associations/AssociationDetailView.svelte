@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { resolve } from '$app/paths';
   import { internalPath } from '$lib/utils/internalPath';
@@ -562,7 +563,7 @@
             {#if canManage}
               <a
                 href="{base}/{encodeURIComponent(slug)}/edit"
-                use:guideAnchor={'asso.manage'}
+                {@attach fromAction(guideAnchor, () => 'asso.manage')}
                 class="bg-accent text-on-accent hover:bg-accent-hover inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-sm font-bold transition-colors"
               >
                 <Settings size={16} />

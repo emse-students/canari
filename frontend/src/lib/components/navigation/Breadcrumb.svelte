@@ -32,8 +32,8 @@
   {/if}
   <ol class="text-text-muted flex min-w-0 flex-1 items-center gap-1 text-sm">
     {#each crumbs as crumb, i (i)}
-      {@const last = i === crumbs.length - 1}
-      {@const foldedOnPhone = i >= 1 && i <= folded}
+      {const last = $derived(i === crumbs.length - 1)}
+      {const foldedOnPhone = $derived(i >= 1 && i <= folded)}
       {#if i === 1 && folded > 0}
         <li aria-hidden="true" class="flex shrink-0 items-center gap-1 sm:hidden">
           <ChevronRight size={14} class="shrink-0" />
