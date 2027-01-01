@@ -23,6 +23,9 @@ import { CLIENT_SEND_FIELDS } from '../services/messaging.service';
  * `ackRetry.ts`, `reactionNotify.ts`); no native client calls these routes.
  */
 
+/** The most characters of one identifier (same bound as `push-bodies.dto.ts`). */
+const ID_MAX = 1024;
+
 /** The most characters of one opaque payload: the body parser's limit (`main.ts`, 10 MB). */
 export const OPAQUE_BODY_MAX = 10 * 1024 * 1024;
 
@@ -51,6 +54,14 @@ export class SendMessageBodyDto {
   recipientDevices?: string[];
   @IsOptional()
   messageId?: string;
+  /**
+   * Only a reaction placement: the author whose devices the frame rings. It MUST be declared here: the
+   * global `ValidationPipe({ whitelist: true })` strips an undeclared key before the handler reads it,
+   * and the reaction would then wake nobody.
+   */
+  @IsOptional()
+  @BoundedString(ID_MAX)
+  notifyUserId?: string;
 }
 
 /** The refusal `clientSendRefusal` answers for a field outside the client's set. */
@@ -264,6 +275,7 @@ export class NotifyReactionBodyDto {
   targetSenderId!: string;
   /** Ignored by the server (it never reads a reaction's emoji), still sent by builds up to `1.12.4`. */
   @IsOptional()
+  @BoundedString(20)
   emoji?: string;
   @IsOptional()
   messageId?: string;

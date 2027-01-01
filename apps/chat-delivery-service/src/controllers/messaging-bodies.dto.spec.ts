@@ -37,6 +37,8 @@ describe('messaging request bodies', () => {
       durable: true,
       recipientDevices: ['u2:d2'],
       messageId: 'm1',
+      // Declared on the DTO or the whitelist strips it and a reaction wakes nobody.
+      notifyUserId: 'u2',
     };
     await expect(parseBody(SendMessageBodyDto, body)).resolves.toMatchObject(body);
     const err = await parseBody(SendMessageBodyDto, { ...body, recipients: [] }).catch(

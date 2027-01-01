@@ -967,8 +967,9 @@ impl MlsManager {
                 }
             }
             if padded_now > 0 {
-                // A STATE WRITE, said once per load (and only when it acted: an updated device says
-                // it once, ever): the next save carries the padded configurations.
+                // A STATE WRITE, said once per load in which it acted: the next save carries the padded
+                // configurations. A read-only push load never saves, so it can say this again on the
+                // next load until a foreground save has persisted them.
                 log::info!(
                     "load_or_create: message padding applied to {padded_now} of {} held group(s)",
                     groups.len()
