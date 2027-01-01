@@ -276,12 +276,20 @@
   let cameraOpen = $state(false);
 
   /** A file offered while attachments are locked is refused and said, never ignored. */
-  function refuseFiles(files: File[]) {
-    refuseLockedAttachment(`${files.length} offered file(s)`, appendLog);
+  function refuseOffered(what: string) {
+    refuseLockedAttachment(what, appendLog);
   }
 
   /** Where a picked, dropped or pasted file goes. */
-  const takeFiles = $derived(attachmentsLocked ? refuseFiles : onFilesSelected);
+  const takeFiles = $derived(
+    attachmentsLocked
+      ? (files: File[]) => refuseOffered(`${files.length} offered file(s)`)
+      : onFilesSelected
+  );
+  /** What a drop is told BEFORE it is read further, so a locked composer fetches nothing. */
+  const refuseDrop = $derived(
+    attachmentsLocked ? () => refuseOffered('a dropped attachment') : undefined
+  );
 
   /** A photo taken with the in-app camera: sent exactly like one picked from the library. */
   function onCameraCapture(file: File) {
@@ -1280,6 +1288,7 @@
       class="chat-composer-panel {isDragOver ? 'is-dragover' : ''}"
       use:composerDropZone={{
         onFiles: takeFiles,
+        refuseFiles: refuseDrop,
         onActiveChange: (v) => (isDragOver = v),
         disabled: isMobileViewport,
       }}
@@ -1506,6 +1515,7 @@
           }}
           onkeydown={handleComposerKeydown}
           onmedia={takeFiles}
+          refuseMedia={refuseDrop}
         />
 
         <!-- Emoji picker button - desktop only: a phone keyboard already has its own emoji panel,

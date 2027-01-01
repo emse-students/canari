@@ -8,7 +8,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import ChatComposer from './ChatComposer.svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 import { m } from '$lib/paraglide/messages';
-import { dismissToast, toastStore } from '$lib/stores/toast.svelte';
+import { dismissToast, showToast, toastStore } from '$lib/stores/toast.svelte';
 import { dispatchKeyboardMedia } from '$lib/utils/keyboardMedia';
 
 // The phone apps' "+" exists only on glass chrome; off, the composer is the website's.
@@ -109,6 +109,29 @@ describe('a file offered to a locked composer', () => {
     const { target, onFilesSelected } = mountComposer(true);
     carry(editorOf(target), 'drop');
     expectRefused(onFilesSelected);
+  });
+
+  it('dragged as a web image address onto the editor is refused without any request', () => {
+    const { target, onFilesSelected } = mountComposer(true);
+    const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response());
+    // One of Canari's own hosts, which an unlocked composer WOULD fetch.
+    const address = `${location.origin}/cat.png`;
+    const event = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', {
+      value: {
+        ...transfer(),
+        files: [],
+        types: ['text/uri-list'],
+        getData: (type: string) => (type === 'text/uri-list' ? address : ''),
+      },
+    });
+    const before = showToast('marker', 'info')!;
+    editorOf(target).dispatchEvent(event);
+    flushSync();
+
+    expect(fetched).not.toHaveBeenCalled();
+    expectRefused(onFilesSelected);
+    expect(toastStore.current?.id, 'more than one toast').toBe(before + 1);
   });
 
   it('dropped on the composer panel is refused and said', () => {

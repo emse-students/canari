@@ -65,6 +65,8 @@
      * not attached anywhere, which is the honest outcome for a composer that has no attachments.
      */
     onmedia?: (files: File[]) => void;
+    /** Set while attachments are locked: a drop offering one is refused before it is read further. */
+    refuseMedia?: () => void;
     onfocus?: () => void;
     onblur?: () => void;
   }
@@ -87,6 +89,7 @@
     onkeydown,
     onpaste,
     onmedia,
+    refuseMedia,
     onfocus,
     onblur,
   }: Props = $props();
@@ -534,7 +537,11 @@
   function handleEditorDrop(event: DragEvent) {
     event.preventDefault();
     event.stopPropagation();
-    handleComposerDrop(event.dataTransfer, { onFiles: onmedia, onText: insertPlainTextAtCursor });
+    handleComposerDrop(event.dataTransfer, {
+      onFiles: onmedia,
+      onText: insertPlainTextAtCursor,
+      refuseFiles: refuseMedia,
+    });
   }
 
   /**
