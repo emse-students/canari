@@ -299,6 +299,27 @@ maybe('the sealed nickname writer against PostgreSQL', () => {
     ).toBe('current');
   });
 
+  it('refuses a record sealed against a revision the row has not reached, at the PUT and the confirm', async () => {
+    // MUTATION: dropping either check stores or promotes a record a later clear would move up to.
+    const ahead = body(otherMember, { counter: 2, basedOnPlainRev: 2 });
+    expect(await outcome(writer.put(WS, 'moderator', ahead))).toEqual({
+      status: 409,
+      code: 'sealed_nickname_plain_moved',
+    });
+    warned(1);
+    const ok = body(otherMember, { counter: 2, basedOnPlainRev: 1 });
+    await writer.put(WS, 'moderator', ok);
+    await q(`UPDATE sealed_nickname_records SET "basedOnPlainRev" = 2 WHERE "sessionId" = $1`, [
+      ok.sessionId,
+    ]);
+    expect(
+      await outcome(
+        writer.confirm(WS, 'moderator', { memberId: otherMember, sessionId: ok.sessionId })
+      )
+    ).toEqual({ status: 409, code: 'sealed_nickname_plain_moved' });
+    warned(1);
+  });
+
   it('re-checks the grant at the confirm', async () => {
     const b = body(otherMember, { counter: 2, basedOnPlainRev: 1 });
     await writer.put(WS, 'moderator', b);

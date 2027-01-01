@@ -11,7 +11,13 @@ import { openStateRecord } from './stateRecord';
 import { stateChannelIdOf, type StateScope } from './stateScope';
 import { notedStateCounter } from './stateSeedNotes';
 import { pendingStateIntents, stateIntentOf } from './stateIntentJournal';
-import { saveWantedNickname, wantedNicknamesOf } from './wantedNicknames';
+import {
+  forgetWantedNicknamesOf,
+  resealWantedNicknames,
+  saveWantedNickname,
+  wantedNicknamesOf,
+} from './wantedNicknames';
+import { holdStorageForKeyChange, gateStorage } from '$lib/db/deviceKeyGate';
 import { ChannelApiError } from '$lib/services/ChannelService';
 import { ACCOUNT_KEY } from '../accountLocalKeys';
 import {
@@ -400,26 +406,89 @@ describe('a wanted nickname is kept until a record or an intent carries it (N4 p
   });
 
   it('a handed-over write, which the leader runs as its own, settles the shared entry', async () => {
-    await saveWantedNickname('carol', DEVICE_KEY, wanted);
+    await saveWantedNickname('carol', () => DEVICE_KEY, wanted);
     await writeStateRecord({ ...request, expectedUserId: 'carol' }, deps());
     expect(wantedNicknamesOf('carol')).toEqual([]);
   });
 
   it('keeps the highest revision: a late older answer never replaces a newer one', async () => {
-    await saveWantedNickname('carol', DEVICE_KEY, newer);
-    await saveWantedNickname('carol', DEVICE_KEY, wanted);
+    await saveWantedNickname('carol', () => DEVICE_KEY, newer);
+    await saveWantedNickname('carol', () => DEVICE_KEY, wanted);
     await resumeStateWrites(deps());
     expect(await openedText(putBodies[0])).toEqual({ kind: 'nickname', nickname: 'Amiral' });
   });
 
-  it('rests sealed, and one the device key no longer opens is dropped, never sealed', async () => {
-    await saveWantedNickname('carol', DEVICE_KEY, wanted);
+  const NEW_KEY = btoa('n'.repeat(32));
+  const underNewKey = () => ({ ...deps(), deviceKey: () => NEW_KEY });
+
+  it('rests sealed, and a PIN change re-seals it so the next resume still seals it', async () => {
+    await saveWantedNickname('carol', () => DEVICE_KEY, wanted);
     expect(localStorage.getItem(ACCOUNT_KEY.stateWantedNicknames('carol'))).not.toContain(
       'Capitaine'
     );
-    await resumeStateWrites({ ...deps(), deviceKey: () => btoa('z'.repeat(32)) });
-    expect(putBodies).toHaveLength(0);
+    // MUTATION: leaving the entry under the old key drops it at the resume below.
+    await resealWantedNicknames('carol', DEVICE_KEY, NEW_KEY, () => {});
+    // A change resumed after an interruption finds it already moved, and leaves it.
+    await resealWantedNicknames('carol', DEVICE_KEY, NEW_KEY, () => {});
+    await resumeStateWrites(underNewKey());
+    expect(await openedText(putBodies[0])).toEqual({ kind: 'nickname', nickname: 'Capitaine' });
+  });
+
+  it('an edit made DURING a PIN change waits at the gate and is sealed under the new key', async () => {
+    // Keys of its own: the gate remembers a retired key for the life of the page.
+    const [before, after] = [btoa('a'.repeat(32)), btoa('b'.repeat(32))];
+    const store = gateStorage({} as never, 'carol');
+    let release!: () => void;
+    const change = holdStorageForKeyChange(
+      store,
+      before,
+      after,
+      () => new Promise<void>((resolve) => (release = resolve))
+    );
+    // The session still holds the OLD key while the change runs.
+    const save = saveWantedNickname('carol', () => before, wanted);
+    await Promise.resolve();
     expect(wantedNicknamesOf('carol')).toEqual([]);
+    release();
+    await Promise.all([change, save]);
+    // MUTATION: sealing outside the gate rests it under the retired key, and it is dropped here.
+    await resumeStateWrites({ ...deps(), deviceKey: () => after });
+    expect(putBodies).toHaveLength(1);
+  });
+
+  it('one entry that cannot be read is dropped and never stops the others', async () => {
+    const otherWanted = { ...wanted, memberId: OTHER_MEMBER };
+    await saveWantedNickname('carol', () => btoa('z'.repeat(32)), wanted);
+    await saveWantedNickname('carol', () => DEVICE_KEY, otherWanted);
+    await resumeStateWrites(deps());
+    expect(putBodies.map((b) => b.memberId)).toEqual([OTHER_MEMBER]);
+    expect(wantedNicknamesOf('carol')).toEqual([]);
+  });
+
+  it('is kept when the device key cannot be read: that is not the entry being bad', async () => {
+    await saveWantedNickname('carol', () => DEVICE_KEY, wanted);
+    await resumeStateWrites({
+      ...deps(),
+      deviceKey: () => {
+        throw new Error('no session');
+      },
+    });
+    expect(wantedNicknamesOf('carol')).toHaveLength(1);
+  });
+
+  it('a community leaving forgets its entries however its id is cased', async () => {
+    await saveWantedNickname('carol', () => DEVICE_KEY, {
+      ...wanted,
+      workspaceId: WS.toUpperCase(),
+    });
+    await forgetWantedNicknamesOf('carol', WS.toUpperCase());
+    expect(wantedNicknamesOf('carol')).toEqual([]);
+  });
+
+  it('is kept on a 401: the session is to renew, the write was not refused', async () => {
+    const expired = new ChannelApiError(401, null, 'no');
+    expect(await writeWantedNickname(wanted, failingView(expired))).toBe('retry-later');
+    expect(wantedNicknamesOf('carol')).toHaveLength(1);
   });
 
   it('is dropped when the server refuses to answer for the community (a 4xx)', async () => {

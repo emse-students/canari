@@ -449,7 +449,7 @@ async function writeSerialized(
     }
     const first = await writeOne(request, d, 0);
     if (!isTombstoneStale(first)) {
-      settleWantedNickname(d.userId, request, first);
+      await settleWantedNickname(d.userId, request, first);
       return first;
     }
     // A TOMBSTONE'S COUNTER FLOOR: a record erased with its minter keeps a counter no row shows, so
@@ -466,16 +466,20 @@ async function writeSerialized(
     // A nickname the server REFUSES to answer about (a 4xx) is not one a later event can write.
     outcome = request.scope.kind === 'nickname' && isRefusal(e) ? 'refused' : 'retry-later';
   }
-  if (d) settleWantedNickname(d.userId, request, outcome);
+  if (d) await settleWantedNickname(d.userId, request, outcome);
   return outcome;
 }
 
-/** A 4xx that a retry cannot change (a timeout and a throttle are not one). */
+/**
+ * A 4xx that a retry cannot change. A timeout and a throttle are not one, and neither is a 401: the
+ * session is to be renewed, which says nothing about the write.
+ */
 function isRefusal(e: unknown): boolean {
   return (
     e instanceof ChannelApiError &&
     e.status >= 400 &&
     e.status < 500 &&
+    e.status !== 401 &&
     e.status !== 408 &&
     e.status !== 429
   );
@@ -496,11 +500,11 @@ const NICKNAME_SETTLED: ReadonlySet<StateWriteOutcome> = new Set<StateWriteOutco
  * journaled intent carries its revision: an intent that does owns it, and sealing again would double
  * it.
  */
-function settleWantedNickname(
+async function settleWantedNickname(
   userId: string,
   request: StateWriteRequest,
   outcome: StateWriteOutcome
-): void {
+): Promise<void> {
   if (request.scope.kind !== 'nickname') return;
   const { memberId } = request.scope;
   let upToRev = request.basedOnPlainRev;
@@ -514,7 +518,7 @@ function settleWantedNickname(
     }
     upToRev = intent.basedOnPlainRev;
   }
-  dropWantedNickname(userId, request.workspaceId, memberId, upToRev);
+  await dropWantedNickname(userId, request.workspaceId, memberId, upToRev);
 }
 
 /**
@@ -528,7 +532,9 @@ export async function writeWantedNickname(
   let d: StateWriterDeps;
   try {
     d = deps ?? defaultStateWriterDeps();
-    await saveWantedNickname(d.userId, d.deviceKey(), wanted);
+    // One spelling for the stored entry, the request and the journal that is matched against it.
+    wanted = { ...wanted, workspaceId: wanted.workspaceId.toLowerCase() };
+    await saveWantedNickname(d.userId, d.deviceKey, wanted);
   } catch (e) {
     console.error(`[STATE] a nickname record could not be asked for: ${String(e)}`);
     return 'retry-later';
@@ -554,12 +560,12 @@ async function sealWantedNicknames(d: StateWriterDeps): Promise<void> {
     const stateChannelId = stateChannelIdOf(scope);
     await serialize(recordKey(workspaceId, scope), async () => {
       // Read INSIDE the section: a gesture's write that ran before this one may have settled it.
-      const wanted = await openWantedNickname(d.userId, d.deviceKey(), workspaceId, memberId);
+      const wanted = await openWantedNickname(d.userId, d.deviceKey, workspaceId, memberId);
       if (!wanted) return;
       const intent = stateIntentOf(d.userId, workspaceId, stateChannelId);
       if (intent) {
         if (intent.basedOnPlainRev >= wanted.plainRev) {
-          dropWantedNickname(d.userId, workspaceId, memberId, intent.basedOnPlainRev);
+          await dropWantedNickname(d.userId, workspaceId, memberId, intent.basedOnPlainRev);
         } else {
           console.debug(
             `[STATE] the nickname of member ${memberId.slice(0, 8)} waits for an earlier write`
@@ -568,7 +574,12 @@ async function sealWantedNicknames(d: StateWriterDeps): Promise<void> {
         return;
       }
       await writeSerialized(nicknameRequest(wanted, d.userId), d);
-    });
+    }).catch((e) =>
+      // One member's failure never stops the others of this pass.
+      console.error(
+        `[STATE] the wanted nickname of member ${memberId.slice(0, 8)} was not sealed: ${String(e)}`
+      )
+    );
   }
 }
 
@@ -875,30 +886,19 @@ async function resumeIntent(
       if (code === codes.plainMoved) {
         return await end('lost', 'the plaintext moved under the write');
       }
-      if (
-        e instanceof ChannelApiError &&
-        e.status >= 400 &&
-        e.status < 500 &&
-        e.status !== 408 &&
-        e.status !== 429
-      ) {
+      if (isRefusal(e)) {
         return await end(
           'refused',
-          `the server refused the confirm (${e.status} ${code ?? 'no code'})`
+          `the server refused the confirm (${(e as ChannelApiError).status} ${code ?? 'no code'})`
         );
       }
       throw e;
     }
     return await finalize(deps, workspaceId, stateChannelId, intent, 'confirmed');
   } catch (e) {
-    if (
-      e instanceof ChannelApiError &&
-      e.status >= 400 &&
-      e.status < 500 &&
-      e.status !== 408 &&
-      e.status !== 429
-    ) {
-      return end('refused', `the server refused the write (${e.status} ${e.code ?? 'no code'})`);
+    if (isRefusal(e)) {
+      const { status, code } = e as ChannelApiError;
+      return end('refused', `the server refused the write (${status} ${code ?? 'no code'})`);
     }
     // A failure that is not a refusal (a network error, a 503, a distribution that cannot happen): kept
     // for a retry, UNLESS the server says writing is off, in which case no retry can ever succeed and

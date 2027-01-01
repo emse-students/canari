@@ -7,8 +7,13 @@
  * The nickname rests SEALED under the device key (the journal it sits beside holds ciphertext only);
  * the community, the member row id and the plaintext revision are clear. One entry per member: the
  * answer with the highest revision wins.
+ *
+ * A DEVICE KEY CHANGE RE-SEALS IT ({@link resealWantedNicknames}, from `performPinChange`), and every
+ * seal and open takes the device-key gate, so none runs under a key that is being retired. Every
+ * read-modify-write of the stored map is ordered across tabs by a Web Lock.
  */
 
+import { liveDeviceKey, withDeviceKeyHeld } from '$lib/db/deviceKeyGate';
 import { openSealedBytes, sealBytes } from '$lib/encryption';
 import { fromBase64, toBase64 } from '$lib/utils/hex';
 import { ACCOUNT_KEY } from '../accountLocalKeys';
@@ -72,37 +77,107 @@ function writeAll(userId: string, all: Wanted): boolean {
   }
 }
 
+/** Ids are UUIDs the server writes in lower case; one spelling for every read, write and sweep. */
+const norm = (id: string): string => id.toLowerCase();
+
+/**
+ * Runs a read-modify-write of the account's map with no other tab's inside it. Without Web Locks
+ * (WebKitGTK, tests) there is one realm, and `fn` runs at once: `localStorage` is synchronous.
+ */
+function locked<T>(userId: string, fn: () => T): Promise<T> {
+  const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+  if (!locks || typeof locks.request !== 'function') return Promise.resolve(fn());
+  return locks.request(ACCOUNT_KEY.stateWantedNicknames(userId), async () => fn()) as Promise<T>;
+}
+
+async function seal(nickname: string | null, deviceKey: string) {
+  const sealed = await sealBytes(
+    new TextEncoder().encode(JSON.stringify({ n: nickname })),
+    deviceKey
+  );
+  return { iv: toBase64(sealed.iv), cipherText: toBase64(sealed.cipherText) };
+}
+
 /**
  * Keeps a member's wanted nickname. An entry of a HIGHER revision stays: a late answer never replaces
  * a newer one. Never rejects.
  */
 export async function saveWantedNickname(
   userId: string,
-  deviceKey: string,
+  deviceKey: () => string,
   wanted: WantedNickname
 ): Promise<void> {
-  const short = wanted.memberId.slice(0, 8);
+  const workspaceId = norm(wanted.workspaceId);
+  const memberId = norm(wanted.memberId);
+  const short = memberId.slice(0, 8);
   console.debug(`[STATE] keeping the wanted nickname of member ${short}`);
   try {
-    const sealed = await sealBytes(
-      new TextEncoder().encode(JSON.stringify({ n: wanted.nickname })),
-      deviceKey
-    );
-    // Read AFTER the seal: nothing awaits between this read and the write.
-    const all = readAll(userId);
-    const held = all[wanted.workspaceId]?.[wanted.memberId];
-    if (held && held.plainRev > wanted.plainRev) {
-      console.info(`[STATE] a newer nickname of member ${short} is already wanted, kept`);
-      return;
-    }
-    (all[wanted.workspaceId] ??= {})[wanted.memberId] = {
-      plainRev: wanted.plainRev,
-      iv: toBase64(sealed.iv),
-      cipherText: toBase64(sealed.cipherText),
-    };
-    writeAll(userId, all);
+    // INSIDE THE GATE, so a key change in flight is waited for and the key read is the one the
+    // device is under: an entry sealed with the retiring key would never open again.
+    await withDeviceKeyHeld(userId, async () => {
+      const sealed = await seal(wanted.nickname, liveDeviceKey(deviceKey()));
+      await locked(userId, () => {
+        const all = readAll(userId);
+        const held = all[workspaceId]?.[memberId];
+        if (held && held.plainRev > wanted.plainRev) {
+          console.info(`[STATE] a newer nickname of member ${short} is already wanted, kept`);
+          return;
+        }
+        (all[workspaceId] ??= {})[memberId] = { plainRev: wanted.plainRev, ...sealed };
+        writeAll(userId, all);
+      });
+    });
   } catch (error) {
     console.error(`[STATE] the wanted nickname of member ${short} was not kept: ${String(error)}`);
+  }
+}
+
+/**
+ * Moves every wanted entry to a new device key (`performPinChange`, which holds the gate: this must
+ * not take it). An entry already under the new key is left, as a resumed change finds it; one that
+ * opens under neither is left and said. One entry's failure never stops the others.
+ */
+export async function resealWantedNicknames(
+  userId: string,
+  oldDeviceKeyB64: string,
+  newDeviceKeyB64: string,
+  log: (msg: string) => void
+): Promise<void> {
+  let moved = 0;
+  let left = 0;
+  for (const [workspaceId, byMember] of Object.entries(readAll(userId))) {
+    for (const [memberId, held] of Object.entries(byMember)) {
+      try {
+        const iv = fromBase64(held.iv);
+        const cipherText = fromBase64(held.cipherText);
+        const plain = await openSealedBytes(cipherText, iv, oldDeviceKeyB64);
+        if (!plain) {
+          if (!(await openSealedBytes(cipherText, iv, newDeviceKeyB64))) left++;
+          continue;
+        }
+        const sealed = await sealBytes(plain, newDeviceKeyB64);
+        await locked(userId, () => {
+          const all = readAll(userId);
+          const current = all[workspaceId]?.[memberId];
+          // Only the entry that was read: a newer one was sealed by the gate, under the live key.
+          if (current?.cipherText !== held.cipherText) return;
+          all[workspaceId][memberId] = {
+            plainRev: held.plainRev,
+            iv: toBase64(sealed.iv),
+            cipherText: toBase64(sealed.cipherText),
+          };
+          if (writeAll(userId, all)) moved++;
+        });
+      } catch (error) {
+        left++;
+        log(
+          `[DEVICEKEY_CHANGE] ERROR: a wanted nickname of member ${memberId.slice(0, 8)} was not re-sealed: ${String(error)}`
+        );
+      }
+    }
+  }
+  if (moved + left > 0) {
+    log(`[DEVICEKEY_CHANGE] Wanted nicknames re-sealed: ${moved}, left as they were: ${left}`);
   }
 }
 
@@ -120,46 +195,76 @@ export function wantedNicknamesOf(
 }
 
 /**
- * Opens a member's wanted entry. An entry that does not open (the device key changed since) can never
- * be sealed: it is dropped and said, and the plaintext stays the authority.
+ * Opens a member's wanted entry, under the gate. An entry that cannot be read (it does not open under
+ * the device's key, or is not what this module writes) can never be sealed: it is dropped and
+ * accused, and the plaintext stays the authority. A failure that is not the entry's (no key, a
+ * refused gate) keeps it. Never rejects.
  */
 export async function openWantedNickname(
   userId: string,
-  deviceKey: string,
+  deviceKey: () => string,
   workspaceId: string,
   memberId: string
 ): Promise<WantedNickname | null> {
-  const held = readAll(userId)[workspaceId]?.[memberId];
+  const [workspace, member] = [norm(workspaceId), norm(memberId)];
+  const short = member.slice(0, 8);
+  const held = readAll(userId)[workspace]?.[member];
   if (!held) return null;
-  const bytes = await openSealedBytes(fromBase64(held.cipherText), fromBase64(held.iv), deviceKey);
-  if (!bytes) {
-    console.warn(
-      `[STATE] the wanted nickname of member ${memberId.slice(0, 8)} does not open under this device key: dropped`
+  try {
+    return await withDeviceKeyHeld(userId, async () => {
+      const key = liveDeviceKey(deviceKey());
+      let nickname: string | null;
+      try {
+        const iv = fromBase64(held.iv);
+        const bytes = await openSealedBytes(fromBase64(held.cipherText), iv, key);
+        if (!bytes) throw new Error('it does not open under this device key');
+        const { n } = JSON.parse(new TextDecoder().decode(bytes)) as { n?: unknown };
+        if (n !== null && typeof n !== 'string') throw new Error('it holds no nickname');
+        nickname = n;
+      } catch (error) {
+        console.error(
+          `[STATE] ACCUSATION: the wanted nickname of member ${short} is dropped: ${String(error)}`
+        );
+        await dropWantedNickname(userId, workspace, member, held.plainRev);
+        return null;
+      }
+      return { workspaceId: workspace, memberId: member, nickname, plainRev: held.plainRev };
+    });
+  } catch (error) {
+    console.error(
+      `[STATE] the wanted nickname of member ${short} could not be opened now, kept: ${String(error)}`
     );
-    dropWantedNickname(userId, workspaceId, memberId, held.plainRev);
     return null;
   }
-  const { n } = JSON.parse(new TextDecoder().decode(bytes)) as { n: string | null };
-  return { workspaceId, memberId, nickname: n, plainRev: held.plainRev };
 }
 
-/** Drops a member's wanted entry unless it is newer than `upToRev`. */
+/** Drops a member's wanted entry unless it is newer than `upToRev` (read again under the lock). */
 export function dropWantedNickname(
   userId: string,
   workspaceId: string,
   memberId: string,
   upToRev: number
-): void {
-  const all = readAll(userId);
-  const held = all[workspaceId]?.[memberId];
-  if (!held || held.plainRev > upToRev) return;
-  delete all[workspaceId][memberId];
-  if (Object.keys(all[workspaceId]).length === 0) delete all[workspaceId];
-  console.debug(`[STATE] the wanted nickname of member ${memberId.slice(0, 8)} is settled`);
-  writeAll(userId, all);
+): Promise<void> {
+  const [workspace, member] = [norm(workspaceId), norm(memberId)];
+  return locked(userId, () => {
+    const all = readAll(userId);
+    const held = all[workspace]?.[member];
+    if (!held || held.plainRev > upToRev) return;
+    delete all[workspace][member];
+    if (Object.keys(all[workspace]).length === 0) delete all[workspace];
+    console.debug(`[STATE] the wanted nickname of member ${member.slice(0, 8)} is settled`);
+    writeAll(userId, all);
+  });
 }
 
 /** Drops every wanted entry of a community (it left this device). */
-export function forgetWantedNicknamesOf(userId: string, workspaceId: string): void {
-  forgetWorkspaceRecord(userId, workspaceId, readAll, (id, records) => void writeAll(id, records));
+export function forgetWantedNicknamesOf(userId: string, workspaceId: string): Promise<void> {
+  return locked(userId, () =>
+    forgetWorkspaceRecord(
+      userId,
+      norm(workspaceId),
+      readAll,
+      (id, records) => void writeAll(id, records)
+    )
+  );
 }

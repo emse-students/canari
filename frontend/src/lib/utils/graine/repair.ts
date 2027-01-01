@@ -2114,7 +2114,11 @@ export function forgetWorkspaceRepairState(
     forgetPagedHistoryAnswer(userId, workspaceId);
     forgetStateSeedNotes(userId, workspaceId);
     forgetStateIntents(userId, workspaceId);
-    forgetWantedNicknamesOf(userId, workspaceId);
+    void forgetWantedNicknamesOf(userId, workspaceId).catch((e) =>
+      console.error(
+        `[GRAINE] the wanted nicknames of a left community were not dropped: ${String(e)}`
+      )
+    );
   } else {
     // Left in place: it names this community's key group and epoch, which a re-join replaces, so it
     // answers nothing then - but a leave with no runtime is worth naming.

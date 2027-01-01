@@ -728,6 +728,10 @@ maybe('community nicknames against PostgreSQL (migration 149)', () => {
     await refused();
     await seal(false, rev - 1);
     await refused();
+    // Nor does one AHEAD of the row: laid there, a later clear would move the revision up to it and
+    // bring the cleared nickname back. MUTATION: `>=` in `nicknameStandsSql` accepts it.
+    await seal(false, rev + 2);
+    await refused();
     // A current record that names them at the row's revision: the version stands.
     // MUTATION: `m.nickname IS NOT NULL` alone refuses it with a 404.
     await seal(false, rev);

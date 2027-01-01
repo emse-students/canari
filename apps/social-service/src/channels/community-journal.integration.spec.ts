@@ -252,6 +252,39 @@ maybe('the community moderation journal against PostgreSQL (migration 257)', () 
     });
   });
 
+  it('journals a clear of a nickname held by a sealed record alone, never by one ahead of the row', async () => {
+    const plaintextGone = async () => {
+      await nicknames.set(WS, MOD, ALICE, 'Capitaine');
+      const [[member]] = await q(
+        `UPDATE channel_members SET nickname = NULL WHERE "workspaceId" = $1 AND "userId" = $2
+          RETURNING id, "nicknameRev"`,
+        [WS, ALICE]
+      );
+      return member as { id: string; nicknameRev: string };
+    };
+    const seal = (memberId: string, rev: number) =>
+      q(
+        `INSERT INTO sealed_nickname_records ("workspaceId", "memberId", "counter", "sessionId",
+           "minterUserId", "basedOnPlainRev", "isReset", "nonce", "ciphertext", "signature")
+         VALUES ($1, $2, 1, 's', $3, $4, false, '\\x00', '\\x00', '\\x00')
+         ON CONFLICT ("memberId", "status") DO UPDATE SET "basedOnPlainRev" = $4`,
+        [WS, memberId, MOD, rev]
+      );
+    // A record ahead of the row holds nothing: no act to journal.
+    let member = await plaintextGone();
+    await seal(member.id, Number(member.nicknameRev) + 1);
+    await nicknames.set(WS, MOD, ALICE, '');
+    expect(await rows()).toEqual([]);
+    // One at the row's revision does: the `FOR UPDATE OF m` read with its EXISTS runs for real.
+    member = await plaintextGone();
+    await seal(member.id, Number(member.nicknameRev));
+    await nicknames.set(WS, MOD, ALICE, '');
+    expect(await rows()).toEqual([
+      expect.objectContaining({ act: 'nickname_cleared', targetId: ALICE }),
+    ]);
+    await q(`DELETE FROM sealed_nickname_records`);
+  });
+
   it("a community's journal is read by its CURRENT moderators only, and by none of another community", async () => {
     const sent = await send(ALICE);
     await channels.deleteChannelMessage(SALON, sent.id, MOD);
