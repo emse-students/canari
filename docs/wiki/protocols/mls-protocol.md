@@ -5,6 +5,7 @@ Canari implements end-to-end encryption using **MLS (Messaging Layer Security, R
 **Living docs** (do not archive, actively updated):
 - [`mls-desync-prevention.md`](mls-desync-prevention.md) - desync root causes and countermeasures
 - [`mls-recovery-ladder.md`](mls-recovery-ladder.md) - step-by-step recovery ladder (rung-1 commit replay → rung-2 external join → welcome_request fallback)
+- [`mls-post-quantum-migration-plan.md`](mls-post-quantum-migration-plan.md) - plan (not built) for a hybrid post-quantum ciphersuite
 
 ## Key properties
 
