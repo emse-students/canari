@@ -93,6 +93,7 @@ maybe('CanaQuiz pin and brainstorm against PostgreSQL (migration 270)', () => {
       '215_canaquiz_player_removed_character.sql',
       '216_canaquiz_moderation.sql',
       '270_canaquiz_brainstorm.sql',
+      '275_canaquiz_record_answer.sql',
     ]) {
       const sql = readFileSync(join(__dirname, '..', 'migrations', file), 'utf8');
       await ds.query(sql);

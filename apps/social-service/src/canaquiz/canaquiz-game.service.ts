@@ -56,6 +56,7 @@ import {
   type RevealView,
 } from './canaquiz-game-view';
 import { validateCharacter } from './canaquiz-character';
+import { AnswerWindowCache } from './canaquiz-answer-window';
 import { GuestJoinBounds } from './canaquiz-guest-bounds';
 import { CanaquizDirectory } from './canaquiz-directory';
 import { CanaquizClock, CanaquizEvents, type CanaquizGameEvent } from './canaquiz-events';
@@ -208,6 +209,19 @@ export async function lockAnswersExclusive(m: EntityManager, gameId: string): Pr
   await m.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [fenceKey(gameId)]);
 }
 
+/** What a judged answer earns at `elapsedMs` after the question opened (0 unless right and scored). */
+function pointsOf(
+  q: { kind: string; points: number; timeLimitSec: number | null },
+  judged: { correct: boolean | null; accuracy?: number },
+  elapsedMs: number
+): number {
+  if (judged.correct !== true || !isScoredKind(q.kind)) return 0;
+  const limitMs = (q.timeLimitSec ?? 0) * 1000;
+  return judged.accuracy === undefined
+    ? scoreAnswer(q.points, elapsedMs, limitMs)
+    : scoreSlider(q.points, judged.accuracy, elapsedMs, limitMs);
+}
+
 /** The player row an actor is in a game, or null. */
 function playerOf(m: EntityManager, gameId: string, who: GameActor): Promise<QuizPlayer | null> {
   return m.getRepository(QuizPlayer).findOne({
@@ -261,6 +275,8 @@ export class CanaquizGameService {
   private readonly failedJoins = new Map<string, number[]>();
   /** Abuse bounds on successful guest joins (see GuestJoinBounds). */
   private readonly guestBounds: GuestJoinBounds;
+  /** The open question of each live game, so a room's answers cost one game read (see the cache). */
+  private readonly answerWindows: AnswerWindowCache;
 
   constructor(
     @InjectRepository(Quiz) private readonly quizRepo: Repository<Quiz>,
@@ -273,6 +289,18 @@ export class CanaquizGameService {
     private readonly directory: CanaquizDirectory
   ) {
     this.guestBounds = new GuestJoinBounds(() => this.clock.now());
+    this.answerWindows = new AnswerWindowCache((id) =>
+      this.gameRepo.findOne({
+        where: { id },
+        select: {
+          id: true,
+          status: true,
+          currentIndex: true,
+          questionOpenedAt: true,
+          questions: true,
+        },
+      })
+    );
   }
 
   private readonly mayActFor: MayAct = (userId, associationId, flag, opts) =>
@@ -836,6 +864,11 @@ export class CanaquizGameService {
     raw: unknown
   ): Promise<{ accepted: true; duplicate: boolean }> {
     this.logger.debug(`[CANAQUIZ] answer game=${gameId.slice(0, 8)} by ${actorLabel(who)}`);
+    const fast = await this.answerInOneCall(gameId, who, questionIndex, raw);
+    if (fast) {
+      if (!fast.duplicate) this.publish([{ type: 'answer.received', gameId }]);
+      return fast;
+    }
     await this.settle(gameId);
     const outcome = await this.dataSource.transaction(async (m) => {
       // THE FENCE, not a row lock: a shared advisory lock on the game, held to COMMIT. A closer
@@ -894,13 +927,7 @@ export class CanaquizGameService {
       }
       const openedAt = game.questionOpenedAt as Date;
       const elapsedMs = Math.max(0, now.getTime() - openedAt.getTime());
-      const limitMs = (q.timeLimitSec ?? 0) * 1000;
-      const points =
-        judged.correct === true && isScoredKind(q.kind)
-          ? judged.accuracy === undefined
-            ? scoreAnswer(q.points, elapsedMs, limitMs)
-            : scoreSlider(q.points, judged.accuracy, elapsedMs, limitMs)
-          : 0;
+      const points = pointsOf(q, judged, elapsedMs);
       const result = await m
         .getRepository(QuizAnswer)
         .createQueryBuilder()
@@ -929,6 +956,64 @@ export class CanaquizGameService {
     // After the commit, like every event: the host's counter moves on a stored answer only.
     if (!outcome.duplicate) this.publish([{ type: 'answer.received', gameId }]);
     return outcome;
+  }
+
+  /**
+   * THE HOT PATH of an answer: one round trip, one pooled connection held for it. Judges the answer in
+   * memory from the cached window of the question, then `canaquiz_record_answer` (migration 275) takes
+   * the shared fence, checks the player and the open window and inserts, in one statement. Returns
+   * null whenever the full path must decide: a kind it does not carry (slide, brainstorm), an answer
+   * that does not fit (the full path answers 400 or "duplicate"), or a refusal from the database (no
+   * player, not the open question, closed). That is not a fallback for a failure: those are the
+   * refusals, and only the full path reads the game to say which one and to close an expired question.
+   * A database error is NOT caught here: it is the answer's error.
+   */
+  private async answerInOneCall(
+    gameId: string,
+    who: GameActor,
+    questionIndex: unknown,
+    raw: unknown
+  ): Promise<{ accepted: true; duplicate: boolean } | null> {
+    if (typeof questionIndex !== 'number' || !Number.isInteger(questionIndex)) return null;
+    const window = await this.answerWindows.of(gameId, questionIndex);
+    const q = window?.questions[questionIndex];
+    if (!window || !q || q.kind === 'slide' || q.kind === 'brainstorm') return null;
+    const judged = judgeAnswer(q, raw);
+    if (!judged) return null;
+    const now = this.now();
+    const elapsedMs = Math.max(0, now.getTime() - window.openedAt.getTime());
+    const points = pointsOf(q, judged, elapsedMs);
+    const rows: { r: string }[] = await this.dataSource.query(
+      `SELECT canaquiz_record_answer($1::text, $2::uuid, $3::uuid, $4::text, $5::int, $6::timestamptz,
+                                     $7::timestamptz, $8::jsonb, $9::boolean, $10::int, $11::int) AS r`,
+      [
+        fenceKey(gameId),
+        gameId,
+        typeof who === 'string' ? null : who.guestPlayerId,
+        typeof who === 'string' ? who : null,
+        questionIndex,
+        window.openedAt,
+        now,
+        JSON.stringify(judged.answer),
+        judged.correct,
+        points,
+        elapsedMs,
+      ]
+    );
+    const result = rows[0]?.r;
+    if (result === 'stored' || result === 'duplicate') {
+      if (result === 'duplicate') {
+        this.logger.debug(
+          `[CANAQUIZ] duplicate answer ignored (game ${gameId.slice(0, 8)}, question ${questionIndex})`
+        );
+      }
+      return { accepted: true, duplicate: result === 'duplicate' };
+    }
+    this.logger.log(
+      `[CANAQUIZ] answer not stored by the one-call path (${String(result)}): full path decides, game ${gameId.slice(0, 8)}`
+    );
+    this.answerWindows.forget(gameId);
+    return null;
   }
 
   /**

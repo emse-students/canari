@@ -152,6 +152,8 @@ function build(scene: Scene = {}) {
   const dataSource = {
     manager,
     getRepository: manager.getRepository,
+    // The one-call answer (`canaquiz_record_answer`): the stored answer.
+    query: async () => [{ r: 'stored' }],
     transaction: async (run: (m: unknown) => unknown) =>
       run({
         getRepository: (e: unknown) =>
