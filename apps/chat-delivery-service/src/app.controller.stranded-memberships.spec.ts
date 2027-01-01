@@ -3,7 +3,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Logger } from '@nestjs/common';
-import { AppController } from './app.controller';
+import { AppController, STRANDED_SIBLING_CHUNK } from './app.controller';
 import { QueuedMessage } from './entities/queued-message.entity';
 import { KeyPackage } from './entities/key-package.entity';
 import { OneTimeKeyPackage } from './entities/one-time-key-package.entity';
@@ -221,6 +221,24 @@ describe('AppController - reportStrandedDeviceMemberships', () => {
     );
     expect(log).toHaveBeenCalledWith(expect.stringContaining('1 never added'));
     expect(warn.mock.calls.some((c) => String(c[0]).includes('liar@g1'))).toBe(true);
+  });
+
+  it('looks the sibling seats up in bounded chunks, never one statement for every asker', async () => {
+    const askers = Array.from({ length: STRANDED_SIBLING_CHUNK * 2 + 1 }, (_, i) =>
+      pending(`asker-${i}`, `g${i}`, new Date(), null, new Date())
+    );
+    answerWith(askers, []);
+    welcomeBuilder.getRawMany.mockResolvedValue([]);
+
+    await run();
+
+    const siblingCalls = deviceGroupRepo.find.mock.calls.filter(([opts]) =>
+      Array.isArray(opts.where)
+    );
+    expect(siblingCalls).toHaveLength(3);
+    for (const [opts] of siblingCalls) {
+      expect(opts.where.length).toBeLessThanOrEqual(STRANDED_SIBLING_CHUNK);
+    }
   });
 
   it('never counts a KICKED seat apart, whatever it asked since: the Add that threw is a defect', async () => {

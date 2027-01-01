@@ -32,6 +32,7 @@ import { canonicalUserId } from '$lib/mls-client/leafIdentity';
 import type { MessageReaction } from '$lib/types';
 import { readGroupImageFrame } from './groupImage';
 import { readRenameFrame } from './groupName';
+import { parseHistoryGrant } from './historyGrant';
 import { appMessageSentAtMs, appMsgToEnvelope, resolveAppMessageTimestampMs } from './messageUtils';
 import { isSystemSender } from './messageOrder';
 import {
@@ -312,6 +313,16 @@ async function vetRestoredNotice(
     if ('refused' in readRenameFrame(data.newName, entry.serverTimestamp, signedAt)) {
       return unprovable('a rename the live reader refuses');
     }
+  } else if (event === 'historyGranted') {
+    // The live check, device included (`systemMessageHandler`): the granter must be the SIGNING device.
+    const signer = check.author;
+    const read = parseHistoryGrant(
+      data,
+      check.authorUserId,
+      signer.slice(signer.lastIndexOf(':') + 1)
+    );
+    if ('refused' in read)
+      return unprovable(`a history grant the live reader refuses (${read.refused})`);
   } else if (event === 'groupImageChanged') {
     if ('refused' in readGroupImageFrame(data, entry.serverTimestamp, signedAt)) {
       return unprovable('a photo statement the live reader refuses');

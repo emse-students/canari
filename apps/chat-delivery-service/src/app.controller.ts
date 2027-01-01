@@ -70,6 +70,9 @@ import {
  * Thin lifecycle controller: Firebase init, DB migration helpers, and cron jobs.
  * All route handlers have been moved to focused sub-controllers.
  */
+/** Seats looked up per statement when the stranded report checks for an active sibling seat. */
+export const STRANDED_SIBLING_CHUNK = 200;
+
 @Controller()
 export class AppController implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AppController.name);
@@ -800,16 +803,21 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
     const askers = notAwaitingAnswer.filter(
       (p) => p.kickedAt === null && p.furtherDeviceAskedAt !== null
     );
-    const siblings = askers.length
-      ? await this.deviceGroupRepo.find({
-          where: askers.map((p) => ({
+    // CHUNKED: the asker population is small by construction but not bounded, and one OR per seat in
+    // a single statement is not a query to leave unbounded.
+    const siblings: DeviceGroupMembership[] = [];
+    for (let i = 0; i < askers.length; i += STRANDED_SIBLING_CHUNK) {
+      siblings.push(
+        ...(await this.deviceGroupRepo.find({
+          where: askers.slice(i, i + STRANDED_SIBLING_CHUNK).map((p) => ({
             userId: p.userId,
             groupId: p.groupId,
             status: 'active' as const,
           })),
           select: { userId: true, groupId: true, deviceId: true, status: true },
-        })
-      : [];
+        }))
+      );
+    }
     const furtherDevicesAwaiting = askers.filter((p) =>
       siblings.some(
         (o) =>

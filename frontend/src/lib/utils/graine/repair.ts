@@ -247,6 +247,8 @@ const ownParked = {
   /** Sessions already re-asked once after a wake: their next wake must be a NEW up edge. */
   reasked: new Set<string>(),
   cancel: null as (() => void) | null,
+  /** Whether the armed waiter ignores snapshots (decided when it is armed, see `parkUntilOwnDeviceOnline`). */
+  edgeOnly: false,
 };
 
 /**
@@ -1781,11 +1783,17 @@ function parkUntilOwnDeviceOnline(channelId: string, sessionId: string, said: Se
         `device, which is offline - waiting for it to come online (pushed by the gateway, no poll)`
     );
   }
-  if (ownParked.cancel) return;
   // TERMINATION: the first wake may come from a snapshot (a device already up when we asked). A
   // session that was re-asked and parks AGAIN (the roster still says offline) waits for a new up
   // edge only, so the loop is bounded by the device's own comings and goings, never by resyncs.
   const edgeOnly = [...ownParked.sessions].every((id) => ownParked.reasked.has(id));
+  if (ownParked.cancel) {
+    // NOT INHERITED: a session never re-asked that joins a waiter armed edge-only keeps its own
+    // snapshot wake, so that waiter is replaced by one that also hears a snapshot.
+    if (!ownParked.edgeOnly || edgeOnly) return;
+    ownParked.cancel();
+  }
+  ownParked.edgeOnly = edgeOnly;
   ownParked.cancel = whenOwnDeviceComesOnline(
     mlsService.getDeviceId(),
     () => {
@@ -2220,6 +2228,7 @@ export function resetGraineRepairState(): void {
   ownParked.cancel = null;
   ownParked.sessions.clear();
   ownParked.reasked.clear();
+  ownParked.edgeOnly = false;
   for (const cancel of historyParked.values()) cancel();
   historyParked.clear();
   flushing = false;

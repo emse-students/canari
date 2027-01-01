@@ -630,6 +630,36 @@ describe('a restored NOTICE (a system row: no one owns it, the frame signature i
     expect(verdict.kind).toBe('unverified');
   });
 
+  it('checks a history grant against the SIGNING device, as the live handler does', async () => {
+    const { alice, keys } = await cast();
+    const grant = (granter: string) =>
+      signedBy(alice, GROUP, {
+        messageId: 'n-1',
+        sentAt: SENT_AT,
+        system: {
+          event: 'historyGranted',
+          data: JSON.stringify({ grantId: 'grant-0001', newcomer: 'bob', granter, since: 5 }),
+        },
+      });
+    // Named as granter: another device of the signer's own user - the live handler refuses it.
+    const other = await vetRestoredMessage(
+      keys,
+      GROUP,
+      { ...relayed, authorship: await grant('alice:dev-other') },
+      'mallory',
+      silent
+    );
+    expect(other.kind).toBe('unverified');
+    const own = await vetRestoredMessage(
+      keys,
+      GROUP,
+      { ...relayed, authorship: await grant('alice:dev-a') },
+      'mallory',
+      silent
+    );
+    expect(own.kind).toBe('verified');
+  });
+
   it('redraws a departure announced by its own leaver', async () => {
     const { alice, keys } = await cast();
     const authorship = await signedBy(alice, GROUP, {

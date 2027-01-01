@@ -1587,7 +1587,11 @@ kept and MARKED `restoredUnverified`, exactly as before notices carried a proof.
 does not hold is refused as forged. The proof stays ONLY on a notice the frame itself can vouch for
 (`isRedrawableNoticeEvent` and the row id equal to the frame's): a channel invitation card (derived id),
 a `groupNamed` notice and a `groupDeleted` notice carry none, so an honest relay of them reads as
-unverified, never as a forgery. Not built: the acting device's own row carries no proof
+unverified, never as a forgery. **The mark is DRAWN on every branch** (deep review, round 3): a system sentence,
+an invitation card and a user-sender row whose content is a system envelope all show the same marker and
+string as an ordinary bubble (`MessageBubble.svelte`'s `unverifiedMark`, fed by `ChatMessageGroups`); an
+unverified card never names an inviter (the Join action stays, the server authorizes it). A grant is checked
+against the SIGNING device, as live. Not built: the acting device's own row carries no proof
 (`sendFrameFromThisTab` returns none), so only a member's copy proves. Tests:
 `restoredAuthorship.test.ts` (the three attacks: a forged system row, a real notice stripped of its proof
 and rewritten, a forged message relabelled as system), `systemMessageHandler.noticeTime.test.ts`.

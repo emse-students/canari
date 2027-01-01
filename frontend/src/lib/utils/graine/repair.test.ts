@@ -354,6 +354,30 @@ describe('noteMissingSeed', () => {
       expect(live).toHaveLength(1);
       expect(live[0].edgeOnly).toBe(true);
     });
+    it('a session that joins an edge-only waiter keeps its own snapshot wake', async () => {
+      ownDevices = sibling;
+      treeLeaves = ['alice:device-1', 'alice:device-2'];
+      const stale = [{ userId: 'alice', online: true, onlineDevices: ['device-1'] }];
+      listMembers.mockResolvedValue(stale);
+      listWorkspaceMembers.mockResolvedValue(stale);
+      noteMissingSeed('chan-1', 'sess-1', 'alice', SENT_AT);
+      await settle();
+      const [first] = ownDeviceWaiters.filter((w) => !w.cancelled);
+      first.fn();
+      await settle();
+      const edgeOnly = ownDeviceWaiters.filter((w) => !w.cancelled && w !== first);
+      expect(edgeOnly).toHaveLength(1);
+      expect(edgeOnly[0].edgeOnly).toBe(true);
+
+      // A NEW session parks while that edge-only waiter is armed: it was never re-asked, so the
+      // waiter is replaced by one a snapshot can wake.
+      noteMissingSeed('chan-1', 'sess-2', 'alice', SENT_AT);
+      await settle();
+      const live = ownDeviceWaiters.filter((w) => !w.cancelled && w !== first);
+      expect(edgeOnly[0].cancelled).toBe(true);
+      expect(live).toHaveLength(1);
+      expect(live[0].edgeOnly).toBe(false);
+    });
   });
 
   it('never asks for the same session twice', async () => {
