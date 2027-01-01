@@ -6,21 +6,6 @@
  */
 import { describe, it, expect, afterEach, afterAll, vi } from 'vitest';
 
-// The own profile name, which a test makes arrive AFTER the first render.
-const ownProfile = vi.hoisted(() => ({ resolve: (_name: string) => {} }));
-vi.mock('$lib/utils/users/displayName', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('$lib/utils/users/displayName')>();
-  return {
-    ...actual,
-    resolveUserDisplayName: (id: string) =>
-      id === 'me'
-        ? new Promise<string>((resolve) => {
-            ownProfile.resolve = resolve;
-          })
-        : actual.resolveUserDisplayName(id),
-  };
-});
-
 // Same import-cycle break as `Sidebar.creationRefusal.svelte.test.ts`.
 vi.mock('$lib/stores/globalChatSingleton.svelte', async () => ({
   appendLog: () => {},
@@ -42,15 +27,8 @@ vi.mock('$lib/components/shared/Avatar.svelte', () => ({ default: () => {} }));
 
 import { flushSync, mount, unmount } from 'svelte';
 import * as m from '$lib/paraglide/messages';
-import { seedUserDisplayName } from '$lib/utils/users/displayName';
 import { SvelteMap } from 'svelte/reactivity';
 import type { Conversation } from '$lib/types';
-import {
-  buildConversationRow,
-  restoredConversationRow,
-  selfConversationIdentity,
-  toConversationMeta,
-} from '$lib/utils/chat/conversations';
 import Sidebar from './Sidebar.svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 
