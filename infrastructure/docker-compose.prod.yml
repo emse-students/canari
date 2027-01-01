@@ -315,6 +315,8 @@ services:
       TURN_CREDENTIAL: ${TURN_CREDENTIAL:-}
       INTERNAL_SECRET: ${INTERNAL_SECRET:-}
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-}
+      # Keys the at-rest Argon2id of every PIN verifier; 32+ chars, the service refuses to start without.
+      PIN_VERIFIER_PEPPER: ${PIN_VERIFIER_PEPPER:-}
       # Server-to-server media fetch for rich media notifications (WP-XP-3): the push proxy relays
       # the encrypted blob from media-service using INTERNAL_SECRET.
       MEDIA_SERVICE_URL: ${MEDIA_SERVICE_URL:-http://mesh:3011}

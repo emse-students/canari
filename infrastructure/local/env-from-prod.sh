@@ -143,9 +143,11 @@ CLOUDFLARE_SFU_APP_ID CLOUDFLARE_SFU_APP_SECRET MICONNECT_ALUMNI_MERGE_WEBHOOK_S
 # open locally (their callbacks are refused), which is the intended outcome.
 # LIVE_KEY_ENCRYPTION_SECRET for the same reason: kept, a dump's live keys would open its chat and
 # segments; regenerated, a dumped live answers 503 LIVE_KEY_UNAVAILABLE locally.
+# PIN_VERIFIER_PEPPER: kept, a laptop holding a dump could try short PINs offline. Regenerated, an already
+# hashed PIN of the dump answers `mismatch` locally.
 REGENERATE="AGENDA_SIGNING_KEY AVATAR_TOKEN_SECRET CALL_ROOM_SECRET CANAQUIZ_GUEST_TOKEN_SECRET INTERNAL_SECRET
 INTERNAL_SHARED_SECRET JWT_SECRET LIVE_KEY_ENCRYPTION_SECRET LIVE_REPORT_SIGNING_KEY
-LYDIA_KEY_ENCRYPTION_SECRET MEDIA_ERASED_OWNER_SECRET SCHOOL_MAIL_DIGEST_KEY TIMETABLE_KEY_ENCRYPTION_SECRET
+LYDIA_KEY_ENCRYPTION_SECRET MEDIA_ERASED_OWNER_SECRET PIN_VERIFIER_PEPPER SCHOOL_MAIL_DIGEST_KEY TIMETABLE_KEY_ENCRYPTION_SECRET
 USAGE_KEY_SECRET VSS_WORK_SECRET"
 
 # Decided by the local topology. The values are written below, not taken from the snapshot.

@@ -38,12 +38,18 @@ import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { KeyPackage } from '../entities/key-package.entity';
 import type { MessagingService } from '../services/messaging.service';
+import { PIN_PEPPER_ENV, PinVerifierHasher } from '../utils/pin-verifier-hash';
 
 const URL = process.env.CHAT_DELIVERY_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
 
 const MIGRATION_011 = readFileSync(
   join(__dirname, '..', 'migrations', '011_pin_verifier_salt.sql'),
+  'utf8'
+);
+
+const MIGRATION_276 = readFileSync(
+  join(__dirname, '..', 'migrations', '276_pin_verifier_scheme.sql'),
   'utf8'
 );
 
@@ -56,6 +62,7 @@ maybe('the first PIN of an account (PostgreSQL)', () => {
   let ds: DataSource;
   let controller: SecurityController;
   let pinRepo: Repository<PinVerifier>;
+  let hasher: PinVerifierHasher;
   const q = (sql: string, params: unknown[] = []) => ds.query(sql, params);
   /** The placeholder row `GET pin-salt` writes for an account with no PIN yet. */
   const placeholder = (userId: string) => controller.getPinSalt(userId, userId);
@@ -91,12 +98,16 @@ maybe('the first PIN of an account (PostgreSQL)', () => {
     });
     return () => spy.mockRestore();
   };
-  const storedVerifier = async (userId: string) =>
+  const storedRow = async (userId: string) =>
     (
-      (await q(`SELECT verifier FROM pin_verifier WHERE "userId" = $1`, [userId])) as {
-        verifier: string;
-      }[]
-    )[0]?.verifier;
+      (await q(`SELECT verifier, "verifierScheme" FROM pin_verifier WHERE "userId" = $1`, [
+        userId,
+      ])) as { verifier: string; verifierScheme: string }[]
+    )[0];
+  const storedVerifier = async (userId: string) => (await storedRow(userId))?.verifier;
+  /** Whether the row holds `verifier`'s PIN, whatever its form. */
+  const holds = async (userId: string, verifier: string) =>
+    hasher.matches(await storedRow(userId), verifier);
 
   beforeAll(async () => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
@@ -117,11 +128,15 @@ maybe('the first PIN of an account (PostgreSQL)', () => {
     await ds.initialize();
     await ds.synchronize();
     await q(MIGRATION_011);
+    await q(MIGRATION_276);
     pinRepo = ds.getRepository(PinVerifier);
+    process.env[PIN_PEPPER_ENV] = 'p'.repeat(64);
+    hasher = new PinVerifierHasher();
     controller = new SecurityController(
       pinRepo,
       ds.getRepository(RevokedDevice),
-      {} as MessagingService
+      {} as MessagingService,
+      hasher
     );
   });
 
@@ -140,7 +155,7 @@ maybe('the first PIN of an account (PostgreSQL)', () => {
 
     expect(answers.map((r) => r.status).sort()).toEqual(['mismatch', 'registered']);
     const winner = answers[0].status === 'registered' ? A : B;
-    expect(await storedVerifier('u-race')).toBe(winner);
+    expect(await holds('u-race', winner)).toBe(true);
   });
 
   it('the same PIN created on two devices at once: registered and ok', async () => {
@@ -150,7 +165,7 @@ maybe('the first PIN of an account (PostgreSQL)', () => {
     done();
 
     expect(answers.map((r) => r.status).sort()).toEqual(['ok', 'registered']);
-    expect(await storedVerifier('u-same')).toBe(A);
+    expect(await holds('u-same', A)).toBe(true);
   });
 
   it('a reset between the read and the write: stale-salt, the new placeholder left empty', async () => {
@@ -186,7 +201,7 @@ maybe('the first PIN of an account (PostgreSQL)', () => {
 
     expect(answers.map((r) => r.status).sort()).toEqual(['mismatch', 'registered']);
     const winner = answers[0].status === 'registered' ? A : B;
-    expect(await storedVerifier('u-legacy')).toBe(winner);
+    expect(await holds('u-legacy', winner)).toBe(true);
   });
 
   it('LEGACY: an insert meeting a placeholder minted meanwhile does not fill it', async () => {
@@ -226,7 +241,7 @@ maybe('the first PIN of an account (PostgreSQL)', () => {
         'u-legacy-salt'
       );
     await expect(unlock()).resolves.toEqual({ status: 'registered', resetRequired: false });
-    expect(await storedVerifier('u-legacy-salt')).toBe(A);
+    expect(await holds('u-legacy-salt', A)).toBe(true);
     // From then on an ordinary PIN: compared, never registered again.
     await expect(unlock()).resolves.toEqual({ status: 'ok', resetRequired: false });
   });
@@ -253,6 +268,28 @@ maybe('the first PIN of an account (PostgreSQL)', () => {
     done();
 
     expect(answers[0].salt).toBe(answers[1].salt);
+  });
+
+  it('migration 276 marks an existing row raw, and its next check stores it hashed', async () => {
+    await q(`ALTER TABLE pin_verifier DROP COLUMN "verifierScheme"`);
+    await q(`INSERT INTO pin_verifier ("userId", verifier, salt) VALUES ('u-raw', $1, $2)`, [
+      A,
+      'c'.repeat(32),
+    ]);
+    await q(MIGRATION_276);
+    await q(MIGRATION_276);
+    expect(await storedRow('u-raw')).toEqual({ verifier: A, verifierScheme: 'raw' });
+
+    await expect(
+      controller.checkPinVerifier(
+        { userId: 'u-raw', verifier: A, salt: 'c'.repeat(32), intent: 'unlock' },
+        'u-raw'
+      )
+    ).resolves.toEqual({ status: 'ok', resetRequired: false });
+
+    expect((await storedRow('u-raw')).verifierScheme).toBe('argon2id-v1');
+    expect(await storedVerifier('u-raw')).not.toBe(A);
+    expect(await holds('u-raw', A)).toBe(true);
   });
 
   it('pin-status reads the placeholder as not registered, a stored PIN as registered', async () => {

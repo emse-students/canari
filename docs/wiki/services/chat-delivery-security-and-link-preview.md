@@ -44,10 +44,11 @@ The GIF mechanism seen from the client is in [chat](../frontend/modules/chat.md)
 
 ### PIN verifier
 
-- The client sends a PBKDF2-SHA-256 verifier derived from the PIN and user id; the raw PIN is never sent.
+- The client sends a PBKDF2-SHA-256 verifier derived from the PIN and the account's salt; the raw PIN
+  is never sent. What the row holds is [below](#the-pin-verifier-at-rest-2027-01-01).
 - `pin-check` answers `registered`, `ok`, `mismatch`, `stale-salt` or `not-set`. `intent: 'create'`
-  registers a verifier; `intent: 'unlock'` on an account with none answers `not-set`; a client sending no
-  intent registers (the shim is listed in [legacy-compatibility](../legacy-compatibility.md)).
+  registers a verifier; `intent: 'unlock'` on an account with none answers `not-set`; a body with no
+  intent is a 400.
 - Registration is one conditional write pinned to the row that was read (`UPDATE ... WHERE verifier = ''`
   on the placeholder, `INSERT ... ON CONFLICT DO NOTHING` otherwise). A write lost to a replaced row
   answers `stale-salt`.
@@ -63,6 +64,29 @@ The GIF mechanism seen from the client is in [chat](../frontend/modules/chat.md)
 - Every purged device except the asking one is told `pin_reset_elsewhere`.
 - `LEGACY_UNSALTED_VERIFIER` marks a PIN chosen before salts: it reads as registered, and its next
   `pin-check` re-registers the PIN typed.
+
+### The PIN verifier at rest (2027-01-01)
+
+The row never needs the value the client sent, so it does not keep it: `verifier` holds
+`<salt hex>$<tag hex>`, Argon2id (19 MiB, 2 passes, 1 lane) of the verifier under a fresh 16-byte salt,
+with `PIN_VERIFIER_PEPPER` as Argon2's secret input (`utils/pin-verifier-hash.ts`). The pepper lives in
+the environment and never in the database. The column `verifierScheme` (migration 276) names the form:
+`argon2id-v1`, or `raw` for a row written before (and for the empty placeholder and the legacy marker).
+
+- **Every write is hashed**: registration and `pin-change`.
+- **A `raw` row is upgraded by its next successful check**, in a write pinned to the row and value
+  read. Never by a clock, never by a wrong PIN. A `pin-change` that meets a row upgraded meanwhile
+  compares it again and swaps its new form.
+- **Comparison is constant time** in both forms. A row the build cannot read is a 500, never
+  `mismatch`, so nobody is sent to a PIN reset by a deployment fault.
+- **No pepper, or one under 32 characters: the service does not start** (`[PIN_PEPPER]`), and the
+  deploy render refuses first ([MIGRATION.md](../../../infrastructure/MIGRATION.md#3-github-secrets)).
+- **The pepper is never rotated**: there is no second version to fall back on, and every hashed PIN
+  would answer `mismatch`.
+- **A rollback to a build from before this reads a hashed row as a wrong PIN** (it compares the text
+  as hex). Nothing is written or destroyed by it, but the member must not reset their PIN: roll forward.
+  The same holds for the seconds of a rolling deploy when the old replica serves a row the new one
+  just upgraded.
 
 ### The outbound-fetch guard
 

@@ -71,6 +71,7 @@ import { activeRevocationWhere } from '../utils/revocation';
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
 import { RouteParams } from '../common/route-params';
 import { takeEnrolmentLock } from '../utils/device-key-package';
+import { PIN_SCHEME_ARGON2, PIN_SCHEME_RAW, PinVerifierHasher } from '../utils/pin-verifier-hash';
 
 /** A preview we managed to build, or the fact that we could not. */
 type CachedPreview = { ok: true; payload: LinkPreviewPayload } | { ok: false; message: string };
@@ -190,7 +191,8 @@ export class SecurityController {
     private pinVerifierRepo: Repository<PinVerifier>,
     @InjectRepository(RevokedDevice)
     private revokedDeviceRepo: Repository<RevokedDevice>,
-    private readonly messagingService: MessagingService
+    private readonly messagingService: MessagingService,
+    private readonly pinHasher: PinVerifierHasher
   ) {}
 
   /**
@@ -209,8 +211,10 @@ export class SecurityController {
   /**
    * Check (and register on first use) the PIN verifier for a user.
    *
-   * The client sends a PBKDF2-SHA-256 verifier derived from the PIN and
-   * userId.  We never see the raw PIN.
+   * The client sends a PBKDF2-SHA-256 verifier derived from the PIN and the
+   * account's salt. We never see the raw PIN, and the row holds the verifier's
+   * peppered Argon2id ({@link PinVerifierHasher}); a row from before that is
+   * upgraded by its next successful check.
    *
    * Responses:
    *   { status: 'registered' }  - first device; verifier stored server-side.
@@ -302,7 +306,7 @@ export class SecurityController {
       throw new BadRequestException('stored verifier format invalid');
     }
 
-    const match = this.verifierMatches(doc.verifier, safeVerifier);
+    const match = await this.compareAndUpgrade(doc, safeVerifier);
 
     let resetRequired = false;
     if (match && safeDeviceId) {
@@ -321,11 +325,24 @@ export class SecurityController {
     return { status: match ? 'ok' : 'mismatch', resetRequired };
   }
 
-  /** Constant-time comparison of two hex verifiers, to prevent timing-based inference. */
-  private verifierMatches(storedHex: string, incomingHex: string): boolean {
-    const stored = Buffer.from(storedHex, 'hex');
-    const incoming = Buffer.from(incomingHex, 'hex');
-    return stored.length === incoming.length && crypto.timingSafeEqual(stored, incoming);
+  /**
+   * Compares `verifier` with what the row holds and, when a `raw` row matched, rewrites it hashed.
+   * The write is pinned to the row and the value read, so a PIN changed or a row upgraded meanwhile
+   * is left alone.
+   */
+  private async compareAndUpgrade(row: PinVerifier, verifier: string): Promise<boolean> {
+    const match = await this.pinHasher.matches(row, verifier);
+    if (!match || row.verifierScheme !== PIN_SCHEME_RAW) return match;
+    const upgraded = await this.pinVerifierRepo.update(
+      { id: row.id, verifier: row.verifier, verifierScheme: PIN_SCHEME_RAW },
+      { verifier: await this.pinHasher.hash(verifier), verifierScheme: PIN_SCHEME_ARGON2 }
+    );
+    this.logger.log(
+      upgraded.affected
+        ? `[PIN_VERIFIER] raw verifier of ${row.userId} upgraded to ${PIN_SCHEME_ARGON2}`
+        : `[PIN_VERIFIER] raw verifier of ${row.userId} changed before its upgrade - left as it is now`
+    );
+    return match;
   }
 
   /**
@@ -348,17 +365,21 @@ export class SecurityController {
     read: PinVerifier | null
   ): Promise<{ status: 'registered' | 'ok' | 'mismatch' | 'stale-salt'; resetRequired: false }> {
     let stored: boolean;
+    const hashed = {
+      verifier: await this.pinHasher.hash(verifier),
+      verifierScheme: PIN_SCHEME_ARGON2,
+    };
     if (read) {
       const filled = await this.pinVerifierRepo.update(
         { id: read.id, verifier: read.verifier },
-        { verifier }
+        hashed
       );
       stored = (filled.affected ?? 0) === 1;
     } else {
       const inserted = await this.pinVerifierRepo
         .createQueryBuilder()
         .insert()
-        .values({ userId, verifier })
+        .values({ userId, ...hashed })
         .orIgnore()
         .execute();
       stored = Array.isArray(inserted.raw) && inserted.raw.length > 0;
@@ -377,7 +398,7 @@ export class SecurityController {
       return { status: 'stale-salt', resetRequired: false };
     }
     return {
-      status: this.verifierMatches(now.verifier, verifier) ? 'ok' : 'mismatch',
+      status: (await this.compareAndUpgrade(now, verifier)) ? 'ok' : 'mismatch',
       resetRequired: false,
     };
   }
@@ -417,7 +438,7 @@ export class SecurityController {
       // Pinned on the row, its missing salt AND the verifier read: the marker says what THAT row held.
       const salted = await this.pinVerifierRepo.update(
         { id: doc.id, salt: IsNull(), verifier: doc.verifier },
-        { salt: newSalt, verifier }
+        { salt: newSalt, verifier, verifierScheme: PIN_SCHEME_RAW }
       );
       minted = (salted.affected ?? 0) === 1;
     } else {
@@ -507,10 +528,7 @@ export class SecurityController {
       );
     }
 
-    const stored = Buffer.from(doc.verifier, 'hex');
-    const incoming = Buffer.from(oldVerifier, 'hex');
-    const matches = stored.length === incoming.length && crypto.timingSafeEqual(stored, incoming);
-    if (!matches) {
+    if (!doc.verifier || !(await this.pinHasher.matches(doc, oldVerifier))) {
       throw new ForbiddenException(
         refusalBody(RefusalCode.PIN_INCORRECT, 'current PIN is incorrect')
       );
@@ -521,11 +539,11 @@ export class SecurityController {
     // account's PIN while each device moved its local key to its own - one of them then locked out of
     // the PIN it had just set. The row moves only if it still holds the verifier just compared, so
     // the second change is refused like any other wrong current PIN.
-    const swapped = await this.pinVerifierRepo.update(
-      { userId: safeUserId, verifier: doc.verifier },
-      { verifier: newVerifier }
-    );
-    if (!swapped.affected) {
+    const next = {
+      verifier: await this.pinHasher.hash(newVerifier),
+      verifierScheme: PIN_SCHEME_ARGON2,
+    };
+    if (!(await this.swapVerifier(safeUserId, doc, oldVerifier, next))) {
       this.logger.warn(
         `[PIN_CHANGE] verifier for ${safeUserId} changed between the check and the write - refused`
       );
@@ -536,6 +554,28 @@ export class SecurityController {
     this.logger.log(`[PIN_CHANGE] verifier rotated for ${safeUserId}`);
 
     return { ok: true };
+  }
+
+  /**
+   * Replaces the verifier only while the row still holds the PIN just compared. A row that a
+   * `pin-check` upgraded from `raw` meanwhile holds the same PIN in another form: it is compared
+   * again, once - a row leaves `raw` only once, so there is no second such case.
+   */
+  private async swapVerifier(
+    userId: string,
+    read: PinVerifier,
+    oldVerifier: string,
+    next: { verifier: string; verifierScheme: string }
+  ): Promise<boolean> {
+    const swap = async (held: string) =>
+      !!(await this.pinVerifierRepo.update({ userId, verifier: held }, next)).affected;
+    if (await swap(read.verifier)) return true;
+    if (read.verifierScheme !== PIN_SCHEME_RAW) return false;
+    const now = await this.pinVerifierRepo.findOne({ where: { userId } });
+    if (!now?.verifier || now.verifierScheme === PIN_SCHEME_RAW) return false;
+    if (!(await this.pinHasher.matches(now, oldVerifier))) return false;
+    this.logger.log(`[PIN_CHANGE] row of ${userId} was upgraded meanwhile - swapping its new form`);
+    return swap(now.verifier);
   }
 
   /**

@@ -217,6 +217,8 @@ services:
       TURN_CREDENTIAL: ${TURN_CREDENTIAL:-password}
       INTERNAL_SECRET: ${INTERNAL_SECRET:-dev-internal-secret-change-me}
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-dev-internal-shared-secret-change-me}
+      # Keys the at-rest Argon2id of every PIN verifier; 32+ chars, the service refuses to start without.
+      PIN_VERIFIER_PEPPER: ${PIN_VERIFIER_PEPPER:-dev-pin-verifier-pepper-change-me-0123456789}
       # Rich media notifications (WP-XP-3): push proxy fetches encrypted blobs from media-service.
       MEDIA_SERVICE_URL: ${MEDIA_SERVICE_URL:-http://media-service:3011}
       CALL_ROOM_SECRET: ${CALL_ROOM_SECRET:-dev-call-room-secret-change-me}

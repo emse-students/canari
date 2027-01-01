@@ -16,6 +16,16 @@ import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { MessagingService } from '../services/messaging.service';
+import { PIN_PEPPER_ENV, PIN_SCHEME_ARGON2, PinVerifierHasher } from '../utils/pin-verifier-hash';
+
+// `PinVerifierHasher` refuses to start without a pepper (`pin-verifier-hash.spec.ts`).
+process.env[PIN_PEPPER_ENV] = 'p'.repeat(64);
+
+/** What a write stores: the form, never the verifier itself. */
+const HASHED = {
+  verifier: expect.stringMatching(/^[0-9a-f]{32}\$[0-9a-f]{64}$/),
+  verifierScheme: PIN_SCHEME_ARGON2,
+};
 
 describe('SecurityController - checkPinVerifier', () => {
   let controller: SecurityController;
@@ -36,7 +46,7 @@ describe('SecurityController - checkPinVerifier', () => {
       findOne: jest.fn(),
       create: jest.fn(),
       save: jest.fn(),
-      update: jest.fn(),
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
       createQueryBuilder: jest.fn(),
     };
     revokedDeviceRepo = {
@@ -52,6 +62,7 @@ describe('SecurityController - checkPinVerifier', () => {
         { provide: getRepositoryToken(PinVerifier), useValue: pinVerifierRepo },
         { provide: getRepositoryToken(RevokedDevice), useValue: revokedDeviceRepo },
         { provide: MessagingService, useValue: {} },
+        PinVerifierHasher,
       ],
     })
       .overrideGuard(ThrottlerGuard)
@@ -73,7 +84,13 @@ describe('SecurityController - checkPinVerifier', () => {
    * and two devices creating at once must not both be told `registered`.
    */
   it('fills the placeholder row with a conditional update, and answers registered', async () => {
-    pinVerifierRepo.findOne.mockResolvedValue({ id: 'p', userId: 'u1', verifier: '', salt: 's' });
+    pinVerifierRepo.findOne.mockResolvedValue({
+      id: 'p',
+      userId: 'u1',
+      verifier: '',
+      verifierScheme: 'raw',
+      salt: 's',
+    });
     pinVerifierRepo.update.mockResolvedValue({ affected: 1 });
 
     const result = await controller.checkPinVerifier(
@@ -82,18 +99,27 @@ describe('SecurityController - checkPinVerifier', () => {
     );
 
     // Pinned to the row that was READ, never "whatever placeholder this user has now".
-    expect(pinVerifierRepo.update).toHaveBeenCalledWith(
-      { id: 'p', verifier: '' },
-      { verifier: 'a'.repeat(64) }
-    );
+    expect(pinVerifierRepo.update).toHaveBeenCalledWith({ id: 'p', verifier: '' }, HASHED);
     expect(pinVerifierRepo.save).not.toHaveBeenCalled();
     expect(result).toEqual({ status: 'registered', resetRequired: false });
   });
 
   it('a write that lost to a reset (the row re-minted under another id) answers stale-salt', async () => {
     pinVerifierRepo.findOne
-      .mockResolvedValueOnce({ id: 'p', userId: 'u1', verifier: '', salt: 's' })
-      .mockResolvedValueOnce({ id: 'q', userId: 'u1', verifier: '', salt: 's2' });
+      .mockResolvedValueOnce({
+        id: 'p',
+        userId: 'u1',
+        verifier: '',
+        verifierScheme: 'raw',
+        salt: 's',
+      })
+      .mockResolvedValueOnce({
+        id: 'q',
+        userId: 'u1',
+        verifier: '',
+        verifierScheme: 'raw',
+        salt: 's2',
+      });
     pinVerifierRepo.update.mockResolvedValue({ affected: 0 });
 
     await expect(
@@ -106,7 +132,13 @@ describe('SecurityController - checkPinVerifier', () => {
 
   it('a lost write with no row left answers stale-salt, never a 500', async () => {
     pinVerifierRepo.findOne
-      .mockResolvedValueOnce({ id: 'p', userId: 'u1', verifier: '', salt: 's' })
+      .mockResolvedValueOnce({
+        id: 'p',
+        userId: 'u1',
+        verifier: '',
+        verifierScheme: 'raw',
+        salt: 's',
+      })
       .mockResolvedValueOnce(null);
     pinVerifierRepo.update.mockResolvedValue({ affected: 0 });
 
@@ -120,8 +152,20 @@ describe('SecurityController - checkPinVerifier', () => {
 
   it('a creation that lost the race is COMPARED with the winner, never told registered', async () => {
     pinVerifierRepo.findOne
-      .mockResolvedValueOnce({ id: 'p', userId: 'u1', verifier: '', salt: 's' })
-      .mockResolvedValueOnce({ id: 'p', userId: 'u1', verifier: 'b'.repeat(64), salt: 's' });
+      .mockResolvedValueOnce({
+        id: 'p',
+        userId: 'u1',
+        verifier: '',
+        verifierScheme: 'raw',
+        salt: 's',
+      })
+      .mockResolvedValueOnce({
+        id: 'p',
+        userId: 'u1',
+        verifier: 'b'.repeat(64),
+        verifierScheme: 'raw',
+        salt: 's',
+      });
     pinVerifierRepo.update.mockResolvedValue({ affected: 0 });
 
     const lost = await controller.checkPinVerifier(
@@ -133,8 +177,20 @@ describe('SecurityController - checkPinVerifier', () => {
 
   it('the same PIN chosen on both devices: the loser is told ok', async () => {
     pinVerifierRepo.findOne
-      .mockResolvedValueOnce({ id: 'p', userId: 'u1', verifier: '', salt: 's' })
-      .mockResolvedValueOnce({ id: 'p', userId: 'u1', verifier: 'a'.repeat(64), salt: 's' });
+      .mockResolvedValueOnce({
+        id: 'p',
+        userId: 'u1',
+        verifier: '',
+        verifierScheme: 'raw',
+        salt: 's',
+      })
+      .mockResolvedValueOnce({
+        id: 'p',
+        userId: 'u1',
+        verifier: 'a'.repeat(64),
+        verifierScheme: 'raw',
+        salt: 's',
+      });
     pinVerifierRepo.update.mockResolvedValue({ affected: 0 });
 
     await expect(
@@ -146,7 +202,13 @@ describe('SecurityController - checkPinVerifier', () => {
   });
 
   it('an UNLOCK on an account with no PIN answers not-set and stores nothing', async () => {
-    pinVerifierRepo.findOne.mockResolvedValue({ id: 'p', userId: 'u1', verifier: '', salt: 's' });
+    pinVerifierRepo.findOne.mockResolvedValue({
+      id: 'p',
+      userId: 'u1',
+      verifier: '',
+      verifierScheme: 'raw',
+      salt: 's',
+    });
 
     const result = await controller.checkPinVerifier(
       { userId: 'u1', verifier: 'a'.repeat(64), salt: 's', intent: 'unlock' },
@@ -170,7 +232,13 @@ describe('SecurityController - checkPinVerifier', () => {
   });
 
   it('a body with no intent is a typed 400 and registers nothing (2026-12-29)', async () => {
-    pinVerifierRepo.findOne.mockResolvedValue({ id: 'p', userId: 'u1', verifier: '', salt: 's' });
+    pinVerifierRepo.findOne.mockResolvedValue({
+      id: 'p',
+      userId: 'u1',
+      verifier: '',
+      verifierScheme: 'raw',
+      salt: 's',
+    });
 
     await expect(
       controller.checkPinVerifier({ userId: 'u1', verifier: 'a'.repeat(64) }, 'u1')
@@ -200,13 +268,16 @@ describe('SecurityController - checkPinVerifier', () => {
         'u1'
       )
     ).resolves.toEqual({ status: 'registered', resetRequired: false });
-    expect(builder.values).toHaveBeenCalledWith({ userId: 'u1', verifier: 'a'.repeat(64) });
+    expect(builder.values).toHaveBeenCalledWith({ userId: 'u1', ...HASHED });
     expect(builder.orIgnore).toHaveBeenCalled();
 
     // A concurrent insert won (no row returned): its verifier is compared, nothing is filled.
-    pinVerifierRepo.findOne
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: 'w', userId: 'u1', verifier: 'a'.repeat(64) });
+    pinVerifierRepo.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      id: 'w',
+      userId: 'u1',
+      verifier: await new PinVerifierHasher().hash('a'.repeat(64)),
+      verifierScheme: PIN_SCHEME_ARGON2,
+    });
     insertReturning([]);
     await expect(
       controller.checkPinVerifier(
@@ -217,9 +288,13 @@ describe('SecurityController - checkPinVerifier', () => {
     expect(pinVerifierRepo.update).not.toHaveBeenCalled();
 
     // The conflict was a placeholder `pin-salt` minted meanwhile: its salt is not the caller's.
-    pinVerifierRepo.findOne
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: 'm', userId: 'u1', verifier: '', salt: 's9' });
+    pinVerifierRepo.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      id: 'm',
+      userId: 'u1',
+      verifier: '',
+      verifierScheme: 'raw',
+      salt: 's9',
+    });
     insertReturning([]);
     await expect(
       controller.checkPinVerifier(
@@ -248,7 +323,7 @@ describe('SecurityController - checkPinVerifier', () => {
       // Pinned on the verifier READ too: a row that changed meanwhile is not marked from stale facts.
       expect(pinVerifierRepo.update).toHaveBeenCalledWith(
         { id: 'l', salt: expect.anything(), verifier: 'c'.repeat(64) },
-        { salt, verifier: LEGACY_UNSALTED_VERIFIER }
+        { salt, verifier: LEGACY_UNSALTED_VERIFIER, verifierScheme: 'raw' }
       );
       expect(pinVerifierRepo.save).not.toHaveBeenCalled();
     });
@@ -275,7 +350,7 @@ describe('SecurityController - checkPinVerifier', () => {
       ).resolves.toEqual({ status: 'registered', resetRequired: false });
       expect(pinVerifierRepo.update).toHaveBeenCalledWith(
         { id: 'l', verifier: LEGACY_UNSALTED_VERIFIER },
-        { verifier: 'a'.repeat(64) }
+        HASHED
       );
     });
 
@@ -296,7 +371,7 @@ describe('SecurityController - checkPinVerifier', () => {
 
       expect(pinVerifierRepo.update).toHaveBeenCalledWith(
         { id: 'l', salt: expect.anything(), verifier: '' },
-        { salt, verifier: '' }
+        { salt, verifier: '', verifierScheme: 'raw' }
       );
     });
   });
@@ -372,6 +447,7 @@ describe('SecurityController - checkPinVerifier', () => {
     pinVerifierRepo.findOne.mockResolvedValue({
       id: 'existing-id',
       userId: 'u1',
+      verifierScheme: 'raw',
       verifier,
     });
 
@@ -393,6 +469,7 @@ describe('SecurityController - checkPinVerifier', () => {
     pinVerifierRepo.findOne.mockResolvedValue({
       id: 'existing-id',
       userId: 'u1',
+      verifierScheme: 'raw',
       verifier: 'a'.repeat(64),
     });
 
@@ -415,6 +492,7 @@ describe('SecurityController - checkPinVerifier', () => {
     pinVerifierRepo.findOne.mockResolvedValue({
       id: 'existing-id',
       userId: 'u1',
+      verifierScheme: 'raw',
       verifier: 'a'.repeat(64),
       salt: 'new-salt',
     });
@@ -447,6 +525,7 @@ describe('SecurityController - checkPinVerifier', () => {
     pinVerifierRepo.findOne.mockResolvedValue({
       id: 'existing-id',
       userId: 'u1',
+      verifierScheme: 'raw',
       verifier,
       salt: 'the-salt',
     });
@@ -462,7 +541,7 @@ describe('SecurityController - checkPinVerifier', () => {
   describe('changePin - a compare-and-swap on the verifier', () => {
     const OLD = 'a'.repeat(64);
     const NEW = 'b'.repeat(64);
-    const row = () => ({ id: 'r1', userId: 'u1', verifier: OLD, salt: 's' });
+    const row = () => ({ id: 'r1', userId: 'u1', verifier: OLD, verifierScheme: 'raw', salt: 's' });
 
     it('rotates the verifier only where the row still holds the one compared', async () => {
       pinVerifierRepo.findOne.mockResolvedValue(row());
@@ -472,10 +551,7 @@ describe('SecurityController - checkPinVerifier', () => {
         controller.changePin({ userId: 'u1', oldVerifier: OLD, newVerifier: NEW }, 'u1')
       ).resolves.toEqual({ ok: true });
 
-      expect(pinVerifierRepo.update).toHaveBeenCalledWith(
-        { userId: 'u1', verifier: OLD },
-        { verifier: NEW }
-      );
+      expect(pinVerifierRepo.update).toHaveBeenCalledWith({ userId: 'u1', verifier: OLD }, HASHED);
       expect(pinVerifierRepo.save).not.toHaveBeenCalled();
     });
 
@@ -589,6 +665,7 @@ describe('SecurityController - resetPin', () => {
             notifyPinResetElsewhere: notify,
           },
         },
+        PinVerifierHasher,
       ],
     })
       .overrideGuard(ThrottlerGuard)

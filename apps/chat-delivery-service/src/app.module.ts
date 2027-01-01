@@ -36,6 +36,7 @@ import { GroupMember } from './entities/group-member.entity';
 import { UserDismissedGroup } from './entities/user-dismissed-group.entity';
 import { Group } from './entities/group.entity';
 import { PinVerifier } from './entities/pin-verifier.entity';
+import { PinVerifierHasher } from './utils/pin-verifier-hash';
 import { PinResetAttempt } from './entities/pin-reset-attempt.entity';
 import { DeviceRoutesOwed } from './entities/device-routes-owed.entity';
 import { DeviceGroupMembership } from './entities/device-group-membership.entity';
@@ -211,6 +212,7 @@ const ENTITIES = [
     ApnsVoipService,
     TurnUsageMeter,
     MailCheckPushService,
+    PinVerifierHasher,
   ],
 })
 export class AppModule {}
