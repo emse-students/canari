@@ -30,6 +30,7 @@ import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import {
   cancelSalonAttachment,
   forgetSalonAttachments,
+  keepSalonTakeAtTap,
   livingSalonAttachmentIds,
   startSalonAttachment,
   type SalonAttachmentDeps,
@@ -149,5 +150,53 @@ describe('a salon attachment kept for a restart', () => {
     expect(ledger()).toEqual([]);
     expect(console.warn).toHaveBeenCalled();
     expect(livingSalonAttachmentIds()).toEqual(['att-5']);
+  });
+});
+
+describe('the durable point of a take sent to a salon (RC-8 step 4)', () => {
+  const input = (id: string) => ({
+    userId: USER,
+    messageId: id,
+    conversationKey: KEY,
+    sentAt: 5,
+    file,
+    media,
+    log: vi.fn(),
+  });
+
+  it('a kill while the file is being written leaves no entry; once it resolves, the entry exists', async () => {
+    let finish!: (key: string) => void;
+    h.keep.mockReturnValue(new Promise<string>((r) => (finish = r)));
+    const pending = keepSalonTakeAtTap(input('tap-1'));
+    // Kill point 1: inside the blob write. Nothing names a file, so nothing can resume a missing one.
+    await Promise.resolve();
+    expect(ledger()).toEqual([]);
+    finish('key-b64');
+    expect(await pending).toBe('key-b64');
+    // Kill point 2: after the tap's await returned, the entry is on disk and the window is closed.
+    expect(ledger()).toHaveLength(1);
+    expect(ledger()[0]).toMatchObject({
+      messageId: 'tap-1',
+      attachment: { blobKeyB64: 'key-b64' },
+    });
+    expect(h.end).toHaveBeenCalledWith(USER, 'tap-1');
+  });
+
+  it('a refused blob write resolves null and leaves neither entry nor window', async () => {
+    h.keep.mockRejectedValue(
+      new OutboxBlobWriteError('tap-2', new DOMException('full', 'QuotaExceededError'))
+    );
+    expect(await keepSalonTakeAtTap(input('tap-2'))).toBeNull();
+    expect(ledger()).toEqual([]);
+    expect(h.end).not.toHaveBeenCalled();
+    expect(console.warn).toHaveBeenCalled();
+  });
+
+  it('an attachment handed over already kept is not kept a second time', async () => {
+    const d = deps();
+    start('tap-3', d, { alreadyKept: true });
+    await Promise.resolve();
+    expect(h.keep).not.toHaveBeenCalled();
+    expect(livingSalonAttachmentIds()).toEqual(['tap-3']);
   });
 });

@@ -44,6 +44,8 @@ import { mediaPlaceholder } from '$lib/utils/chat/mediaPlaceholder';
 import {
   forgetSalonAttachments,
   SalonEchoNotDrawnError,
+  keepSalonTakeAtTap,
+  recordSalonTakeEntry,
   startSalonAttachment,
   type SalonAttachmentDeps,
 } from '$lib/utils/chat/salonAttachmentSend';
@@ -5220,17 +5222,29 @@ export function useMessaging() {
     ctx: MessagingContext
   ): Promise<number> {
     const tapGeneration = signOutGeneration();
-    let placeholder: string | undefined;
-    const poster = capturePosterOf(file);
-    if (poster) {
-      const { placeholderForImageFile } = await import('$lib/utils/mediaPlaceholder');
-      placeholder =
-        (await placeholderForImageFile(new File([poster], 'poster.jpg', { type: poster.type }))) ??
-        undefined;
-    }
     const sentAt = Date.now();
     const declaration = chatReelPendingDeclaration(sentAt);
-    let started = 0;
+    const describe = (
+      placeholder?: string
+    ): Omit<NonNullable<OutboxEntry['media']>, 'fileBytes'> => ({
+      kind: mediaKindFromEnvelope('video'),
+      mimeType: file.type,
+      size: file.size,
+      fileName: file.name,
+      ...(placeholder ? { placeholder } : {}),
+      prepare: 'chat-reel',
+      ...declaration,
+    });
+    // PHASE 1, THE DURABLE POINT: the take's file and ledger entry are written BEFORE the poster is
+    // read, a bubble drawn or the tone played (RC-8 step 4: a kill 0.3 s after the tap lost the take
+    // when the keep started after those awaits). Nothing here claims "sent".
+    const planned: Array<{
+      key: string;
+      convo: NonNullable<ReturnType<typeof ctx.conversations.get>>;
+      messageId: string;
+      at: number;
+      blobKeyB64: string | null;
+    }> = [];
     for (const [index, key] of salonKeys.entries()) {
       const convo = ctx.conversations.get(key);
       if (!convo) {
@@ -5238,20 +5252,37 @@ export function useMessaging() {
         continue;
       }
       if (signOutGeneration() !== tapGeneration) {
-        ctx.log(`[MEDIA] reel to salons: signed out after ${started} salon(s) - the rest dropped`);
+        ctx.log(`[MEDIA] reel to salons: signed out before the take was kept - the rest dropped`);
         break;
       }
       const messageId = crypto.randomUUID();
       const at = sentAt + index;
-      const described: Omit<NonNullable<OutboxEntry['media']>, 'fileBytes'> = {
-        kind: mediaKindFromEnvelope('video'),
-        mimeType: file.type,
-        size: file.size,
-        fileName: file.name,
-        ...(placeholder ? { placeholder } : {}),
-        prepare: 'chat-reel',
-        ...declaration,
-      };
+      const blobKeyB64 = await keepSalonTakeAtTap({
+        userId: ctx.userId,
+        messageId,
+        conversationKey: key,
+        sentAt: at,
+        file,
+        media: describe(),
+        log: ctx.log,
+      });
+      planned.push({ key, convo, messageId, at, blobKeyB64 });
+    }
+    let placeholder: string | undefined;
+    const poster = planned.length > 0 ? capturePosterOf(file) : null;
+    if (poster) {
+      const { placeholderForImageFile } = await import('$lib/utils/mediaPlaceholder');
+      placeholder =
+        (await placeholderForImageFile(new File([poster], 'poster.jpg', { type: poster.type }))) ??
+        undefined;
+    }
+    let started = 0;
+    for (const { key, convo, messageId, at, blobKeyB64 } of planned) {
+      if (signOutGeneration() !== tapGeneration) {
+        ctx.log(`[MEDIA] reel to salons: signed out after ${started} salon(s) - the rest dropped`);
+        break;
+      }
+      const described = describe(placeholder);
       try {
         await addMessageToChat(ctx.userId, mediaPlaceholder(described, undefined), key, ctx, {
           messageId,
@@ -5263,6 +5294,19 @@ export function useMessaging() {
         if (!ctx.conversations.get(key)?.messages.some((row) => row.id === messageId)) {
           throw new SalonEchoNotDrawnError(messageId);
         }
+        // The entry gains the poster's ThumbHash the recipients need, after a kill too.
+        if (blobKeyB64 && placeholder) {
+          recordSalonTakeEntry(
+            {
+              userId: ctx.userId,
+              messageId,
+              conversationKey: key,
+              sentAt: at,
+              media: described,
+            },
+            blobKeyB64
+          );
+        }
         startSalonAttachment({
           generation: tapGeneration,
           messageId,
@@ -5272,6 +5316,7 @@ export function useMessaging() {
           media: described,
           deps: salonAttachmentDeps(ctx, key, convo, messageId, {}, true),
           userId: ctx.userId,
+          alreadyKept: blobKeyB64 !== null,
         });
         started += 1;
       } catch (e) {

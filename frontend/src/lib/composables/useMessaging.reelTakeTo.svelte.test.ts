@@ -37,9 +37,14 @@ vi.mock('$lib/reels/capturePoster', () => ({ capturePosterOf: () => null }));
 // A salon takes the take as an ATTACHMENT (RC-8): the machinery under it is its own tests', so the
 // start and the post are captured here, and so are the upload's class and the preparer it is given.
 const startSalonMock = vi.fn();
+// The take's durable keep (blob + ledger entry) is its own tests'; here it records WHEN it ran.
+const keepTakeMock = vi.fn();
+const recordEntryMock = vi.fn();
 vi.mock('$lib/utils/chat/salonAttachmentSend', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/utils/chat/salonAttachmentSend')>()),
   startSalonAttachment: (...args: unknown[]) => startSalonMock(...args),
+  keepSalonTakeAtTap: (...args: unknown[]) => keepTakeMock(...args),
+  recordSalonTakeEntry: (...args: unknown[]) => recordEntryMock(...args),
 }));
 const deliverSalonMock = vi.fn();
 vi.mock('$lib/utils/chat/messaging', async (importOriginal) => ({
@@ -108,6 +113,8 @@ async function freshMessaging() {
 beforeEach(() => {
   signOut.count = 0;
   startSalonMock.mockReset();
+  keepTakeMock.mockReset().mockResolvedValue('key-b64');
+  recordEntryMock.mockReset().mockReturnValue(true);
   deliverSalonMock.mockReset().mockResolvedValue(null);
   uploadQueuedMock.mockReset().mockResolvedValue({ mediaId: 'm1' });
   enqueueTakeMock.mockReset();
@@ -265,6 +272,35 @@ describe('sendChatReelTakeTo into salons (RC-8)', () => {
     // The echo is drawn as a reel tile from the tap (its declaration is in the placeholder), as a DM's.
     expect(ctx.conversations.get('channel_s1')!.messages[0].content).toContain('reel-message');
     expect(ctx.playSendTone).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the take (file and ledger entry) BEFORE any bubble is drawn or attachment started (RC-8 step 4)', async () => {
+    const messaging = await freshMessaging();
+    const ctx = salonContext();
+    const order: string[] = [];
+    keepTakeMock.mockImplementation(async (input: { conversationKey: string }) => {
+      order.push(`keep:${input.conversationKey}`);
+      // A kill at this await: nothing is drawn, nothing started, and the tone is not played.
+      expect(ctx.conversations.get(input.conversationKey)!.messages).toHaveLength(0);
+      expect(startSalonMock).not.toHaveBeenCalled();
+      expect(ctx.playSendTone).not.toHaveBeenCalled();
+      return 'key-b64';
+    });
+    startSalonMock.mockImplementation(() => order.push('start'));
+    await messaging.sendChatReelTakeTo(take(), ['channel_s1', 'channel_s2'], ctx);
+    expect(order).toEqual(['keep:channel_s1', 'keep:channel_s2', 'start', 'start']);
+    // The attachment is handed over as already kept: the keep is not done a second time.
+    expect(started().every((i) => (i as unknown as { alreadyKept: boolean }).alreadyKept)).toBe(
+      true
+    );
+  });
+
+  it('a take the device could not keep goes on in memory: the attachment is NOT marked kept, so it says so', async () => {
+    const messaging = await freshMessaging();
+    keepTakeMock.mockResolvedValue(null);
+    await messaging.sendChatReelTakeTo(take(), ['channel_s1'], salonContext());
+    expect(startSalonMock).toHaveBeenCalledTimes(1);
+    expect((started()[0] as unknown as { alreadyKept: boolean }).alreadyKept).toBe(false);
   });
 
   it('gives each salon a preparer, uploads as chat-reel, and declares the uploaded file on the post', async () => {

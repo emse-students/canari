@@ -306,20 +306,74 @@ async function keepForRestart(item: Attachment): Promise<void> {
   }
 }
 
-/** Writes (or rewrites) the ledger entry that names the kept file, for the item as it stands now. */
-function recordLedgerEntry(item: Attachment, blobKeyB64: string): boolean {
-  return recordUnsentSalonText(item.userId, {
-    messageId: item.messageId,
-    conversationKey: item.conversationKey,
+/** What names a kept salon file in the ledger: the fields {@link recordSalonTakeEntry} writes. */
+export interface SalonTakeEntryInput {
+  userId: string;
+  messageId: string;
+  conversationKey: string;
+  sentAt: number;
+  replyTo?: OutboxEntry['replyTo'];
+  media: NonNullable<OutboxEntry['media']>;
+  /** The blob id when not the message id (a prepared reel). */
+  blobId?: string;
+}
+
+/** Writes (or rewrites) the ledger entry that names a kept file. False when the device refused it. */
+export function recordSalonTakeEntry(input: SalonTakeEntryInput, blobKeyB64: string): boolean {
+  return recordUnsentSalonText(input.userId, {
+    messageId: input.messageId,
+    conversationKey: input.conversationKey,
     text: '',
-    sentAt: item.sentAt,
-    ...(item.replyTo ? { replyTo: item.replyTo } : {}),
+    sentAt: input.sentAt,
+    ...(input.replyTo ? { replyTo: input.replyTo } : {}),
     attachment: {
-      media: item.media,
+      media: input.media,
       blobKeyB64,
-      ...(item.blobId !== item.messageId ? { blobId: item.blobId } : {}),
+      ...(input.blobId && input.blobId !== input.messageId ? { blobId: input.blobId } : {}),
     },
   });
+}
+
+/** Writes (or rewrites) the ledger entry that names the kept file, for the item as it stands now. */
+function recordLedgerEntry(item: Attachment, blobKeyB64: string): boolean {
+  return recordSalonTakeEntry(item, blobKeyB64);
+}
+
+/**
+ * THE DURABLE POINT OF A TAKE SENT TO A SALON (RC-8 step 4, 2027-01-01): the file is written to the
+ * blob store, then its ledger entry, and ONLY THEN does the caller read a poster, draw a bubble or
+ * play the send tone. Before this the keep was a fire-and-forget promise started AFTER the echo and
+ * the ThumbHash, so a kill a few hundred milliseconds after the tap lost the take. Resolves with the
+ * blob key when the take is durable (hand the attachment to {@link startSalonAttachment} with
+ * `alreadyKept`), or `null` when the device refused it (logged at warn: `startSalonAttachment`
+ * without `alreadyKept` then tries once more and tells the member). Never throws.
+ */
+export async function keepSalonTakeAtTap(
+  input: SalonTakeEntryInput & { file: File; log: (line: string) => void }
+): Promise<string | null> {
+  const { userId, messageId, log } = input;
+  log(`[MEDIA] salon take ${messageId.slice(0, 8)}... keeping its file before anything else`);
+  let wroteBlob = false;
+  try {
+    const blobKeyB64 = await keepSalonAttachment(userId, messageId, input.file);
+    wroteBlob = true;
+    if (!recordSalonTakeEntry(input, blobKeyB64)) {
+      console.warn(
+        `[MEDIA] ${messageId.slice(0, 8)}... take NOT kept: the ledger refused the entry`
+      );
+      await dropSalonAttachment(userId, messageId);
+      return null;
+    }
+    log(`[MEDIA] ${messageId.slice(0, 8)}... salon take file and ledger entry kept at the tap`);
+    return blobKeyB64;
+  } catch (error) {
+    console.warn(
+      `[MEDIA] ${messageId.slice(0, 8)}... salon take NOT kept at the tap: ${String(error)}`
+    );
+    return null;
+  } finally {
+    if (wroteBlob) endSalonAttachmentWrite(userId, messageId);
+  }
 }
 
 /** Chains one attempt behind the salon's previous upload. */

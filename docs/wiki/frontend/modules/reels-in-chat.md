@@ -1849,6 +1849,18 @@ It is behind the same switch as the rest (`CHAT_REEL_WRITER_ENABLED`).
   app leaving the view stopped keeps the row 'queued' and prepares it again, once, when the app is back in
   view (`holdForView` in `salonAttachmentSend.ts`, the DM outbox's rule; built 2026-12-31, pinned by
   `salonAttachmentSend.reel.test.ts`); a take with no preparer is parked, never uploaded raw.
+- **The durable point of a salon take (fixed 2027-01-01, RC-8 step 4 failed on the Mi 9T):** the tap is durable
+  once `keepSalonTakeAtTap` resolves - the file in the blob store, THEN its ledger entry - and it is the FIRST
+  async step of `sendReelToSalons`. Before, the keep was a fire-and-forget promise started by
+  `startSalonAttachment` AFTER the poster's ThumbHash and the echo draw, so a `force-stop` 0.3 s or 0.9 s
+  after the tap landed before the write and nothing resumed (the control without a kill worked). Now the
+  poster, the echo, the send tone and the upload all come after it; the poster's ThumbHash is added by
+  rewriting the entry. A device that refuses the keep returns `null`, warns, and the attachment is started
+  NOT `alreadyKept` so it tries once more and tells the member. Pinned by `salonAttachmentSend.durable.test.ts`
+  (no entry while the blob write is pending, entry on resolve) and `useMessaging.reelTakeTo.svelte.test.ts`
+  (keep before any bubble, attachment or tone). Not native: the take is a web `File`; the camera's own
+  native step is not involved in this path. A kill still loses the take if it lands during the blob write
+  itself (the bytes must reach disk); RC-8 step 4 is to be re-read on the next pre-release.
 - **The file is a `chat-reel`** (swept by age, counted in the member's chat-reel budget, always
   through a resumable session) and **the message declares it**: `reelMediaId` in clear beside the
   ciphertext, on every post of the send (the first and each retry), which is what lets a moderator's
