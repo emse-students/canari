@@ -84,7 +84,7 @@ import_macos_certificate() {
   security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpass" "$kc" > /dev/null
   # shellcheck disable=SC2046
   security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
-  if ! security find-identity -v -p codesigning "$kc" | grep -qF "$MACOS_DEVID_SIGNING_IDENTITY"; then
+  if ! security find-identity -v -p codesigning "$kc" | grep -F "$MACOS_DEVID_SIGNING_IDENTITY" > /dev/null; then
     echo "::error title=macOS signing identity not in the imported keychain::the .p12 imported but holds no valid codesigning identity named by MACOS_DEVID_SIGNING_IDENTITY"
     exit 1
   fi
