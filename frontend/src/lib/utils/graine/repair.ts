@@ -34,7 +34,9 @@ import { distributionEpochFor, GraineDistributionUnavailableError } from './seed
 import { isInEpochGap } from '$lib/utils/chat/epochGapRegistry';
 import { canonicalUserId, deviceIdOfLeaf, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
 import { isStateChannelId, stateScopeOf } from './stateScope';
+import { forgetCommunityRoster } from './communityRoster';
 import { forgetOpenedNicknames, resetOpenedNicknames } from './openedNicknames';
+import { forgetWantedNicknamesOf } from './wantedNicknames';
 import { forgetStateAsks, resetStateAsks } from './stateReadLedger';
 import { forgetStateSeedNotes } from './stateSeedNotes';
 import { forgetStateIntents } from './stateIntentJournal';
@@ -2021,6 +2023,9 @@ export function forgetWorkspaceRepairState(
   historyAsked.delete(workspaceId);
   forgetStateAsks(workspaceId);
   forgetOpenedNicknames(workspaceId);
+  // The roster and the wanted re-seals of a community that left this device go with it.
+  forgetCommunityRoster(workspaceId);
+  forgetWantedNicknamesOf(workspaceId);
   historyUnanswerableAt.delete(workspaceId);
   closeHistoryRequest(workspaceId, 'the community left this device');
   if (isGraineReady()) {

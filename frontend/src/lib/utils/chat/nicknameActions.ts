@@ -17,6 +17,7 @@ import { sealNicknameState } from '$lib/utils/graine/stateGestures';
 import {
   checkCarriedText,
   holdOpenedNicknames,
+  openedNicknamesMark,
   heldNicknameIdentity,
   heldNicknameStatement,
   heldOpenedNicknames,
@@ -191,6 +192,9 @@ export async function loadCommunityNicknames(workspaceId: string): Promise<boole
   // The sealed records are read beside the list but NEVER gate it: the list is applied the moment it
   // answers (with the records a previous read held), and the records re-resolve it on completion. A
   // failure or a stall of theirs leaves the plaintext (said by the reader).
+  // The merge mark is taken BEFORE the records request starts: a one-member merge made after it
+  // (the signal path) is newer than this read's answer and must survive its hold.
+  const mergeMark = openedNicknamesMark();
   const recordsRead = readOpenedNicknames(workspaceId);
   try {
     entries = await channelService.listCommunityNicknames(workspaceId);
@@ -236,8 +240,8 @@ export async function loadCommunityNicknames(workspaceId: string): Promise<boole
   // THE SAME SEQUENCE GUARDS THE HOLD: an older overlapping read must never overwrite the snapshot a
   // newer one holds (it would hand the event path records older than the register).
   if (listReads.get(workspaceId) !== seq) return true;
-  holdOpenedNicknames(workspaceId, opened);
-  for (const entry of entries) applyResolved(scope, workspaceId, entry, opened);
+  const held = holdOpenedNicknames(workspaceId, opened, mergeMark);
+  for (const entry of entries) applyResolved(scope, workspaceId, entry, held);
   restateMirroredScope(scope);
   return true;
 }
@@ -427,12 +431,28 @@ async function refreshMemberOnce(
   console.info(`[NICKNAME] ${why}: re-reading the record of member ${memberId.slice(0, 8)}`);
   const read = await readOpenedNicknames(workspaceId, undefined, memberId);
   if (!read) return; // said by the reader: the held snapshot and the plaintext stay
+  let stale = false;
   const authorized = await authorizeOpenedNicknames(
     workspaceId,
     read,
     [{ userId, memberId }],
-    async () => heldCommunityRoster(workspaceId)
+    async () => heldCommunityRoster(workspaceId),
+    {
+      held: true,
+      onStale: () => {
+        stale = true;
+      },
+    }
   );
+  if (stale) {
+    // A verdict against a HELD roster is not final (a promotion since it was read): ONE coalesced
+    // list-level read fetches a fresh roster and judges every record again, accusing only there.
+    console.info(
+      `[NICKNAME] ${why}: the writer of member ${memberId.slice(0, 8)} is no moderator in the held roster, the list is read for a fresh one`
+    );
+    await refreshCommunityNicknames(workspaceId, why);
+    return;
+  }
   const record = authorized.get(memberId.toLowerCase()) ?? null;
   const opened = mergeOpenedNickname(workspaceId, memberId, record);
   const scope = communityNicknameScope(workspaceId);

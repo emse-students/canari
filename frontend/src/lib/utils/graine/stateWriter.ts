@@ -957,8 +957,8 @@ let nicknameIntentEnded: NicknameIntentEndedListener | null = null;
 
 /**
  * The nickname gesture asks to be told when the resume ENDS a write of a member's nickname record: a
- * newer edit made while that earlier write was unended got `retry-later` and is sealed then, from the
- * latest plaintext answer (N4 preparation). One listener; a null clears it.
+ * newer edit made while that earlier write was unended got `earlier-unended` and is sealed then, from
+ * the latest plaintext answer (N4 preparation). One listener; a null clears it.
  */
 export function setNicknameIntentEndedListener(listener: NicknameIntentEndedListener | null): void {
   nicknameIntentEnded = listener;

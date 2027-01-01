@@ -46,7 +46,8 @@ describe('authorizeOpenedNicknames', () => {
     // MUTATION: dropping the isReset test from the self rule keeps this record and fails here.
     const kept = await authorizeOpenedNicknames(WS, record('bob', false), ids, rosterOf(ROSTER));
     expect(kept.size).toBe(0);
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('ACCUSATION'));
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('demoted or never granted'));
+    expect(console.error).not.toHaveBeenCalled();
   });
 
   it('keeps a current moderator, whatever they wrote', async () => {
@@ -56,13 +57,27 @@ describe('authorizeOpenedNicknames', () => {
     }
   });
 
-  it('accuses a CURRENT member with no grant who is not that member resetting', async () => {
+  it('refuses, at WARN and not ERROR, a CURRENT member with no grant who is not that member resetting', async () => {
     // MUTATION: accepting any sender fails here (a demoted writer's record would name people).
     for (const sender of ['demoted', 'eve']) {
       const kept = await authorizeOpenedNicknames(WS, record(sender, false), ids, rosterOf(ROSTER));
       expect(kept.size).toBe(0);
     }
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('ACCUSATION'));
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('demoted or never granted'));
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it('against a HELD roster a no-grant verdict is not final: nothing is said as wrong and the member is reported stale', async () => {
+    // MUTATION: deciding against a held roster refuses a writer promoted since it was read.
+    const stale: string[] = [];
+    const kept = await authorizeOpenedNicknames(WS, record('eve', false), ids, rosterOf(ROSTER), {
+      held: true,
+      onStale: (m) => stale.push(m),
+    });
+    expect(kept.size).toBe(0);
+    expect(stale).toEqual([M_BOB]);
+    expect(console.warn).not.toHaveBeenCalled();
+    expect(console.error).not.toHaveBeenCalled();
   });
 
   it('lets a record STAND when its writer is no longer a member (a departed moderator), at info', async () => {

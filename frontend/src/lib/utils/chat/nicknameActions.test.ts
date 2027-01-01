@@ -540,6 +540,51 @@ describe('refreshMemberNickname - the targeted re-read on the record-written sig
     expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Plain');
   });
 
+  it('a writer promoted after the held roster was read is NOT accused: one list read picks the promotion up', async () => {
+    await learnBob();
+    // The held roster does not know that 'late' was promoted; the fresh detail answer does.
+    holdCommunityRoster('w1', {
+      moderators: new Set(['mod']),
+      members: new Set(['mod', 'bob', 'late']),
+    });
+    getWorkspaceDetailById.mockResolvedValue({
+      members: [
+        { userId: 'mod', roleIds: ['r1'] },
+        { userId: 'bob', roleIds: [] },
+        { userId: 'late', roleIds: ['r1'] },
+      ],
+      roles: [{ id: 'r1', name: 'Moderateur', permissions: ['channel.moderate'] }],
+    });
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    readOpenedNicknames.mockResolvedValue(new Map([[M1, rec('Sealed', 'late')]]));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await refreshMemberNickname('w1', M1, 'test');
+    // MUTATION: accusing against the held roster logs an error and leaves the plaintext.
+    expect(error).not.toHaveBeenCalled();
+    expect(listCommunityNicknames).toHaveBeenCalledTimes(1);
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Sealed');
+  });
+
+  it('a one-member merge made while a list read was in flight survives that list read (N2)', async () => {
+    await learnBob();
+    holdCommunityRoster('w1', { moderators: new Set(['mod']), members: new Set(['mod', 'bob']) });
+    // The list read's records request is parked: it asked BEFORE the merge below.
+    let release: (v: unknown) => void = () => {};
+    readOpenedNicknames.mockReturnValueOnce(new Promise((r) => (release = r)));
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    const listRead = loadCommunityNicknames('w1');
+    // The signal path completes meanwhile with the member's NEW record.
+    readOpenedNicknames.mockResolvedValueOnce(new Map([[M1, rec('Newer')]]));
+    await refreshMemberNickname('w1', M1, 'test');
+    expect(heldOpenedNicknames('w1')?.get(M1)?.nickname).toBe('Newer');
+    // The parked answer is OLDER (no record for the member at all): it must not erase the merge.
+    release(new Map());
+    await listRead;
+    // MUTATION: holding without the merge mark drops 'Newer' and shows the plaintext.
+    expect(heldOpenedNicknames('w1')?.get(M1)?.nickname).toBe('Newer');
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Newer');
+  });
+
   it('a member this device does not know yet takes ONE list-level read instead', async () => {
     listCommunityNicknames.mockResolvedValue([listed()]);
     readOpenedNicknames.mockResolvedValue(new Map());

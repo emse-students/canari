@@ -38,6 +38,12 @@ export function deleteWanted(key: string): void {
   wanted.delete(key);
 }
 
+/** Drops every wanted entry of a community (it left this device). */
+export function forgetWantedNicknamesOf(workspaceId: string): void {
+  const prefix = `${workspaceId.toLowerCase()}|`;
+  for (const key of wanted.keys()) if (key.startsWith(prefix)) wanted.delete(key);
+}
+
 /** Forgets every wanted nickname (tests, sign-out). */
 export function resetWantedNicknames(): void {
   wanted.clear();

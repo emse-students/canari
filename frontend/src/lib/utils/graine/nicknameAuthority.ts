@@ -91,12 +91,20 @@ export async function readCommunityRoster(workspaceId: string): Promise<Communit
  * them against). `getRoster` is called at most once, and only when a record needs it; it returns the
  * HELD roster on the signal path (no fetch) and a fresh read on a list-level read. Never throws; a
  * dropped record leaves the plaintext naming the member.
+ *
+ * `held` says the roster may be STALE (the signal path): a "current member, no grant" verdict reached
+ * against it is not final, since the writer may have been promoted after the roster was read. Such a
+ * record is not applied and not said to be wrong; `onStale` hears its member so the caller can take
+ * ONE list-level read and judge again against the fresh roster. Against a fresh roster the same
+ * verdict is a WARN, not an error: the reader cannot tell a demoted moderator from a member who never
+ * held a grant, and the first wrote honestly.
  */
 export async function authorizeOpenedNicknames(
   workspaceId: string,
   opened: OpenedNicknames,
   identities: readonly NicknameIdentity[],
-  getRoster: () => Promise<CommunityRoster | null | undefined>
+  getRoster: () => Promise<CommunityRoster | null | undefined>,
+  options: { held?: boolean; onStale?: (memberId: string) => void } = {}
 ): Promise<OpenedNicknames> {
   console.debug(
     `[STATE] checking who wrote the ${opened.size} nickname record(s) of community ${workspaceId.slice(0, 8)}`
@@ -143,9 +151,14 @@ export async function authorizeOpenedNicknames(
         `[STATE] nickname record of member ${memberId.slice(0, 8)}: its writer is no longer a member of the community, the record stands`
       );
       kept.set(memberId, record);
+    } else if (options.held) {
+      console.info(
+        `[STATE] nickname record of member ${memberId.slice(0, 8)}: its writer holds no grant in the roster this device holds, which may be stale: judged again against a fresh one`
+      );
+      options.onStale?.(memberId);
     } else {
-      console.error(
-        `[STATE] ACCUSATION: the nickname record of member ${memberId.slice(0, 8)} was written by ${sender.slice(0, 8)}, a member holding no moderation grant who is not that member resetting: not applied`
+      console.warn(
+        `[STATE] the nickname record of member ${memberId.slice(0, 8)} was written by ${sender.slice(0, 8)}, a member holding no moderation grant now (demoted or never granted: not told apart) and not that member resetting: not applied`
       );
     }
   }
