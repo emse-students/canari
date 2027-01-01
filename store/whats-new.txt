@@ -1,6 +1,4 @@
-version: 1.12.5
+version: 1.12.6
 Nouveau :
-- CanaQuiz : des questions à réponse libre
-- Les réactions rejoignent la notification de la conversation
-- Les posts à plusieurs photos partent plus vite
-- Les notifications arrivent plus sûrement
+- La transcription des vocaux est plus juste et plus légère
+- Les notifications et l'historique des conversations sont plus fiables
