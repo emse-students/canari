@@ -10,7 +10,6 @@
   import { GameSession } from '$lib/canaquiz/gameSession.svelte';
   import {
     editIdea,
-    HostViewStaleError,
     endGame,
     memberClient,
     nextGame,
@@ -22,6 +21,7 @@
   } from '$lib/canaquiz/gameApi';
   import { hostNext, joinTarget } from '$lib/canaquiz/gameView';
   import { endThenLeave } from '$lib/canaquiz/hostStop';
+  import { runHostCommand } from '$lib/canaquiz/hostCommand';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
@@ -75,23 +75,13 @@
   ): Promise<boolean> {
     if (busy) return false;
     busy = true;
-    failure = null;
     try {
-      await run();
-      await session?.refresh('host command');
-      return true;
-    } catch (err) {
-      if (err instanceof HostViewStaleError) {
-        // The game moved on by itself (a timer) before the tap: no failure to announce, the fresh state
-        // is the answer, and the host decides again from what it now shows.
-        Log.i('CANAQUIZ', 'host command was stale, showing the current state', err);
-        await session?.refresh('host command stale');
-        return false;
-      }
-      Log.w('CANAQUIZ', 'host command refused', err);
-      failure = failureText;
-      await session?.refresh('host command failed');
-      return false;
+      return await runHostCommand({
+        run,
+        refresh: (why) => session?.refresh(why) ?? Promise.resolve(),
+        setFailure: (text) => (failure = text),
+        failureText,
+      });
     } finally {
       busy = false;
     }
@@ -100,7 +90,9 @@
   function advance(): Promise<boolean> {
     if (!game || !next) return Promise.resolve(false);
     const s = game;
-    return command(() => (s.status === 'lobby' ? startGame(gameId) : nextGame(gameId, next.from)));
+    return command(() =>
+      s.status === 'lobby' ? startGame(gameId) : nextGame(gameId, next.from, next.phase)
+    );
   }
 
   function kick(playerId: string): Promise<boolean> {

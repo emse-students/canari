@@ -78,6 +78,7 @@ import {
 import {
   autoGroup,
   brainstormReveal,
+  hostViewIsStale,
   groupsOf,
   ideaKey,
   judgeIdeas,
@@ -647,11 +648,11 @@ export class CanaquizGameService {
   }
 
   /** Host: advance (close the open question early, reveal to ranking, ranking to the next question). */
-  async next(gameId: string, userId: string, from: string): Promise<GameState> {
+  async next(gameId: string, userId: string, from: string, phase?: string): Promise<GameState> {
     return this.transition(gameId, userId, 'next', async (m, game, events) => {
       // The host names the state it saw (REQUIRED): a timer that closed the question between the click
       // and the server must not make the click skip a reveal nobody looked at.
-      if (from !== game.status) throw this.badState(game, 'next');
+      if (hostViewIsStale(from, phase, game.status, game.phase)) throw this.badState(game, 'next');
       const q = game.questions[game.currentIndex];
       switch (game.status) {
         case 'question':

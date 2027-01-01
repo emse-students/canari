@@ -74,3 +74,17 @@ describe('nextGame', () => {
     await expect(nextGame('g1', 'lobby')).resolves.toBeUndefined();
   });
 });
+
+describe('nextGame body', () => {
+  it('sends the brainstorm step only when there is one (an old server keeps reading `from`)', async () => {
+    apiFetch.mockReset();
+    apiFetch.mockImplementation(async () => json(200, {}));
+    await nextGame('g1', 'question', 'group');
+    await nextGame('g1', 'reveal');
+    expect(JSON.parse(apiFetch.mock.calls[0][1].body)).toEqual({
+      from: 'question',
+      phase: 'group',
+    });
+    expect(JSON.parse(apiFetch.mock.calls[1][1].body)).toEqual({ from: 'reveal' });
+  });
+});

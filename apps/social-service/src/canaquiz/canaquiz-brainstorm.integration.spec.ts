@@ -318,6 +318,20 @@ maybe('CanaQuiz pin and brainstorm against PostgreSQL (migration 270)', () => {
     expect(s.reveal?.brainstorm?.top).toHaveLength(1);
   });
 
+  it('refuses a tap on a brainstorm step a timer already closed, and still accepts an old client', async () => {
+    const id = await toBrainstorm();
+    clock.advance(1000);
+    await ideas(id, 'alice', ['one']);
+    clock.advance(60_000); // the collect time runs out: the game is in its group step
+    await expect(games.next(id, 'host', 'question', 'collect')).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'CANAQUIZ_BAD_STATE' },
+    });
+    expect((await games.stateFor(id, 'host')).brainstorm?.phase).toBe('group'); // not skipped
+    // An old client names no step: it is accepted on the status alone.
+    expect((await games.next(id, 'host', 'question')).brainstorm?.phase).toBe('vote');
+  });
+
   it('pays nobody when nobody voted, and refuses a stale "next" as a typed bad state', async () => {
     const id = await toBrainstorm();
     clock.advance(1000);

@@ -2,6 +2,7 @@ import {
   autoGroup,
   brainstormReveal,
   groupsOf,
+  hostViewIsStale,
   ideaKey,
   judgeIdeas,
   judgeVotes,
@@ -124,5 +125,23 @@ describe('groups, tally and top', () => {
       top: [{ groupId: 0, text: 'Pizza', votes: 1, ideaCount: 2 }],
     });
     expect(JSON.stringify(reveal)).not.toContain('"a"');
+  });
+});
+
+describe('hostViewIsStale', () => {
+  it('compares the status alone when an older client sends no step', () => {
+    expect(hostViewIsStale('question', undefined, 'question', 'group')).toBe(false);
+    expect(hostViewIsStale('question', undefined, 'reveal', null)).toBe(true);
+  });
+
+  it('refuses a tap on a brainstorm step the game already left', () => {
+    expect(hostViewIsStale('question', 'collect', 'question', 'group')).toBe(true);
+    expect(hostViewIsStale('question', 'group', 'question', 'vote')).toBe(true);
+    expect(hostViewIsStale('question', 'group', 'question', 'group')).toBe(false);
+  });
+
+  it('refuses a step sent for a game that has none', () => {
+    expect(hostViewIsStale('question', 'vote', 'question', null)).toBe(true);
+    expect(hostViewIsStale('reveal', 'vote', 'reveal', null)).toBe(true);
   });
 });

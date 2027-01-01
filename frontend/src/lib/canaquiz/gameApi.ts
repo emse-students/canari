@@ -5,7 +5,14 @@ import { Log } from '$lib/utils/Log';
 import type { CanaquizCharacter } from './character';
 import { parseGameState } from './gameWire';
 import { CANAQUIZ_BAD_STATE } from './limits';
-import type { AnswerBody, GameMode, GameResults, GameState, GameStatus } from './gameTypes';
+import type {
+  AnswerBody,
+  BrainstormState,
+  GameMode,
+  GameResults,
+  GameState,
+  GameStatus,
+} from './gameTypes';
 
 /** How a screen talks to a game: a signed-in member, or a guest holding the token `join` gave. */
 export interface GameClient {
@@ -190,12 +197,16 @@ export class HostViewStaleError extends Error {
 }
 
 /** Host: moves the game on from `from` (the state the screen shows); a stale `from` throws {@link HostViewStaleError}. */
-export async function nextGame(gameId: string, from: GameStatus): Promise<void> {
-  Log.d('CANAQUIZ', `host moves on from ${from}`);
+export async function nextGame(
+  gameId: string,
+  from: GameStatus,
+  phase?: BrainstormState['phase']
+): Promise<void> {
+  Log.d('CANAQUIZ', `host moves on from ${from}${phase ? ` (${phase})` : ''}`);
   try {
     await memberJson(
       `games/${encodeURIComponent(gameId)}/next`,
-      { method: 'POST', body: JSON.stringify({ from }) },
+      { method: 'POST', body: JSON.stringify(phase ? { from, phase } : { from }) },
       'Moving on failed'
     );
   } catch (err) {

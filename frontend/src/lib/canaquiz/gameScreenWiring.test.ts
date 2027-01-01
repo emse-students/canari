@@ -47,7 +47,20 @@ it('the host stop goes through endThenLeave, so a refused end keeps the host on 
  */
 describe('the host page layout on a phone', () => {
   const style = page('canaquiz/game/[gameId]/+page.svelte').split('<style>')[1];
-  const rule = (selector: string) => style.slice(style.indexOf(`${selector} {`)).split('}')[0];
+  /** The whole block of the rule whose selector is EXACTLY `selector` (a line of its own), braces matched. */
+  const rule = (selector: string): string => {
+    const start = style.search(
+      new RegExp(`^  ${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{`, 'm')
+    );
+    expect(start).toBeGreaterThanOrEqual(0);
+    const open = style.indexOf('{', start);
+    let depth = 0;
+    for (let i = open; i < style.length; i++) {
+      if (style[i] === '{') depth++;
+      if (style[i] === '}' && --depth === 0) return style.slice(open, i + 1);
+    }
+    throw new Error(`rule ended nowhere: ${selector}`);
+  };
 
   it('scrolls by itself and reaches its content from the top', () => {
     const host = rule('.host');

@@ -98,10 +98,10 @@ describe('the host group list', () => {
 
 describe('the host button', () => {
   const at = (phase: BrainstormState['phase']) => hostNext(game({ phase }));
-  it('names the next step of the question and always sends from=question', () => {
-    expect(at('collect')).toEqual({ from: 'question', label: 'group' });
-    expect(at('group')).toEqual({ from: 'question', label: 'vote' });
-    expect(at('vote')).toEqual({ from: 'question', label: 'reveal' });
+  it('names the next step of the question and sends from=question and the step it saw', () => {
+    expect(at('collect')).toEqual({ from: 'question', phase: 'collect', label: 'group' });
+    expect(at('group')).toEqual({ from: 'question', phase: 'group', label: 'vote' });
+    expect(at('vote')).toEqual({ from: 'question', phase: 'vote', label: 'reveal' });
   });
 });
 
