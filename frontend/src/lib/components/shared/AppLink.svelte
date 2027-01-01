@@ -57,12 +57,16 @@
     {#if children}
       {@render children()}
     {:else}
-      {#if text}{text}{:else}<span class="wrap-anywhere">{shown.host}</span><span
+      {#if text}
+        {text}
+      {:else}
+        <span class="wrap-anywhere">{shown.host}</span><span
           class="text-fade inline-block max-w-[28ch] align-bottom"
           data-link-rest
         >
           {shown.rest}
-        </span>{/if}
+        </span>
+      {/if}
     {/if}
     <ArrowUpRight size={12} class="shrink-0 opacity-70" aria-hidden="true" />
   </a>
@@ -79,12 +83,16 @@
     {#if children}
       {@render children()}
     {:else}
-      {#if text}{text}{:else}<span class="wrap-anywhere">{shown.host}</span><span
+      {#if text}
+        {text}
+      {:else}
+        <span class="wrap-anywhere">{shown.host}</span><span
           class="text-fade inline-block max-w-[28ch] align-bottom"
           data-link-rest
         >
           {shown.rest}
-        </span>{/if}
+        </span>
+      {/if}
     {/if}
   </a>
 {/if}

@@ -1245,9 +1245,11 @@
 <EventFormModal
   open={depositModalOpen}
   heading={editingEventId ? m.asso_calendar_modal_edit_title() : m.calendar_deposit_modal_title()}
-  note={editingEventId
-    ? m.calendar_edit_owner_note({ association: editingOwnerName })
-    : m.calendar_deposit_pending_note()}
+  note={
+    editingEventId
+      ? m.calendar_edit_owner_note({ association: editingOwnerName })
+      : m.calendar_deposit_pending_note()
+  }
   editing={!!editingEventId}
   bind:values={depositValues}
   {capabilities}

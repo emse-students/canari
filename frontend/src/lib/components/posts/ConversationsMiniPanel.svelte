@@ -311,13 +311,15 @@
             imageMediaId={item.imageMediaId}
             unnamedGroup={item.unnamedGroup}
             lastActivityAt={item.lastActivityAt}
-            communityAvatar={item.salon
-              ? {
-                  id: item.salon.communityAvatarSeed,
-                  imageMediaId: item.salon.communityImageMediaId,
-                  name: item.salon.communityName,
-                }
-              : undefined}
+            communityAvatar={
+              item.salon
+                ? {
+                    id: item.salon.communityAvatarSeed,
+                    imageMediaId: item.salon.communityImageMediaId,
+                    name: item.salon.communityName,
+                  }
+                : undefined
+            }
             previewFallback={item.salon ? '' : undefined}
             onClick={() => navigateToConversation(item.meta.id)}
           />

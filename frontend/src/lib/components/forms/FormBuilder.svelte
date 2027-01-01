@@ -423,12 +423,14 @@
         {@attach fromAction(focusRow)}
         data-row-button
         onclick={onExpand}
-        aria-label={isBlock
-          ? m.form_block_open_aria({ kind: currentType?.label() ?? '', title: rowTitle })
-          : m.form_builder_open_question_aria({
-              n: questionIndex ?? 1,
-              title: item.label || m.form_builder_title_placeholder(),
-            })}
+        aria-label={
+          isBlock
+            ? m.form_block_open_aria({ kind: currentType?.label() ?? '', title: rowTitle })
+            : m.form_builder_open_question_aria({
+                n: questionIndex ?? 1,
+                title: item.label || m.form_builder_title_placeholder(),
+              })
+        }
         class="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-2 text-left"
       >
         {#if !isBlock}
@@ -445,12 +447,9 @@
         >
           {isBlock
             ? rowTitle || currentType?.label()
-            : item.label || m.form_builder_title_placeholder()}{#if item.required && !isBlock}<span
-              class="ml-0.5 text-red-500"
-              data-testid="required-mark"
-            >
-              *
-            </span>{/if}
+            : item.label || m.form_builder_title_placeholder()}{#if item.required && !isBlock}
+            <span class="ml-0.5 text-red-500" data-testid="required-mark">*</span>
+          {/if}
         </span>
         {#if currentType}
           {@const CurIcon = currentType.Icon}

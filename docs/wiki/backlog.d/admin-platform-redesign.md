@@ -1,4 +1,4 @@
-## Admin platform hub: one reading and one switch still waiting (owner, 2026-12-23)
+## Admin hub: one look on a phone and desktop, and one rollout switch (call relay) to retire later
 
 target: 1.12.6
 

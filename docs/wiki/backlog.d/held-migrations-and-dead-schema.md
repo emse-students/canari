@@ -1,4 +1,4 @@
-## P3 - Held migrations: baselines, notepad columns, tier keys and the last dead column
+## P3 - Database clean-up: delete the old migration files once proven, and the last dead columns
 
 target: 1.12.6
 
@@ -68,18 +68,6 @@ recorded, no baseline row: it runs the replaced files from disk, and is already 
 `BASELINE_UNUSED_IN_PRODUCTION`) has nothing to run once they are deleted, so it must become a typed
 refusal everywhere, with its test and a mutation proof like the other states.
 
-### Built 2026-12-29 - two held migrations, awaiting their approval lines
-
-The group-member entity no longer maps
-`dm_group_members.role` (asserted by `members.controller.grid.spec.ts`); its drop is chat-delivery `250`, built 2026-12-31 (below). `migration-drop-column.test.mjs`
-accepts an INERT mapping as unmapped only when `select`, `insert` and `update` are all false AND no `default`,
-`generated`, `asExpression` or date/version decorator is present (those still land in `INSERT ... RETURNING`). Chat-delivery `247` drops the redundant
-`queued_message ("recipientId", "deviceId")` index (a prefix of `IDX_queued_message_pull_keyset`, guarded: it refuses when
-the keyset index is missing or invalid); social `264` drops `associations."categoryId"`, `association_categories` and
-`association_logo_url_rewrites` (the categories route went on 2026-12-23, `prod-released` maps neither). Each header
-carries its COUNT BEFORE, its rollback floor and rollback note; each has an integration spec run by the CI job of its service.
-The baselines needed no regeneration: they equal the chain with the new files on top (`baseline.test.mjs`).
-
 ### P3 - drop `lydia_enrolled_businesses."enrolledAt"`, the one dead object left (the owner's verdict)
 
 Found by `bun tools/migration-baseline/churn.mjs`: filled by `DEFAULT now()` in migration `168`, never named by
@@ -113,16 +101,14 @@ advisory-lock path still works, a replay is a no-op) and `ProductsService.guardT
 the driver's refusal as the existing typed `TIER_VARIANT_EXISTS` / `TIER_BASE_EXISTS`
 ([cotisations](../cotisations-tiers.md)). It is deleted from this entry when it ships.
 
-
-### Built 2026-12-31 - the two drops that waited for `prod-released` to carry `1.12.5` (held, awaiting their approval lines)
+### The two drops that waited for `prod-released` to carry `1.12.5`: approved 2027-01-01, run with the `1.12.6` line
 
 `prod-released` is `v1.12.5`, whose tree maps neither object (re-checked: the group-member entity has no `role`,
 and no code of the image names `association_push_mutes`). Chat-delivery `250` drops `dm_group_members.role` and
 `dm_group_members_role_enum`; social `272` drops `canari_push_mute_to_bell()` (after its trigger) and
 `association_push_mutes`, and the erasure coverage no longer lists the table, which closes the accepted
 erasure window ([register](../compliance/register-of-processing.md)). Each header carries its COUNT BEFORE,
-rollback floor (`1.12.5`) and rollback note, and each has an integration spec run by its service's CI job. Delete
-this section when both ship.
+rollback floor (`1.12.5`) and rollback note, and each has an integration spec run by its service's CI job. **Their approval lines are merged (`infrastructure/migration-approvals.txt`), with core `060` and social `273`: they run on dev with the `1.12.6` pre-release and on production with its stable. Delete this section after the production read.** (Chat-delivery `247` and social `264` shipped in `1.12.5` with their lines and need no more than a ledger read.)
 
 Lead's read-only production proof, 2027-01-01: `association_push_mutes` holds 4 rows, all with a matching `account_bells`
 row at level `none` (0 rows without one; the mirror trigger is present), so 272 loses no choice; `dm_group_members.role`

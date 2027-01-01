@@ -723,12 +723,16 @@
       {:else if panes.length > 0}
         <div
           class="flex h-full w-full"
-          style:transform={panes.length > 1
-            ? `translate3d(calc(${-visibleIndex * 100}% + ${mediaDragX}px), 0, 0)`
-            : undefined}
-          style:transition={panes.length > 1 && !mediaDragging
-            ? `transform ${GESTURE.SETTLE_MS}ms cubic-bezier(0.2, 0, 0, 1)`
-            : 'none'}
+          style:transform={
+            panes.length > 1
+              ? `translate3d(calc(${-visibleIndex * 100}% + ${mediaDragX}px), 0, 0)`
+              : undefined
+          }
+          style:transition={
+            panes.length > 1 && !mediaDragging
+              ? `transform ${GESTURE.SETTLE_MS}ms cubic-bezier(0.2, 0, 0, 1)`
+              : 'none'
+          }
           data-reel-strip
         >
           {#each panes as pane, i (i)}

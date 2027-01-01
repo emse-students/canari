@@ -293,7 +293,13 @@
     <span class="text-text-muted text-xs font-semibold">{m.asso_partnership_mode_label()}</span>
     {#if isNew}
       <div class="flex flex-wrap gap-3">
-        {#each [['code_pool', m.asso_partnership_mode_code_pool()], ['shared_code', m.asso_partnership_mode_shared_code()], ['text', m.asso_partnership_mode_text()]] as [value, label] (value)}
+        {#each
+          [
+            ['code_pool', m.asso_partnership_mode_code_pool()],
+            ['shared_code', m.asso_partnership_mode_shared_code()],
+            ['text', m.asso_partnership_mode_text()],
+          ] as [value, label] (value)
+        }
           <label class="flex cursor-pointer items-center gap-2 text-sm">
             <input
               type="radio"

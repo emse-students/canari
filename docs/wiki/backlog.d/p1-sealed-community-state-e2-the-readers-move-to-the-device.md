@@ -1,4 +1,4 @@
-## P1 - sealed community state, slice E2: the readers move to the device
+## P1 - Hide community names from the server: move the readers to the device (push titles and the next server step)
 
 target: 1.12.6
 

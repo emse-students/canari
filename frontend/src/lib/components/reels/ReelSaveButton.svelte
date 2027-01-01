@@ -118,9 +118,11 @@
 {:else if denied}
   <Button
     variant="bare"
-    class={rail
-      ? 'ui-icon-button focus-visible:ring-accent-icon rounded-full text-white outline-none focus-visible:ring-2'
-      : 'focus-visible:ring-accent-icon inline-flex items-center gap-2 rounded-full bg-black/50 px-3 py-2 text-xs font-semibold text-white outline-none hover:bg-black/70 focus-visible:ring-2'}
+    class={
+      rail
+        ? 'ui-icon-button focus-visible:ring-accent-icon rounded-full text-white outline-none focus-visible:ring-2'
+        : 'focus-visible:ring-accent-icon inline-flex items-center gap-2 rounded-full bg-black/50 px-3 py-2 text-xs font-semibold text-white outline-none hover:bg-black/70 focus-visible:ring-2'
+    }
     aria-label={rail ? m.reels_open_settings() : undefined}
     title={rail ? m.reels_open_settings() : undefined}
     onclick={settings}

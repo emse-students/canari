@@ -79,7 +79,12 @@
             <AppLink href={segment.value} />
           {/if}
         {:else}
-          {#each splitWithHighlight(segment.value, normalizedSearchTerm) as part, pIndex (`${pIndex}-${part.text}`)}
+          {#each
+            splitWithHighlight(
+              segment.value,
+              normalizedSearchTerm
+            ) as part, pIndex (`${pIndex}-${part.text}`)
+          }
             {#if part.hit}
               <mark class="bg-accent/20 rounded px-0.5 text-inherit">
                 <EmojiText text={part.text} />

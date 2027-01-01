@@ -673,7 +673,8 @@
         rows={grid.rows}
         columns={grid.columns}
         isDuplicate={(axis, label) =>
-          (axis === 'rows' ? duplicateRows : duplicateColumns).has(productGridLabelKey(label))}
+          (axis === 'rows' ? duplicateRows : duplicateColumns).has(productGridLabelKey(label))
+        }
         onRename={renameEntry}
         onAddBlank={(axis) => {
           const added = addBlankEntry(grid, axis);
@@ -736,9 +737,11 @@
               tableFeedback = '';
               toggleClosedCell(grid, row.id, column.id);
             }}
-            aria-label={closed
-              ? m.form_pgrid_cell_closed_aria({ row: row.label, column: column.label })
-              : m.form_pgrid_cell_open_aria({ row: row.label, column: column.label })}
+            aria-label={
+              closed
+                ? m.form_pgrid_cell_closed_aria({ row: row.label, column: column.label })
+                : m.form_pgrid_cell_open_aria({ row: row.label, column: column.label })
+            }
             title={closed ? m.form_pgrid_cell_reopen_title() : m.form_pgrid_cell_close_title()}
             class="flex h-11 w-full min-w-18 items-center justify-center rounded-lg text-xs transition-colors max-sm:min-w-0 {closed
               ? 'border-text-muted bg-cn-surface-alt text-text-main border border-dashed font-bold line-through'

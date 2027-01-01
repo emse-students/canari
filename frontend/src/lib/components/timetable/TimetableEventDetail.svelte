@@ -102,20 +102,20 @@
     {#if event.room}
       <li class="flex items-start gap-2" data-detail-room>
         <MapPin size={16} class="text-text-muted mt-0.5 shrink-0" />
-        <span><span class="sr-only">{m.timetable_detail_room()} : </span>{event.room}</span>
+        <span><span class="sr-only">{m.timetable_detail_room()} :</span>{event.room}</span>
       </li>
     {/if}
     {#if event.teacher}
       <li class="flex items-start gap-2" data-detail-teacher>
         <UserRound size={16} class="text-text-muted mt-0.5 shrink-0" />
-        <span><span class="sr-only">{m.timetable_detail_teacher()} : </span>{event.teacher}</span>
+        <span><span class="sr-only">{m.timetable_detail_teacher()} :</span>{event.teacher}</span>
       </li>
     {/if}
     {#if event.description && !compact}
       <li class="flex items-start gap-2" data-detail-description>
         <AlignLeft size={16} class="text-text-muted mt-0.5 shrink-0" />
         <span class="whitespace-pre-line">
-          <span class="sr-only">{m.timetable_detail_description()} : </span>{event.description}
+          <span class="sr-only">{m.timetable_detail_description()} :</span>{event.description}
         </span>
       </li>
     {/if}
@@ -123,7 +123,7 @@
       <li class="flex items-start gap-2" data-detail-note>
         <StickyNote size={16} class="text-text-muted mt-0.5 shrink-0" />
         <span class="whitespace-pre-line">
-          <span class="sr-only">{m.timetable_layer_note_label()} : </span>{note}
+          <span class="sr-only">{m.timetable_layer_note_label()} :</span>{note}
         </span>
       </li>
     {/if}

@@ -62,7 +62,8 @@
         onclick={() =>
           void goto(
             resolve('/vss/referents/[id]', { id: dispositifUuid(invitation?.dispositif ?? '') })
-          )}
+          )
+        }
       >
         {m.vss_ref_join_done()}
       </Button>

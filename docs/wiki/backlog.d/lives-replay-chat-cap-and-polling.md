@@ -1,8 +1,10 @@
-## P2 - Lives: replay, chat, viewer cap, moderation, broadcast and polling
+## P2 - Lives: how many viewers the server can carry, replay chat, and the replay reading
 
 target: 1.12.7
 
 Consolidated by chantier (owner, 2026-12-14). Reduced 2026-12-17: the card length, the per-live seat sets and the told poll interval are built. Reduced 2026-12-31: the viewer swarm, the lease gate and the shared tail are built. Readings that carry the `Reading owed - ` title stay separate entries.
+
+_2027-01-01: when the next live-swarm pull request lands, pin `devOnlyOrigin` in `tools/live-swarm/stats.mjs` to the dev estate suffix (it accepts `dev.<any domain>` today; reviewer note on #5598)._
 
 ### `LIVE_HOST_EGRESS_BPS` (90 Mb/s) rests on the workstation's path, not on the host: re-derive it and the 24-seat cap
 

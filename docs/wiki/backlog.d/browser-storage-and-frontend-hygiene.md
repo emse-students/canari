@@ -1,8 +1,6 @@
-## Frontend hygiene: storage failures, silent catches, noise, residuals and SvelteKit 3
+## P3 - Front-end clean-up: four warnings and errors that wait for a real log before they can be fixed
 
 target: 1.12.6
-
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 
 ### The 1.5.1 Pixel log - what the catch-up fix left (2026-10-30)
 
@@ -35,4 +33,4 @@ SvelteKit 3 is in (`^3.5.3` in `frontend/package.json`). What the audit of #2613
 
 ### P3 - WebKit's `UnknownError` "Connection to Indexed Database server lost": the throw is classified, the request path is not (review of #4488, 2026-12-06)
 
-Built: `isClosedConnectionThrow` (`db/idbConnection.ts`) now also names an `UnknownError` carrying that text, raised by `db.transaction()`, and it leaves as the typed `IdbConnectionClosedError` (the next call reopens once); no consumer reads the text. Still open: the same `UnknownError` can also surface on a REQUEST or on a transaction's `error` after it began, which `begin` never sees; the stores' own request wrappers do not classify it. NEVER seen in a log of ours. **Signal that reopens it:** a failure line from an `IndexedDbStorage` method on iOS Safari or the home-screen web app whose cause is that `UnknownError`, after a long suspension (bench iPhone, web app in the background overnight, then a send).
+Built: `isClosedConnectionThrow` (`db/idbConnection.ts`) now also names an `UnknownError` carrying that text, raised by `db.transaction()`, and it leaves as the typed `IdbConnectionClosedError` (the next call reopens once); no consumer reads the text. **Lead decision 2027-01-01: not built speculatively; the whole entry is evidence-only and waits on a first real log** (item 1 the `derived_inert` frames, the two `[PENDING]` and `[CanariDBLog]` lines, and this one). Still open: the same `UnknownError` can also surface on a REQUEST or on a transaction's `error` after it began, which `begin` never sees; the stores' own request wrappers do not classify it. NEVER seen in a log of ours. **Signal that reopens it:** a failure line from an `IndexedDbStorage` method on iOS Safari or the home-screen web app whose cause is that `UnknownError`, after a long suspension (bench iPhone, web app in the background overnight, then a send).

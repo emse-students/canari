@@ -128,7 +128,8 @@
         rows="3"
         maxlength={LIVE_CUT_DETAILS_MAX}
         class="border-cn-border text-text-main bg-cn-surface w-full resize-y rounded-xl border px-3 py-2.5 text-sm outline-none"
-        data-live-withdraw-details></textarea>
+        data-live-withdraw-details
+      ></textarea>
     </label>
 
     {#if error}

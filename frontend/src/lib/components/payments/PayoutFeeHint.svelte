@@ -73,7 +73,11 @@
   }
 </script>
 
-{#if provider === 'lydia' && schedule !== undefined && (grossCents || memberCents || minCents || maxCents)}
+{#if
+  provider === 'lydia' &&
+  schedule !== undefined &&
+  (grossCents || memberCents || minCents || maxCents)
+}
   <div
     class="border-amber-warn/30 bg-amber-warn/10 text-amber-warn-text space-y-2 rounded-xl border px-4 py-3 text-xs"
     role="note"

@@ -468,7 +468,8 @@
             disabled={submitting}
             formId={`booking-${space.id}`}
             uploadFile={(itemId, file, transport) =>
-              uploadBookingAnswerFile(space.id, itemId, file, transport)}
+              uploadBookingAnswerFile(space.id, itemId, file, transport)
+            }
             fileHint={m.bookings_file_hint({ days: space.retentionDays })}
             fileTooManyError={m.bookings_refusal_files_pending()}
             onUploadingChange={(u) => (uploads[item.id] = u)}

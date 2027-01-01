@@ -1,8 +1,6 @@
-## P2 - MLS joins, Welcomes and the add lock
+## P2 - Encrypted groups: joining several devices at once and the lock that stalls a waiter
 
 target: 1.12.6
-
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 
 ### P3 - A foreground Add stores its Welcome in the same transaction as its commit: what is left
 

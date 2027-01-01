@@ -312,7 +312,8 @@
                 void toggleMyRepost(postId, repostedByMe).then((reposted) =>
                   onRepostChange(reposted)
                 );
-              })}
+              })
+            }
             class="{ROW} text-text-main hover:bg-accent/10 hover:text-accent-text"
           >
             <Repeat2 size={16} strokeWidth={2.5} />

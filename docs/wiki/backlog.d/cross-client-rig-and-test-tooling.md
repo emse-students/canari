@@ -1,4 +1,4 @@
-## P2 - Cross-client rig and test tooling
+## P2 - Test rig: re-run several scenarios to confirm fixes, and bring the iPhone and the other repos to the same tooling
 
 target: 1.12.6
 

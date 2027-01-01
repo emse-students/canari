@@ -127,7 +127,8 @@
         poster={TRANSPARENT_VIDEO_POSTER}
         class="absolute inset-0 h-full w-full object-cover"
         onloadedmetadata={(event) =>
-          setRatio(event.currentTarget.videoWidth, event.currentTarget.videoHeight)}
+          setRatio(event.currentTarget.videoWidth, event.currentTarget.videoHeight)
+        }
         data-reel-media
       ></video>
     {/if}

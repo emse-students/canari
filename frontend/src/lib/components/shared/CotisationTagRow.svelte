@@ -55,9 +55,11 @@
 <div class="min-w-0 flex-1">
   <p class="text-text-main truncate text-sm font-bold">{title}</p>
   <p class="text-text-muted mt-0.5 truncate text-xs">
-    {#if assoc}{m.cotisation_tag_role()} &middot;
+    {#if assoc}
+      {m.cotisation_tag_role()} &middot;
     {/if}{duration}{#if note}
-      &middot; {note}{/if}
+      &middot; {note}
+    {/if}
   </p>
 </div>
 {#if trailing}{@render trailing()}{/if}

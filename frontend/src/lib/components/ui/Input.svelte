@@ -166,10 +166,11 @@
         onclick={() => (revealed = !revealed)}
         data-input-reveal
       >
-        {#if revealed}<EyeOff size={20} aria-hidden="true" />{:else}<Eye
-            size={20}
-            aria-hidden="true"
-          />{/if}
+        {#if revealed}
+          <EyeOff size={20} aria-hidden="true" />
+        {:else}
+          <Eye size={20} aria-hidden="true" />
+        {/if}
       </button>
     {/if}
   </div>

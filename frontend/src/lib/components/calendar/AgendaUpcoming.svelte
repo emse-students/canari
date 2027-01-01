@@ -55,7 +55,8 @@
             : ''}"
         >
           {dayHeadingLabel(group.date, intlLocale())}{#if isToday(group.date)}
-            <span class="ml-1 font-semibold normal-case">· {m.calendar_upcoming_today()}</span>{/if}
+            <span class="ml-1 font-semibold normal-case">· {m.calendar_upcoming_today()}</span>
+          {/if}
         </h3>
         <ul>
           {#each group.events as ev (eventKey(ev))}
@@ -67,9 +68,11 @@
                 'pending'
                   ? 'opacity-60'
                   : ''}"
-                title={ev.status === 'pending'
-                  ? m.calendar_event_pending_title({ title: ev.title })
-                  : undefined}
+                title={
+                  ev.status === 'pending'
+                    ? m.calendar_event_pending_title({ title: ev.title })
+                    : undefined
+                }
                 onclick={() => onEventClick(ev)}
               >
                 <span
@@ -81,7 +84,8 @@
                   <span class="text-text-main block text-sm font-semibold">{ev.title}</span>
                   <span class="text-text-muted block text-xs">
                     {formatEventTimeRange(ev)}{#if owners}
-                      · {owners}{/if}
+                      · {owners}
+                    {/if}
                   </span>
                 </span>
               </Button>

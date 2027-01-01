@@ -469,9 +469,11 @@
         {level}
         loading={levelLoading}
         saving={levelSaving}
-        description={isGroupConversation
-          ? m.chat_group_notifications_description()
-          : m.chat_dm_notifications_description()}
+        description={
+          isGroupConversation
+            ? m.chat_group_notifications_description()
+            : m.chat_dm_notifications_description()
+        }
         headingId="group-notif-heading"
         error={levelError}
         onSelect={(next) => void setLevel(next)}
@@ -592,9 +594,11 @@
                   <UserName
                     userId={member}
                     scope={groupId || null}
-                    class={withoutDevice.has(member)
-                      ? 'text-text-muted text-fade text-sm font-semibold'
-                      : 'text-text-main text-fade text-sm font-semibold'}
+                    class={
+                      withoutDevice.has(member)
+                        ? 'text-text-muted text-fade text-sm font-semibold'
+                        : 'text-text-main text-fade text-sm font-semibold'
+                    }
                   />
                   {#if currentUserId && member.toLowerCase() === currentUserId.toLowerCase()}
                     <span
@@ -623,7 +627,10 @@
                   {/if}
                 </div>
 
-                {#if onRemoveMember && !(currentUserId && member.toLowerCase() === currentUserId.toLowerCase())}
+                {#if
+                  onRemoveMember &&
+                  !(currentUserId && member.toLowerCase() === currentUserId.toLowerCase())
+                }
                   <!--
                           Never offered on your own row: removing yourself is leaving the group, not
                           an admin action on a member.
@@ -646,9 +653,11 @@
                   <Button
                     variant="bare"
                     data-remove-member={member}
-                    aria-describedby={withoutDevice.has(member) || joiningDevice.has(member)
-                      ? `member-state-${member}`
-                      : undefined}
+                    aria-describedby={
+                      withoutDevice.has(member) || joiningDevice.has(member)
+                        ? `member-state-${member}`
+                        : undefined
+                    }
                     disabled={removeControlDisabled(false, memberOrder.pending)}
                     onclick={() => onRemoveMember?.(member)}
                     aria-label={m.chat_group_remove_member_label({
