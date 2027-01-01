@@ -9,17 +9,20 @@
 --   verdict  : `new` lists the type, `old` lacks it, `unreadable` could not be walked or decoded
 --              (the server serves it as is; the census's zero counts it as NOT zero)
 --
--- "Served" is the claim's own predicate: the package's own date has not elapsed (`notAfter`, or the
--- 84-day lifetime when it is null) AND its device is not actively revoked (a revoked device is
--- filtered out of the device list, so its rows are never served).
+-- "Served" APPROXIMATES the claim: the package's own date has not elapsed (`notAfter`, or the
+-- 84-day lifetime when it is null), its device is not actively revoked (a revoked device is filtered
+-- out of the device list), and a fallback row is at most 90 days old (`RETENTION_WINDOW_MS`, the
+-- window `getUserDevices` applies to the registered device). The real claim also judges a device's
+-- one-time rows AFTER its static row, and the filter passes a one-time row over only when the static
+-- one is not servable, so these counts bound what is served, they do not replay the claim.
 -- The walk is RFC 9420 sections 10 and 7.2, the twin of `readLeafExtensionTypes`
 -- (apps/chat-delivery-service/src/utils/key-package-kind.ts):
 --   version u16 || cipher_suite u16 || init_key<V> || encryption_key<V> || signature_key<V> ||
 --   credential (type u16 = basic, identity<V>) || versions<V> || cipher_suites<V> || extensions<V>
 -- and `<V>` is a 1-, 2- or 4-byte size prefix like `readMlsVarint` (prefix 11 reads as unreadable).
 -- A row that is not valid base64 is counted `unreadable` instead of aborting the query.
--- The exact, per-row census (`tools/key-package-kind-census`) reads the same fact in bun; the two
--- must agree.
+-- The per-row census (`tools/key-package-kind-census`) reads the same fact in bun; the two should
+-- agree up to the approximation above.
 --
 -- Run on production (the lead, read-only), in a read-only transaction so a slip cannot write:
 --   BEGIN TRANSACTION READ ONLY; \i key-package-kind-served.sql; ROLLBACK;
@@ -39,6 +42,7 @@ WITH RECURSIVE served AS (
               THEN decode(k."keyPackage", 'base64') END
     FROM key_package k
    WHERE COALESCE(k."notAfter", (k."createdAt" AT TIME ZONE 'UTC') + interval '84 days') > now()
+     AND k."createdAt" >= now() - interval '90 days'
      AND NOT EXISTS (SELECT 1 FROM revoked_device r
                       WHERE r."userId" = k."userId" AND r."deviceId" = k."deviceId"
                         AND r."revokedAt" > now() - interval '10 years')

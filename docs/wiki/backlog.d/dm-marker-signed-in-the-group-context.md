@@ -2,9 +2,9 @@
 
 target: 1.12.8
 
-_2027-01-01: retargeted to `1.12.8`, the marker flip. The filter flip of the owner's 2026-12-30 sequence was built in #5608 and WITHHELD after a deep review (below); the pull request keeps only the read-only count and the gate test._
+_2027-01-01: retargeted to `1.12.8`, the marker flip. The filter flip of the owner's 2026-12-31 sequence was built in #5608 and WITHHELD after a deep review (below); the pull request keeps only the read-only count and the gate test._
 
-_2026-12-30: retargeted from `1.12.5`. The owner chose the order of the flips, [decision](../decisions/2026-12-30/the-key-package-filter-opens-before-the-marker.md): the server filter first, the marker after._
+_2026-12-31: retargeted from `1.12.5`. The owner chose the order of the flips, [decision](../decisions/2026-12-30/the-key-package-filter-opens-before-the-marker.md): the server filter first, the marker after._
 
 After #5363 a DM is confirmed by its MLS tree (this account plus exactly one peer), never by the server's name. What stays: a genuine two-person GROUP that the server flags `isGroup: false` has the same tree as a DM with that person, so it can still be drawn as, and adopt the row of, that DM. The tree cannot carry the difference.
 
@@ -44,11 +44,11 @@ After #5363 a DM is confirmed by its MLS tree (this account plus exactly one pee
 
 The server filter (`KEY_PACKAGE_KIND_FILTER_OPEN`) stays SHUT. Opened alone, ahead of the marker, it would: (1) drop from the BULK claim (`getUserDevices`, read by every DM creation and every group create or add) any device whose only row is a legacy static package (~90% of devices by the census), so a dormant user is unreachable (`peer-has-no-device`) or left out with no pending row, for a refusal that protects nothing while no group is marked; (2) republish nothing: the republish is the client's (`remintLegacyOneTimePool` and the fallback rotation, on each connection, with or without the filter), so it does not bring the census to zero sooner; the owner's premise "each app republishes, invitees are only added a bit later" was false. The filter therefore flips only TOGETHER with the marker, or after the bulk claim serves a legacy package while the marker is shut. The gate is the `it.failing` test in `devices.controller.kind-filter.spec.ts` ([why, in the kind-filter page](../protocols/key-package-pool-kind-filter.md#why-the-filter-is-not-opened-ahead-of-the-marker-deep-review-of-5608-2027-01-01); the owner confirms or amends: [open question](../open-questions.md)). **Mobile remint (1.12.4):** the pool turns over through the client-side remint of 1.12.4 (`reconcilePublishedKeyPackages` then `remintLegacyOneTimePool`, after each key package round) on each connection, not through the server; the census falls by itself as devices reconnect and the 84-day expiry runs out the rest (late March at the latest). A device that never reconnects keeps its legacy pool either way.
 
-### The flip sequence (owner, 2026-12-30), and the first census reading
+### The flip sequence (owner, 2026-12-31), and the first census reading
 
 **First census reading, 2026-12-30, production, read-only: NOT ZERO.** Served one-time packages: 54319, lacking the type 52993; served fallback (last-resort) rows: 1071, lacking it 969. Every one-time package expires by itself in 84 days (late March), the pool turns over faster as devices reconnect and remint it.
 
-**Owner, 2026-12-30: *"Retirer les anciennes clés côté serveur"*.** The two gates no longer flip together. Right after the `1.12.5` stable (2027-01-02) the server stops SERVING packages lacking the type, which is non-destructive (no row is deleted, `KEY_PACKAGE_KIND_FILTER_OPEN` alone), and clients republish at their next connection. The marker follows once the census reads ZERO.
+**Owner, 2026-12-31: *"Retirer les anciennes clés côté serveur"*.** The two gates no longer flip together. Right after the `1.12.5` stable (2027-01-02) the server stops SERVING packages lacking the type, which is non-destructive (no row is deleted, `KEY_PACKAGE_KIND_FILTER_OPEN` alone), and clients republish at their next connection. The marker follows once the census reads ZERO.
 
 | When | What |
 | --- | --- |

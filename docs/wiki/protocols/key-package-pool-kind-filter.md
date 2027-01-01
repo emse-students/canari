@@ -8,7 +8,7 @@ fires on a marked group, and no group is marked while `CONVERSATION_KIND_MARKER_
 
 ## Why the filter is NOT opened ahead of the marker (deep review of #5608, 2027-01-01)
 
-The owner chose on 2026-12-30 to retire the old packages server-side, flipping the filter first. A review
+The owner chose on 2026-12-31 (evening) to retire the old packages server-side, flipping the filter first. A review
 showed that flip is harmful and buys nothing, so the lead did not flip it
 ([open question](../open-questions.md)):
 
@@ -28,7 +28,7 @@ showed that flip is harmful and buys nothing, so the lead did not flip it
 - **Measuring** (before, after, and the census's natural fall): `tools/read-only-sql/key-package-kind-served.sql`
   (one read-only query, served rows per table as `new` / `old` / `unreadable`, revoked devices left out,
   verified against a real PostgreSQL) and the exact per-row census `tools/key-package-kind-census/`; the
-  two must agree.
+  two should agree up to the approximations above.
 
 ## The server never hands out a package a marked group would refuse (decision 2)
 
