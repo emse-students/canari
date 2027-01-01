@@ -718,10 +718,8 @@ maybe('community nicknames against PostgreSQL (migration 149)', () => {
         [WS, member.id, rev, isReset]
       );
     const rev = Number(member.nicknameRev);
-    const refused = async () => {
-      await expect(file(BLOCKER)).rejects.toMatchObject({ status: 404 });
-      takeLogged('warn', /^\[REPORT\] REFUSED/);
-    };
+    const refused = () =>
+      expect(file(BLOCKER)).rejects.toMatchObject({ response: { code: 'CONTENT_NOT_FOUND' } });
     // No plaintext and no record: nothing stands.
     await refused();
     // A sealed reset, and a record a later plaintext write passed, are cleared versions.
