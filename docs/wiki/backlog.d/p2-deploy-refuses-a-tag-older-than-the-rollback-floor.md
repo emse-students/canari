@@ -1,4 +1,4 @@
-## P2 - a deploy refuses a tag older than the highest rollback floor recorded by an applied migration
+## P2 - Make a deploy refuse an older version after a column was dropped (owner-held script)
 
 target: 1.12.6
 

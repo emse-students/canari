@@ -1,4 +1,4 @@
-## P2 - a community's photo is encrypted, once its names are sealed
+## P2 - Encrypt a community photo so the server only sees a small thumbnail when the community is listed
 
 target: 1.12.7
 

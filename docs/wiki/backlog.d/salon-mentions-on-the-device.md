@@ -1,4 +1,4 @@
-## P2 - a salon's mentions are decided on the device, as in groups
+## P2 - Salon mentions: decide on the device, so the server no longer sees who is mentioned
 
 target: 1.12.7
 

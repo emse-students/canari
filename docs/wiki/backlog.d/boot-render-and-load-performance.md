@@ -1,8 +1,6 @@
-## P2 - Boot, render and load performance
+## P2 - App speed: notification tap, slow history restore, search index, long freeze after load and a big shared code chunk
 
 target: 1.12.6
-
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 
 ### P2 - A notification tap takes 2.7 s to a usable conversation when killed, 5 s behind the PIN (measured 2026-10-11)
 

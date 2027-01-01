@@ -1,4 +1,4 @@
-## P2 - The held-departure seam is built; read the `departure in progress` refusal on dev once an alpha carries it
+## P2 - The held-departure test seam is built: read the refusal on dev once an alpha carries the test seam
 
 target: 1.12.6
 

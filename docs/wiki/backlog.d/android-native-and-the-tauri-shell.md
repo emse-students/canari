@@ -1,8 +1,6 @@
-## P2 - Android native and the Tauri shell: bridges, quick replies, notices, custom tabs and vendored plugins
+## P3 - Android shell: measure the new page bridge against the old one on the Mi 9T, and one push-wake reading
 
 target: 1.12.6
-
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
 ### P3 - `canariTurn` over the port: built, waiting for its measurement
 

@@ -1,4 +1,4 @@
-## P2 - History reconciliation, Graine repair and restored history
+## P2 - Message history repair: withheld history, repeated history requests, slow restores and a few unexplained log lines
 
 target: 1.12.6
 
@@ -12,8 +12,7 @@ Owner, 2026-11-19: a seal is lifted ONLY once seals are counted and honest users
 - A seal is for good and an honest user can reach one (native device-event queue of 512 overflowing while the
   app stays closed; an ordinary sign-out or account switch can seal too). The weekly count by cause is built
   (`tools/seal-count`, the `seal-count` job of `scheduled.yml`, [no-holder](../protocols/mls-availability-no-holder.md)):
-  **owed** is its first Monday run (`gh workflow run scheduled.yml -f job=seal-count`, the self-hosted runner needs
-  `bun`) and, because seal lines are client-side, a device log through the same script. Design option NOT built: lift once every leaf added at or after the overflow epoch
+  **the first run was read 2027-01-01** (workflow run 53136158361): 0 seal lines over 168 h in production, which proves nothing about the devices by its own note (seal lines are client-side). **Lead decision 2027-01-01: no client-side seal counter** (charter principle 3); seals are counted by the harness and by a device log through the same script, whenever one is read. Design option NOT built: lift once every leaf added at or after the overflow epoch
   has left the tree or been vouched for.
 - An honest device flagged during the rollout withholds the devices of people it later adds, until another
   member's Add lifts it (no tap lifts one since 2026-10-31).

@@ -1,7 +1,8 @@
-## P2 - Video: sound, A/V sync, the gated switch, seek and CanaReel loading
+## P2 - Video: sound and sync readings on the Mi 9T, and why a CanaReel sometimes never loads
 
 target: 1.12.6
-deferred: 2026-12-29 hardware-absent: iOS volume reading (steps 1 to 3), the bench iPhone is not detected since 2026-12-24
+
+_2027-01-01 (owner): the bench iPhone is plugged back in on 2027-01-02; the iOS volume reading (steps 1 to 3) is taken that day on the current 1.12.6 pre-release ([decision](../decisions/2027-01-01/the-owner-answers-of-2027-01-01.md))._
 
 ### P2 - a CanaReel that never loads (owner, Android, 1.6.8, 2026-11-09): the outcome line is built, the cause is owed one reading
 

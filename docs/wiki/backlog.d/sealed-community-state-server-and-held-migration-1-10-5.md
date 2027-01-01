@@ -1,8 +1,6 @@
-## P1 - Sealed community state: E3 and E4, the server stops and the held migration
+## P1 - Hide community names from the server: stop serving the plain names (held migration, after the readers)
 
 target: 1.12.7
-
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
 ### P1 - sealed community state: the mirrored heal seals what already exists (built and merged 2026-12-23, #5229, in `1.12.3-alpha.2`; to run and to measure)
 
@@ -23,7 +21,6 @@ _Found 2026-12-23 (lead's measurement): production holds 22 communities and 47 s
 
 ### P1 - sealed community state, slice E3: the server stops accepting and serving the plaintext
 
-
 _2026-12-14: split per step from [slice E1](../protocols/sealed-names.md#the-remaining-steps-in-order---the-slicing-2026-12-01) (owner, E3 follows E2 behind a floor)._
 
 The reader-side choice between an `authored` and a `mirrored` record is settled (2026-12-30): one record per scope, the reader keeps its revision rule ([heal page](../protocols/sealed-names-mirrored-heal.md)).
@@ -33,7 +30,6 @@ The server refuses the plaintext community and channel names and slug and stops 
 **Exit condition, explicit (owner, 2026-12-30):** E3 is done only when the heal-from-plaintext path (`stateHeal.ts` sealing what `GET workspaces/:id/detail` served) AND the plaintext `name` of `PATCH workspaces/:id/name` and of the `workspace.updated` broadcast are removed: while they exist, the heal's source can be steered by the server ([accepted until E3](../protocols/sealed-names-mirrored-heal.md#what-is-not-covered-and-stays-owed)).
 
 ### P1 - sealed community state, slice E4: the held migration nulling the names and the slug, and the slug's index
-
 
 _2026-12-14: split per step from [slice E1](../protocols/sealed-names.md#the-remaining-steps-in-order---the-slicing-2026-12-01) (owner, E4 follows E3)._
 

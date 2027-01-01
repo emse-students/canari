@@ -1,4 +1,4 @@
-## P2 - A new device stranded in many groups: the background admits only a few at a time (stale base and burst pace left)
+## P2 - New phone stuck outside many groups: let the background let it in faster
 
 target: 1.12.6
 

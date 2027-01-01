@@ -1,4 +1,4 @@
-## P2 - Conversations: DM pairs (designed, unbuilt while the measure stays 0)
+## P2 - Private conversations: duplicate one-to-one pairs (none today, so not built) and one stuck pair
 
 target: 1.12.7
 

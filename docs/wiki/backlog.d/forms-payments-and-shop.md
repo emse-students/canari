@@ -1,15 +1,8 @@
-## P2 - Forms, Lydia payments and the shop
+## P2 - Forms, Lydia payments and the shop: cashier checks, phone readings and the form-copy reading
 
 target: 1.12.6
 
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
-
 ### The shop screens - decided by the user on 2026-10-26: built, what is left (audited 2026-11-19)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 **Built** since the first real Cercle top-up (2026-10-26): one membership card with its tiers inside it
 (`MembershipCard.svelte`, #2546); the rise priced by the admin's preferential price, with the server
@@ -33,11 +26,6 @@ Mechanism: [payments](../frontend/modules/payments.md).
 
 ### P2 - Lydia's payer page inside the app, not in the system browser (owner's question, 2026-11-13)
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
 The owner asked whether a payment could stay inside Canari. Today "Payer" hands Lydia's payer page to the system browser (`navigateExternal`, the opener plugin), and the payer comes back by hand ([forms](../frontend/modules/forms.md#the-native-payers-return-read-on-resume-and-an-https-return-on-android-2026-11-13)).
 
 - **An app switch cannot be removed for a Lydia-account payment**: Lydia's page asks the payer to confirm in a Lydia-compatible app (Lydia / Sumeria), so the payer leaves Canari for that app whatever shows the page.
@@ -46,23 +34,6 @@ The owner asked whether a payment could stay inside Canari. Today "Payer" hands 
 - **Decided YES (owner, 2026-12-12): build it in 1.10.2**, raised from P3 to P2 ([decision](../decisions/2026-12-12/the-owner-answers-of-2026-12-12.md)). **Built (2026-12-12)**, see [forms](../frontend/modules/forms.md#lydias-payer-page-opens-inside-the-app-2026-12-12): Custom Tab on Android, `SFSafariViewController` on iOS, one plugin. **What stays open: the phone reading on both platforms** (a card payment and a Lydia-app payment through it, the iOS sheet's Done and its closing on the payment's return); delete this entry when it is taken.
 
 ### P2 - a Lydia cashier add binds the person and not the number, and overwrites a number Lydia already knows
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
-_2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
-
-_2026-11-20: moved to 1.7.2 when 1.7.1 shipped._
-
-_2026-11-20: moved to 1.7.3 when 1.7.2 shipped._
-
-_2026-12-28: the forms gaps section is deleted: every item is built or closed (seats, early bird, instalments, one-year answer retention; [seats](../frontend/modules/forms-seats-earlybird-instalments.md), [retention](../forms-answer-retention.md)); the concurrency of the last seat is pinned by `forms-seats.integration.spec.ts` and `forms-deposit.integration.spec.ts`._
-
-_2026-12-28: item 4 is built (a detached cashier row, migration 260; [payments](../frontend/modules/payments.md#the-cashiers-enrolment-lot-3)).
-
-_2026-12-24: items 3, 5, 6 and 8 are built or settled ([payments](../frontend/modules/payments.md#the-cashiers-enrolment-lot-3), "Four residuals")._
 
 Found by the adversarial review of the 1.7.1 flip of the cashier gate
 ([payments](../frontend/modules/payments.md#the-cashiers-enrolment-lot-3)). No direct exploit: every

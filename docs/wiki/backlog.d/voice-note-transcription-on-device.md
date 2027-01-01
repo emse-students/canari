@@ -1,4 +1,4 @@
-## A "Transcrire" action on voice notes, transcribed on the device only (owner, 2026-12-16)
+## Voice-note transcription: web engine shipped, the phone engine for old Android is in review, two readings left
 
 target: 1.12.6
 
@@ -21,10 +21,10 @@ a. **Web on a phone browser with TinyASR** (Chrome Android, Safari iOS): the 36 
    transcribed. Dev answers 200 for each of the 6 files under `/transcription/v3/` (HEAD, after the alpha).
 b. _PASSED 2026-12-31 on `1.12.5-alpha.6` (Mi 9T, Android 10): a fresh voice note shows play, speed and download only, no
    "Transcrire" while the native engine is not built. Dropped from the list; it holds again only if the native engine lands._
-c. **iPhone 12 (deferred, hardware absent from the bench)**: the speech permission sheet shows the purpose
+c. **iPhone 12 (taken on 2027-01-02, when the bench iPhone is plugged back in, owner 2027-01-01)**: the speech permission sheet shows the purpose
    text once; a short and a long note transcribe in airplane mode.
 
-**Left to build (the one slice not in the pull request)**: TinyASR as the NATIVE engine in
+**Left to build (the one slice not in the merged pull request; it is in review as #5599, and adds one Mi 9T reading that can only be taken once an alpha carries it, see the ceiling question in [open-questions](../open-questions.md#decision-owed---how-a-reading-that-waits-on-absent-hardware-counts-against-the-reading-ceiling-parked-2027-01-01))**: TinyASR as the NATIVE engine in
 `tauri-plugin-speech`'s `transcribe` (`commands.rs`), so Android below 13 gets the action and one engine
 serves web and phones. Not built because none of it can be proven by this repo's checks: the crate as a
 dependency (Rust 1.97 here, plugin `rust-version` 1.77.2 to raise), a pack download with SHA-256 check from

@@ -463,7 +463,7 @@ Two shims keep a build below `1.12.6` working while the privacy change of 2026-1
    and the chat reader branch of `LinkPreviewCard` goes. The route itself stays (the sender's compose-time fetch
    and the feed's public posts call it), so no route-callers exception is needed for it.
 
-### Access tokens signed HS256 (2026-12-24, code removed from 2027-01-07)
+### Access tokens signed HS256 (2026-12-24, code removed from 2027-01-08)
 
 **What:** until 2026-12-24 every access token was HS256 under the shared `JWT_SECRET`; it is ES256 now, signed by
 core-service alone ([access token keys](access-token-keys.md)). For the rolling migration every verifier (core-service's
