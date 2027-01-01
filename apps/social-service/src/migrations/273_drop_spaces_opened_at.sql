@@ -4,12 +4,13 @@
 -- docs/wiki/spaces-and-audiences-reform.md, WP-R5).
 --
 -- `spaces."openedAt"` (migration 071) is a `timestamptz NOT NULL DEFAULT now()`: the database stamped the moment
--- a space row was INSERTed (the seed of 071, then the ten formation x campus pairs once D17 was relaxed). No code
--- ever set it. Stage one (1.12.5, #5495) unmapped it: the entity, the view and the wire no longer name it, and
--- `prod-released` (`v1.12.5`) maps it nowhere, so no statement of the serving image names the column.
--- WHAT IS DESTROYED: ten insertion timestamps. NO OTHER COLUMN OR TABLE CARRIES THEM (stage one removed the only
--- reader and added no copy): the value is the date the row was created, which nothing uses, and every pair has
--- existed since D17 so "opened" no longer distinguishes a space. READ IT FIRST if the creation dates matter:
+-- a space row was INSERTed. No code ever set it. Stage one (1.12.5, #5495) unmapped it: the entity, the view and
+-- the wire no longer name it, and `prod-released` (`v1.12.5`) maps it nowhere, so no statement of the serving
+-- image names the column.
+-- WHAT IS DESTROYED, MEASURED READ-ONLY ON 2027-01-01: production `spaces` holds 6 rows and `openedAt` has ONE value
+-- on all of them (min = max = 2026-10-07 00:17:01Z, one seed instant); dev holds 6 rows, also one instant
+-- (2026-11-01 21:13Z). The values therefore carry NO information: they date a seed run, distinguish no space, and
+-- nothing reads them. No other column or table carries them (stage one added no copy). To re-read before the run:
 --   SELECT formation, campus, "openedAt" FROM spaces ORDER BY "openedAt";
 --
 -- ROLLBACK FLOOR. No image older than 1.12.5 may serve after this has run: it maps `openedAt` in its

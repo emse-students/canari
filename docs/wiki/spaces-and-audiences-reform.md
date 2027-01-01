@@ -82,7 +82,7 @@ Round 7 ids are the owner's own labels; they are distinct from the G1-G7 of the 
 ### 1.1 Spaces
 
 - A **space** is one `formation x campus` pair (D16): `spaces/space.entity.ts:18-34`, five
-  formations x two campuses = **10 rows**, all present since D17 was relaxed. `openedAt` (unmapped in 1.12.5, dropped by held migration 273) and the
+  formations x two campuses = **10 rows**, all present since D17 was relaxed. `openedAt` (unmapped in 1.12.5, dropped by held migration 273; read 2027-01-01: one seed instant on every row of production and of dev, so it carries no information) and the
   "OPEN spaces" wording are vestiges.
 - A **reader's spaces**: campus is theirs, formation one of their cursus formations
   (`isReaderSpaceSql`, `spaces/reader-spaces.ts:88-90`; twin `readerSpaces`, 52-63). Staff get their
@@ -892,7 +892,7 @@ migration; republication is open to every type (E6).
 NOTHING, on both sides: `associations/selling-kinds.ts:13` allows `association` only, and
 `assertKindMaySell` refuses a list's delegation request (`associations.service.ts:4349`), approval
 (`:4424`), cotisation enable (`:708`) and provisioning (`products.service.ts:2078`), product create and
-update (`products.service.ts:1273`, `:1502`) and a form price (`forms/forms.service.ts:262`).
+update (`products.service.ts:1272`, `:1502`) and a form price (`forms/forms.service.ts:262`).
 `writablePermissions` (`selling-kinds.ts:52`) strips `MANAGE_PRODUCTS` from every member row written
 on a list, so no list officer can hold the right the delegation routes ask. On the client,
 `EDIT_SECTIONS_BY_KIND.list` (`lib/associations/editSections.ts:149-164`) has no `payments`,
