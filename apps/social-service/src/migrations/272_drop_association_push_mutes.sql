@@ -13,6 +13,10 @@
 -- Rows of accounts erased between stage one and this drop go with the table, which closes the erasure
 -- window the owner accepted on 2026-12-29 (docs/wiki/compliance/register-of-processing.md).
 --
+-- COUNT BEFORE, read-only on 2027-01-01 (lead): production held 4 rows, ALL with a matching `account_bells`
+-- row at level `none` (the LEFT JOIN for a bell IS DISTINCT FROM `none` returned 0 rows, trigger
+-- `canari_push_mute_to_bell` present), so the drop loses no user choice; dev held 0 rows.
+--
 -- ROLLBACK FLOOR, FOR GOOD. No image older than stage one (`v1.12.5` is the floor) may serve after this
 -- has run: the older `setLevel` deletes from the table and would fail every bell write. ROLLBACK NOTE, the
 -- shape comes back with migration 080's CREATE TABLE (the rows do not: `account_bells` holds them) and

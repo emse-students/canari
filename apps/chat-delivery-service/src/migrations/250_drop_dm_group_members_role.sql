@@ -10,6 +10,11 @@
 -- equality decision). READ FIRST if it matters:
 --   SELECT role, count(*) FROM dm_group_members GROUP BY role;
 --
+-- COUNT BEFORE, read-only on 2027-01-01 (lead): production `role` = `member`: 1288 and no other value, so
+-- no admin marker is lost; dev: 203 rows. The enum was never read for rights (v1.12.4 mapped the column
+-- `select: false`; owner, 2026-11-15: all members of an encrypted group are equal), so what is lost is only
+-- the historical marker.
+--
 -- ROLLBACK FLOOR, FOR GOOD. No image older than `1.12.5` may serve after this has run: `v1.12.4` would
 -- fail every group-member insert. ROLLBACK NOTE, the shapes come back with
 --   CREATE TYPE dm_group_members_role_enum AS ENUM ('admin', 'member');

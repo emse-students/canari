@@ -123,3 +123,7 @@ and no code of the image names `association_push_mutes`). Chat-delivery `250` dr
 erasure window ([register](../compliance/register-of-processing.md)). Each header carries its COUNT BEFORE,
 rollback floor (`1.12.5`) and rollback note, and each has an integration spec run by its service's CI job. Delete
 this section when both ship.
+
+Lead's read-only production proof, 2027-01-01: `association_push_mutes` holds 4 rows, all with a matching `account_bells`
+row at level `none` (0 rows without one; the mirror trigger is present), so 272 loses no choice; `dm_group_members.role`
+is `member` on 1288 rows and nothing else, so 250 loses no admin marker. Dev: 0 mute rows, 203 role rows.

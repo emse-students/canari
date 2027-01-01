@@ -3,8 +3,8 @@
  * level table of docs/wiki/engagement.md ("The bell - data model"), the reset that rides on a follow
  * coming into being (L3), the old mute routes writing the new store (L8), the erasure statement.
  *
- * What only the database can prove: that the copy keeps a newer bell, that the mirror trigger turns
- * an old image's mute write into a bell write (insert, upsert and delete), that a retried or
+ * What only the database can prove: that the copy keeps a newer bell (the mirror trigger test went with
+ * its drop, migration 272), that a retried or
  * concurrent follow resets nothing it did not create, that a person's bell is written only while
  * the caller follows them (one statement), and that `fanOutPush` asks the bell of the right account
  * - the notification service is the REAL one; only the push transport is a recorder.
@@ -226,23 +226,6 @@ maybe('the bell against PostgreSQL (engagement WP-3)', () => {
       await q(`DELETE FROM account_bells; DELETE FROM association_push_mutes;
                DELETE FROM association_follows; DELETE FROM user_follows; DELETE FROM user_blocks;
                DELETE FROM post_notifications; DELETE FROM user_follow_notices`);
-    });
-
-    it("mirrors an OLD image's mute writes - insert, upsert and delete - into the bell", async () => {
-      await q(`INSERT INTO association_push_mutes ("userId", "associationId") VALUES ('ann', $1)`, [
-        BDE,
-      ]);
-      expect(await bellRows()).toEqual([`ann>association:${BDE}=none`]);
-      // The reader then chose lives through the new code; an old build mutes again (TypeORM's upsert).
-      await bells.setLevel('ann', 'association', BDE, 'lives');
-      await q(
-        `INSERT INTO association_push_mutes ("userId", "associationId") VALUES ('ann', $1)
-         ON CONFLICT ("userId", "associationId") DO UPDATE SET "userId" = EXCLUDED."userId"`,
-        [BDE]
-      );
-      expect(await bellRows()).toEqual([`ann>association:${BDE}=none`]);
-      await q(`DELETE FROM association_push_mutes WHERE "userId" = 'ann'`);
-      expect(await bellRows()).toEqual([]);
     });
 
     it('sets, reads and clears a level idempotently; all is no row', async () => {
