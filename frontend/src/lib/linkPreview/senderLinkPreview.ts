@@ -27,7 +27,7 @@ import type { LinkPreviewRef } from './linkPreviewRef';
  */
 
 /** The whole resolution (page, then cover) may take this long before the message goes without one. */
-export const PREVIEW_BUDGET_MS = 6000;
+const PREVIEW_BUDGET_MS = 6000;
 
 /** The cover is re-encoded to fit a card, never sent at the page's size. */
 const COVER_MAX_PX = 640;

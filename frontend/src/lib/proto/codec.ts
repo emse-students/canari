@@ -273,7 +273,7 @@ export function decodeAppMessage(bytes: Uint8Array): canari.AppMessage | null {
  * ONLY when there is a preview (or its "could not fetch" marker), so every other message encodes byte
  * for byte as before. The cover is an ordinary `MediaMsg`: the key and IV travel as raw bytes.
  */
-export function linkPreviewProtoField(preview?: LinkPreviewRef): {
+function linkPreviewProtoField(preview?: LinkPreviewRef): {
   linkPreview?: canari.LinkPreviewMsg.$Properties;
 } {
   if (!preview) return {};

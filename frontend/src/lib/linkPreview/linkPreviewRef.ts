@@ -19,11 +19,6 @@ export interface LinkPreviewRef {
   image?: MediaRef;
 }
 
-/** Whether the sender made a preview at all (`false`: a bare "could not fetch" marker). */
-export function hasPreviewContent(preview: LinkPreviewRef): boolean {
-  return Boolean(preview.title || preview.description || preview.siteName || preview.image);
-}
-
 /** Reader-side ceilings: a peer's message is untrusted, and a card draws these in a fixed box. */
 export const PREVIEW_TITLE_MAX = 300;
 export const PREVIEW_DESCRIPTION_MAX = 1000;
