@@ -25,7 +25,6 @@
  */
 import type { IStorage } from '$lib/db';
 import type { ChatMessage, Conversation } from '$lib/types';
-import { isChannelConversationId } from './channelCrypto';
 import { INITIAL_MESSAGES_PAGE, restoredConversationRow } from './conversations';
 import { mapStoredMessagesToChatMessages } from './history';
 
@@ -37,7 +36,7 @@ export interface LandingPreview {
 }
 
 /** Why this read gave nothing - each one is a line in the log, none of them is an error. */
-export type LandingPreviewSkip = 'channel' | 'not-stored';
+export type LandingPreviewSkip = 'not-stored';
 
 /**
  * Reads the landing target's row and newest stored page from the local store.
@@ -51,7 +50,6 @@ export async function readLandingPreview(input: {
   userId: string;
   targetId: string;
 }): Promise<LandingPreview | LandingPreviewSkip> {
-  if (isChannelConversationId(input.targetId)) return 'channel';
   const meta = await input.storage.getConversation(input.targetId);
   if (!meta) return 'not-stored';
   const stored = await input.storage.getMessagesPage(

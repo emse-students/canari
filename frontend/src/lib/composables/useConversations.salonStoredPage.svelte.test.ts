@@ -483,9 +483,56 @@ describe('a salon reached before the session draws its stored page', () => {
     const storage = makeStorage([storedRow('a', 1_000)]);
     const convs = useConversations();
     await land(convs, storage);
+    expect(ids(convs)).toEqual(['a']);
 
     convs.discardLandingPreview('device revoked', new ReactionsByConversation(), vi.fn());
 
+    expect(convs.conversations.has(SALON)).toBe(false);
+  });
+
+  it('refuses the copy when a load of the salon started and ended during the read', async () => {
+    let release!: (rows: StoredMessage[]) => void;
+    // The first read is the preview's and is held; the load's own read finds nothing new.
+    let reads = 0;
+    const storage = makeStorage(() =>
+      reads++ === 0 ? new Promise((resolve) => (release = resolve)) : Promise.resolve([])
+    );
+    const convs = useConversations();
+    const preview = land(convs, storage);
+    await until(() => reads === 1);
+
+    // The salon was emptied on the server: nothing is on screen to show that a load ran.
+    listMessages.mockResolvedValue([]);
+    await convs.loadHistoryForConversation(SALON, SALON, makeCtx(storage));
+    release([storedRow('a', 1_000)]);
+    await preview;
+
+    expect(ids(convs)).toEqual([]);
+  });
+
+  it('refuses the copy at localReady once a load of the salon has completed', async () => {
+    const storage = makeStorage([storedRow('a', 1_000)]);
+    const convs = useConversations();
+    convs.conversations.set(SALON, salon());
+    listMessages.mockResolvedValue([]);
+    await convs.loadHistoryForConversation(SALON, SALON, makeCtx(storage));
+
+    await convs.openConversationThread(SALON, SALON, makeCtx(storage), false);
+
+    expect(ids(convs)).toEqual([]);
+  });
+
+  it('adopts a salon row another path already put in the map', async () => {
+    const storage = makeStorage([storedRow('a', 1_000)]);
+    const convs = useConversations();
+    convs.conversations.set(SALON, salon());
+
+    await land(convs, storage);
+
+    expect(convs.landingPreviewKey).toBe(SALON);
+    convs.previewSelect(SALON);
+    expect(convs.selectedContact).toBe(SALON);
+    convs.discardLandingPreview('login refused', new ReactionsByConversation(), vi.fn());
     expect(convs.conversations.has(SALON)).toBe(false);
   });
 

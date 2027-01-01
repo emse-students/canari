@@ -819,7 +819,12 @@ export function useConversations() {
       // A SALON'S STORED PAGE IS A COPY THE SERVER PAGE MAY WITHDRAW FROM: it goes through the draw
       // that records its rows as unconfirmed, never through the DM read, whose rows are kept.
       if (isChannelConversationId(contactName)) {
-        await drawStoredSalonPage(contactName, ctx, () => !salonLoadsInFlight.has(contactName));
+        const refused = await drawStoredSalonPage(contactName, ctx, () =>
+          salonLoadRefusal(contactName)
+        );
+        if (refused) {
+          ctx.log(`[HISTORY] ${id.slice(0, 16)} salon copy not drawn at localReady: ${refused}`);
+        }
         return;
       }
       await renderStoredPage(contactName, id, ctx);
@@ -1046,14 +1051,22 @@ export function useConversations() {
   async function drawStoredSalonPage(
     channelConversationId: string,
     ctx: Pick<ConversationContext, 'storage' | 'deviceKeyB64' | 'userId' | 'log'>,
-    stillWanted: () => boolean
-  ): Promise<void> {
-    if (!ctx.storage) return;
+    refusal: () => string | null
+  ): Promise<string | null> {
     const salonTag = channelConversationId.slice(0, 16);
+    const refuse = (why: string): string => {
+      Log.d('CHANNEL', `${salonTag} stored page not drawn - ${why}`);
+      return why;
+    };
+    if (!ctx.storage) return refuse('no local store');
     if (conversations.get(channelConversationId)?.messages.some((m) => !m.status)) {
-      Log.d('CHANNEL', `${salonTag} stored page not drawn - rows already on screen`);
-      return;
+      return refuse('rows already on screen');
     }
+    const refusedBefore = refusal();
+    if (refusedBefore) return refuse(refusedBefore);
+    // A LOAD THAT STARTS DURING THE READ MAY ALSO END DURING IT, leaving nothing in flight and, for
+    // an emptied salon, nothing on screen: the generation is what still says it ran.
+    const generation = salonLoadGenerations.latestOf(channelConversationId);
     const stored = await readStoredSalonPage({
       storage: ctx.storage,
       salonId: channelConversationId,
@@ -1062,19 +1075,17 @@ export function useConversations() {
       log: ctx.log,
     });
     // A store that cannot be read costs the early draw (said by the helper): the server page draws.
-    if (!stored) return;
+    if (!stored) return 'the store could not be read';
     // An empty stored page is every first open of a salon: nothing to draw is no event, and the
     // server page that follows is what draws (and logs) the salon.
-    if (stored.length === 0) return;
-    if (!stillWanted()) {
-      Log.d('CHANNEL', `${salonTag} stored page not drawn - superseded during the read`);
-      return;
+    if (stored.length === 0) return 'no stored copy';
+    if (salonLoadGenerations.latestOf(channelConversationId) !== generation) {
+      return refuse('a load of this salon started during the read');
     }
+    const refusedAfter = refusal();
+    if (refusedAfter) return refuse(refusedAfter);
     const current = conversations.get(channelConversationId);
-    if (!current) {
-      Log.d('CHANNEL', `${salonTag} stored page not drawn - the salon left memory meanwhile`);
-      return;
-    }
+    if (!current) return refuse('the salon left memory meanwhile');
     const drawn = mapStoredMessagesToChatMessages(stored, ctx.userId);
     conversations.set(channelConversationId, {
       ...current,
@@ -1086,6 +1097,20 @@ export function useConversations() {
     ctx.log(
       `[CHANNEL] ${salonTag} stored page drawn (${drawn.length} row(s)) before the server page`
     );
+    return null;
+  }
+
+  /**
+   * Why a reader that is not a load may not draw the salon's copy: a load of it is in flight (it
+   * draws the copy itself) or has completed (the server page is newer than the copy, and the cached
+   * load would never withdraw it). `null` when neither.
+   */
+  function salonLoadRefusal(channelConversationId: string): string | null {
+    if (salonLoadsInFlight.has(channelConversationId)) return 'a load of this salon is in flight';
+    if (channelHistoryLoadedAt.has(channelConversationId)) {
+      return 'a load of this salon already completed';
+    }
+    return null;
   }
 
   /**
@@ -1262,6 +1287,8 @@ export function useConversations() {
       // THE STORED PAGE IS DRAWN WHILE THE SERVER PAGE IS ON THE WIRE (F4): the request has left.
       await drawStoredSalonPage(channelConversationId, ctx, () =>
         salonLoadGenerations.isLatest(channelConversationId, generation)
+          ? null
+          : 'a newer load started meanwhile'
       );
       const settledPage = await pageRequest;
       if (!settledPage.ok) throw settledPage.error;
@@ -2253,7 +2280,10 @@ export function useConversations() {
    *
    * The rows drawn are recorded as unconfirmed by {@link drawStoredSalonPage}, so the server page
    * the session asks for later withdraws any of them it no longer names. Nothing is drawn once the
-   * session is up (its own load draws the copy) or while a load of this salon is in flight.
+   * session is up (its own load draws the copy), nor once a load of this salon has run or is running.
+   *
+   * A row already in the map (another path gave the salon its row first) is adopted as the preview
+   * all the same, so the landing selects it and a refused login removes it.
    */
   async function previewSalonTarget(
     input: {
@@ -2269,28 +2299,35 @@ export function useConversations() {
     targetId: string
   ): Promise<void> {
     const tag = targetId.slice(0, 16);
-    const wanted = () =>
-      !input.isSessionUp() &&
-      notifNav.pending === targetId &&
-      (input.isCurrent?.() ?? true) &&
-      !salonLoadsInFlight.has(targetId);
-    if (!wanted()) {
-      input.log(`[LANDING_PREVIEW] ${tag} salon copy not drawn - the session owns the salon`);
+    const landingRefusal = (): string | null => {
+      if (input.isSessionUp()) return 'superseded by the session';
+      if (notifNav.pending !== targetId) return 'the landing changed';
+      if (!(input.isCurrent?.() ?? true)) return 'the login that asked was withdrawn';
+      return null;
+    };
+    const refused = landingRefusal();
+    if (refused) {
+      input.log(`[LANDING_PREVIEW] ${tag} salon not drawn: ${refused}`);
       return;
     }
-    if (!conversations.has(targetId) && input.drawSalonRow?.(targetId)) {
-      adoptRailPreview(targetId, input.log);
-    }
-    if (!conversations.has(targetId)) {
+    if (!conversations.has(targetId) && !input.drawSalonRow?.(targetId)) {
       input.log(`[LANDING_PREVIEW] nothing drawn for ${tag} (salon not in the community list)`);
       return;
     }
+    if (landingPreviewKey !== targetId) adoptRailPreview(targetId, input.log);
     const readStart = performance.now();
-    await drawStoredSalonPage(targetId, input, wanted);
+    const notDrawn = await drawStoredSalonPage(
+      targetId,
+      input,
+      () => landingRefusal() ?? salonLoadRefusal(targetId)
+    );
+    const costs =
+      `store open ${input.storeOpenMs ?? '?'} ms, ` +
+      `read ${Math.round(performance.now() - readStart)} ms`;
     input.log(
-      `[LANDING_PREVIEW] [TAP #${notifNav.landing}] ${tag} salon copy read before the session ` +
-        `(${conversations.get(targetId)?.messages.length ?? 0} row(s) on the row; store open ` +
-        `${input.storeOpenMs ?? '?'} ms, read ${Math.round(performance.now() - readStart)} ms)`
+      notDrawn
+        ? `[LANDING_PREVIEW] [TAP #${notifNav.landing}] ${tag} salon copy not drawn: ${notDrawn} (${costs})`
+        : `[LANDING_PREVIEW] [TAP #${notifNav.landing}] ${tag} salon copy drawn before the session (${costs})`
     );
   }
 

@@ -4,15 +4,17 @@ target: 1.12.6
 
 Nothing here is buildable without a reading or a decision; each item says which.
 
-### P2 - A notification tap takes 2.7 s to a usable conversation when killed, 5 s behind the PIN (measured 2026-10-11)
+### P2 - A notification tap selects the conversation 2.0-2.15 s after a killed start, 5 s behind the PIN
 
-Goal: tap a message notification, be in the conversation, killed or backgrounded. Latest Mi 9T reading (2026-12-29, `1.12.5-alpha.2`, three cold taps): drawn from the device copy after 1.08 to 1.24 s, selected 2.01 to 2.15 s after the tap ([page](../frontend/notification-to-conversation-latency.md#what-is-left-after-f9-to-f13-ranked-by-evidence-2026-10-12)).
+Goal: tap a message notification, be in the conversation, killed or backgrounded. The 5 s behind the PIN is of 2026-10-11, as was the former killed figure of 2.7 s.
+
+**Read 2026-12-29, Mi 9T, `1.12.5-alpha.2`** (three cold taps: `am force-stop`, then `am start` of the chat deep link, signed in, no PIN gate): `am start -W` TotalTime 291 ms (one tap); from `[UNLOCK_FACTS]` the conversation is drawn from the device copy after 1.24, 1.08 and 1.21 s (`[LANDING_PREVIEW]`, 60 messages, store open 241-353 ms) and `[TAP #1] selected` follows after 2.15, 2.01 and 2.11 s (1.63-1.75 s after `[TAP #1] deep-link`). NOT taken: this build's in-app log has no `login-start` line, so the unlock reads cannot be laid against it, and the iPhone and the PIN-gate case were not run.
 
 **Readings owed** (Mi 9T and iPhone, killed app, `am start` of `fr.emse.canari://chat/<groupId>`):
 - `[UNLOCK_FACTS]` against `[TAP #n]` for the reads moved beside the gates ([page](../frontend/notification-to-conversation-latency.md#the-unlock-reads-run-beside-the-gates-2026-12-26-reading-owed)); the iPhone and the PIN-gate case were never run.
-- A tap on a SALON: `[LANDING_PREVIEW] ... salon copy read before the session`, built 2027-01-01 and not yet read.
+- A tap on a SALON: `[LANDING_PREVIEW] ... salon copy drawn before the session`, built 2027-01-01 and not yet read.
 
-**Blocked on a reading:** the thread mount (~0.3 s of main thread) and F6 to F8 need the CDP instrument on a signed-in phone to rank them; F8 is high risk (durable before send). **Blocked on the owner:** F4 (the no-PIN path as the expected one). The ~150-250 ms per request behind the edge is an infrastructure question.
+**Blocked on a reading:** the thread mount (~0.3 s of main thread) and F6 to F8 need the CDP instrument on a signed-in phone to rank them ([ranking](../frontend/notification-to-conversation-latency.md#what-is-left-after-f9-to-f13-ranked-by-evidence-2026-10-12)); F8 is high risk (durable before send). **Blocked on the owner:** F4 (the no-PIN path as the expected one). The ~150-250 ms per request behind the edge is an infrastructure question.
 
 ### P2 - the leading tab's history replay takes 17-112 s after a load (owner web log `1.8.3`, 2026-11-28)
 
@@ -28,7 +30,7 @@ The index ([design](../frontend/universal-search.md#the-local-message-index)) is
 
 ### P2 - the ~2.5 s main-thread stall after the restore seeds its rows (owner web log `1.12.0`, 2026-12-20)
 
-**Blocked on a reading:** `[LONGTASK]` (with its slow-frame line, which names the script and splits render from layout) against `[RESTORE]` on the next large-account Chromium web log ([cold-start](../frontend/cold-start.md#a-boot-asks-for-ids-in-many-turns-one-round-in-flight-per-kind-2026-12-20)). Candidates: 207 row sets and tile mounts, the boot drain through the in-page MLS WASM, the 11.4 MB state load. **Exit:** once fixed, remove `utils/longTaskWatch.ts` or raise its threshold.
+**Blocked on a reading:** `[LONGTASK]` (with its slow-frame line, which names the script and splits render from layout) against `[RESTORE]` on the next large-account Chromium web log ([cold-start](../frontend/cold-start.md#a-boot-asks-for-ids-in-many-turns-one-round-in-flight-per-kind-2026-12-20)). Candidates: 207 row sets and tile mounts, the boot drain through the in-page MLS WASM, the 11.4 MB state load. Also, 49 expired key packages sit in that state (MLS area). **Exit:** once fixed, remove `utils/longTaskWatch.ts` or raise its threshold.
 
 ### P3 - every load of a web tab repeats the full boot: each community's distribution group and member list
 
