@@ -2,7 +2,7 @@
 /**
  * THE BUNDLE BUDGET (WP-W5): what a browser fetches before a first screen can draw must not grow
  * unseen. Between two readings in 2026 the boot JavaScript grew 60 % and nothing watched
- * (docs/wiki/frontend/offline-and-weak-network.md, "a bundle budget").
+ * (docs/wiki/frontend/offline-and-weak-network.md, "The bundle budget and the overlays loaded on open").
  *
  * For each budgeted route: the static import closure of the app entry, the client runtime, the root
  * and nested layouts and the route's own node, read from Vite's client manifest. It counts the files
