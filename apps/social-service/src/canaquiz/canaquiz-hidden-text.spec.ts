@@ -114,16 +114,19 @@ const STATES = ['lobby', 'question', 'reveal', 'ranking', 'finished'] as const;
 const VIEWERS = ['host', 'alice', 'carol'] as const;
 
 describe('hidden text never reaches another client', () => {
-  it.each(STATES)(
+  // The `question` state shows neither, so it has no control.
+  it.each([
+    ['lobby', HIDDEN_NAME],
+    ['reveal', HIDDEN_TEXT],
+    ['ranking', HIDDEN_NAME],
+    ['finished', HIDDEN_NAME],
+  ] as const)(
     'a visible pseudonym and typed text ARE in the %s state (the control)',
-    async (status) => {
+    async (status, visible) => {
       const service = build({ status, hideName: false, hideText: false });
       const seen: string[] = [];
       for (const who of VIEWERS) seen.push(JSON.stringify(await service.stateFor(GAME_ID, who)));
-      const all = seen.join('\n');
-      if (status === 'lobby') expect(all).toContain(HIDDEN_NAME);
-      if (status === 'reveal') expect(all).toContain(HIDDEN_TEXT);
-      if (status === 'ranking' || status === 'finished') expect(all).toContain(HIDDEN_NAME);
+      expect(seen.join('\n')).toContain(visible);
     }
   );
 

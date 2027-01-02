@@ -32,7 +32,7 @@ describe('CanaquizRetentionScheduler', () => {
     expect(calls[0].sql).toContain('SELECT NOW()');
     const del = calls[1];
     expect(del.sql).toContain('COALESCE("finishedAt", "createdAt")');
-    expect((del.params?.[0] as Date).toISOString()).toBe('2026-12-15T03:30:00.000Z');
+    expect(del.params?.[0]).toEqual(new Date('2026-12-15T03:30:00.000Z'));
     expect(del.params?.[1]).toBe(CANAQUIZ_GAME_RETENTION);
     expect(CANAQUIZ_GAME_RETENTION).toBe('30 days');
     expect(calls.filter((c) => c.sql.includes('SELECT NOW()'))).toHaveLength(1);

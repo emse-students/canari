@@ -16,7 +16,8 @@ For each step (default 50, 100, 250, 500 players), against a fresh game of an ex
    the **answer latency** (p50, p95, max) is the HTTP round trip of `POST .../answer`;
 5. the host sends `next`; the **fan-out lag** is the time from that request to the first
    `canaquiz.game` frame each guest's socket receives (p50, p95, max), and a guest that hears nothing
-   is counted;
+   is counted; on that frame each guest reads its own state, all at once as the app does: the
+   **state read** latency (p50, p95, max) is what a room waits to see the reveal;
 6. the game is ended, the sockets closed.
 
 It stops at the first step that hit a limit and prints `FIRST LIMIT at N players: <reasons>`

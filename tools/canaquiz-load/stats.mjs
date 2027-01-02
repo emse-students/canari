@@ -49,7 +49,8 @@ export const DEFAULT_THRESHOLDS = { p95Ms: 2000, failureShare: 0.01 };
 /**
  * Judges one step. `step` carries `players` (asked), `joined`, `joinFailures` (list of codes),
  * `answers` (latency summary of accepted answers), `answerFailures`, `fanout` (latency summary of
- * the first frame after the host's next) and `sockets` (how many guests got a frame).
+ * the first frame after the host's next), `sockets` (how many guests got a frame), and `state` /
+ * `stateFailures` (the state read each of them made on that frame).
  * Returns the reasons the step hit a limit (empty: the step held).
  */
 export function limitsHit(step, thresholds = DEFAULT_THRESHOLDS) {
@@ -70,6 +71,12 @@ export function limitsHit(step, thresholds = DEFAULT_THRESHOLDS) {
   }
   if (step.fanout.p95 !== null && step.fanout.p95 > thresholds.p95Ms) {
     hit.push(`fan-out p95 ${step.fanout.p95} ms over ${thresholds.p95Ms} ms`);
+  }
+  if (step.stateFailures > 0) {
+    hit.push(`${step.stateFailures} state reads failed`);
+  }
+  if (step.state && step.state.p95 !== null && step.state.p95 > thresholds.p95Ms) {
+    hit.push(`state p95 ${step.state.p95} ms over ${thresholds.p95Ms} ms`);
   }
   return hit;
 }

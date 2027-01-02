@@ -122,6 +122,42 @@ controls.
 trips: read the social-service event loop (CPU, GC) and the edge during the run, and how long one `SELECT
 canaquiz_record_answer` takes on dev (`pg_stat_statements`).
 
+## State reads: one load for the whole room (2027-01-02)
+
+The load runs above time answers and frames, never what a screen does NEXT: on every frame each client
+reads its own state, so a transition is 100 reads at the same instant. Each read loaded the whole room
+(the game, all 100 players, all 100 answers, the characters: 6 statements, 10 when it also closed an
+expired question), on the pool of 10 the answers use.
+
+**Measured locally** (PostgreSQL 18 in a container, pool of 10, 100 guests, the real service; "proxy"
+adds a few ms of delay each way):
+
+| 100 reads at once | Before: statements, direct / proxy | After: statements, direct / proxy |
+| --- | --- | --- |
+| a question opens | 600, 309 ms / 879 ms | 8, 13 ms / 103 ms |
+| the reveal | 600, 436 ms / 876 ms | 8, 18 ms / 108 ms |
+| the ranking | 600, 438 ms / 883 ms | 8, 19 ms / 108 ms |
+| the time runs out (101 readers) | 1015, 715 ms / 3414 ms | 18, 36 ms / 230 ms |
+
+Before, about 450 ms of each was CPU on the one Node thread (20,000 rows hydrated per transition),
+which also delayed every answer and every other route of social-service. The host screen's own work is
+not the limit: drawing 100 characters takes 6 ms of script (bun, not a projector reading).
+
+**The design** (`canaquiz-state-batch.ts`, `loadSnapshot` and `renderState` in the service): readers
+that arrive while a game is being loaded share ONE following load, then each screen is derived from it
+in memory. A reader never gets a load that started before its request, so it reads its own answer and
+the commit whose frame woke it; nothing is kept between batches, so nothing is invalidated, and no timer
+is involved. An expired question is closed by the load, once, instead of one locked transaction per
+screen. Per process: a second instance batches its own readers. Before it joins a load a caller is
+checked to be the host or a player (one row the first time that screen asks, then remembered), so a
+stranger cannot make the server read a room; the table above is a room already seen, which the lobby
+makes it. A statement that never answers would block later readers of that game on that replica until
+a restart (class doc).
+
+**Gate:** `canaquiz-state-load.integration.spec.ts` counts statements for 100 screens (at most two loads,
+8) and fails at 400 and 905 with the batching removed; `canaquiz-state-batch.spec.ts` holds the freshness
+rule. `load.mjs` now makes the state read each guest's screen makes and reports `state` p50 and p95.
+
 ## The guests that heard no frame (5 of 100, 2027-01-01)
 
 The tool counted `joined - heard`, so three different facts were one number: a socket that never opened
