@@ -831,14 +831,20 @@ never an empty required radio. A failed push is a typed 502 `GRID_PUSH_FAILED` w
 `miconnect_push_failed`. Canari also pushes once at startup (idempotent), so a deploy reconciles a push lost to an
 outage. The dev estate never writes (it shares production MiConnect): core answers `pushed:false, reason:dev_estate`.
 The daily MiConnect drift job (`campus-grid-drift.sh`, `scheduled.yml`) compares the stored object with the public
-endpoint and reports any difference. The reason it is not "generate the blueprint from the grid": the grid is edited at
+endpoint, then has MiConnect evaluate the three STORED expressions against it (`get_choices(dry_run=True)`,
+`ExpressionPolicy.passes`: no account, flow plan or Event is created), and reports any difference. The reason it is not "generate the blueprint from the grid": the grid is edited at
 run time by an admin; a generated file is stale the moment he saves. Canari's own profile edit
 (`validateProfileEdit`) refuses an unattached couple from the same tables. THE PARITY TEST
 (`.github/scripts/tests/campus-grid-parity.test.mjs`) feeds the REAL output of `publicGridPayload` and the seed of
 migrations 247/248 through the write policy and the three expressions under python (authentik stubbed), asserting
 that every campus offers exactly its attached formations, every attached couple is accepted, every other refused, no
-expression touches the network, and that a payload shape or seed drift turns it red (mutation-proven). Deferred to a
-reading: authentik evaluating them the same way on production (a scripted probe, see the backlog entry).
+expression touches the network, and that a payload shape or seed drift turns it red (mutation-proven).
+
+**Production, read 2027-01-02, read-only.** The daily drift job of 2027-01-01 printed `CAMPUS-GRID-OK` (2 campuses,
+5 formations, 6 couples) and its blueprint dry run 0 changes; the released expressions (`prod-released`, 1.12.5), run
+under python against the live public grid, offered both campuses, ICM, FISA, PDIS and Autre on Saint-Etienne and
+ISMIN and Autre on Gardanne, accepted the 6 couples and refused the other 4. No test identity was enrolled: that
+writes the production identity provider, and the drift job's evaluation above answers the same question daily.
 
 **First deploy, a rebuilt MiConnect, and push order (2026-12-24, review).** On the first production deploy that carries
 the grid, social-service starts BEFORE "Apply MiConnect's blueprints", so its start-up push 404s (the write flow does

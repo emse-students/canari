@@ -365,6 +365,28 @@ if ! bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" >/dev/null 2>&1;
   exit 1
 fi
 echo "the grid survives a re-apply of the blueprints"
+# THE ENROLMENT'S STORED EXPRESSIONS ARE EVALUATED BY THIS AUTHENTIK: green above means the three answered the
+# grid; a policy that accepts every couple (a hand edit) must turn it red, and the blueprints restore it.
+if ! bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" 2>&1 | grep -q '^Enrolment expressions answer the grid: 2 campus choice(s), 2 couple(s) accepted, 2 refused'; then
+  echo "::error::campus-grid-drift.sh did not evaluate the enrolment's expressions against the grid"
+  exit 1
+fi
+run_ak_shell "$worker" >/dev/null 2>&1 <<'PY'
+from authentik.policies.expression.models import ExpressionPolicy
+policy = ExpressionPolicy.objects.get(name="miconnect-enrollment-validate-couple")
+policy.expression = "return True"
+policy.save()
+PY
+if drift_output="$(bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" 2>&1)" || ! grep -q 'accepts ISMIN on saint-etienne' <<<"$drift_output"; then
+  printf '%s\n' "$drift_output"
+  echo "::error::campus-grid-drift.sh did not report a policy that accepts an unattached couple"
+  exit 1
+fi
+if ! bash "$here/apply-blueprints.sh" apply "$worker" >/dev/null 2>&1 || ! bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" >/dev/null 2>&1; then
+  echo "::error::re-applying the blueprints did not restore the enrolment's couple policy"
+  exit 1
+fi
+echo "the enrolment's stored expressions answer the grid, and a lax one is caught"
 set_grid '{"campuses":[{"slug":"saint-etienne","label":"Saint-Étienne"}],"formations":[{"slug":"ICM","label":"ICM","campuses":["saint-etienne"]}]}'
 if drift_output="$(bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" 2>&1)" || ! grep -q 'stale grid' <<<"$drift_output"; then
   printf '%s\n' "$drift_output"
