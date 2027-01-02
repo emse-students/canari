@@ -1143,21 +1143,23 @@ tasks inside the salon open, against the `1.7.0-alpha.7` reading taken in the sa
 icon at the reveal, by name): the hub's first open held 18, of which **one** was inside a message
 row (the own last message's sent check; none with another sender's rows), 10 were the `#` of the
 nine salon rows plus the header's, and 7 the header and composer chrome. A bubble draws no icon by
-default, so nothing per bubble was built. The salon row is the one place an icon is drawn once per
-row, and it is now `SalonGlyph.svelte`, a static inline SVG with Lucide's `hash` and `lock` paths.
-Every other icon stays a `@lucide/svelte` component.
+default, so there is nothing per bubble to cut. The salon row is the one place an icon is drawn once
+per row.
 
-**Measured** (hub scene, CPU x4, 9 runs interleaved against the build before the change, a desktop
-V8: a SHAPE, not the Mi 9T), drawing the hub (rail and salon rows), median:
+**Its cost was measured, and the icon is kept.** A trial drew the row's `#` or lock as a static
+inline SVG (hub scene, CPU x4, 9 runs interleaved against the unchanged build, a desktop V8: a
+SHAPE, not the Mi 9T), drawing the hub (rail and salon rows), median:
 
-| salons per community | before | after |
+| salons per community | `@lucide/svelte` (kept) | inline SVG (refused) |
 | --- | ---: | ---: |
 | 9 | 228 ms | 206 ms |
 | 40 | 322 ms | 261 ms |
 
-About 1.5 ms per row at x4, so a community with many salons gains the most. The tap to the salon
-itself did not move by more than the noise. The bench also takes `--salons N`, and its Vite config
-now applies the app's transcription compile switch (without it the page threw on load).
+About 1.5 ms per row at x4. That does not buy an exception to the `@lucide/svelte` only rule, so no
+code changed. The row already passes only a constant `size`, and no cheaper variant inside the rule
+was found. The tap to the salon itself did not move by more than the noise. The bench also takes
+`--salons N`, and its Vite config now applies the app's transcription compile switch (without it the
+page threw on load).
 
 ## 7. Not measured, and owed
 

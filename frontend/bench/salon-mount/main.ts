@@ -62,8 +62,8 @@ interface OpenReading {
 
 /**
  * How many `@lucide/svelte` icons are in the DOM, by name. Each one spreads its attributes through
- * Svelte's `get_attributes`/`get_setters` at mount, so the count says whether the cost is per row
- * (worth inlining) or a fixed number of chrome icons (not).
+ * Svelte's `get_attributes`/`get_setters` at mount, so the count says whether the cost grows with
+ * the rows or is a fixed number of chrome icons.
  */
 interface IconCount {
   total: number;
