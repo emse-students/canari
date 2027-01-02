@@ -52,6 +52,7 @@ describe('InvitationsController - who may report a device active', () => {
   };
   const redis = { srem: jest.fn(), mget: jest.fn() };
   const controllerRepos = { keyPackage: emptyRepo() };
+  let selfJoinOpen = true;
 
   function emptyRepo() {
     return {
@@ -102,6 +103,7 @@ describe('InvitationsController - who may report a device active', () => {
             deviceAddressability: jest.fn().mockResolvedValue({ ok: true }),
             activateDeviceMembership: jest.fn().mockResolvedValue({ ok: true }),
             deactivateDeviceMembership: jest.fn().mockResolvedValue(true),
+            isFurtherDeviceSelfJoinOpen: jest.fn(() => selfJoinOpen),
           },
         },
       ],
@@ -174,31 +176,38 @@ describe('InvitationsController - who may report a device active', () => {
     expect(messaging.activateDeviceMembership).not.toHaveBeenCalled();
   });
 
-  it('a seat joining by its own commit (D1) is no invitation a member is served', async () => {
-    const seat = (deviceId: string, over: Record<string, unknown> = {}) => ({
-      userId: TARGET,
-      deviceId,
-      groupId: GROUP,
-      status: 'pending',
-      ...over,
-    });
-    deviceGroupRepo.find.mockImplementation(async ({ where }: { where: Row }) =>
-      where.status === 'active'
-        ? [{ userId: MEMBER, deviceId: 'm1', groupId: GROUP, status: 'active' }]
-        : [seat('web-joining', { selfJoinClaimedAt: new Date() }), seat('web-waiting')]
-    );
-    const packages = controllerRepos.keyPackage;
-    groupMemberRepo.find.mockResolvedValue([]);
-    packages.find.mockResolvedValue([
-      { userId: TARGET, deviceId: 'web-joining' },
-      { userId: TARGET, deviceId: 'web-waiting' },
-    ]);
-    groupRepo.find.mockResolvedValue([{ id: GROUP }]);
+  it.each([
+    [true, ['web-waiting']],
+    [false, ['web-joining', 'web-waiting']],
+  ])(
+    'a seat joining by its own commit (D1), door open=%s: members are served %j',
+    async (open, devices) => {
+      selfJoinOpen = open;
+      const seat = (deviceId: string, over: Record<string, unknown> = {}) => ({
+        userId: TARGET,
+        deviceId,
+        groupId: GROUP,
+        status: 'pending',
+        ...over,
+      });
+      deviceGroupRepo.find.mockImplementation(async ({ where }: { where: Row }) =>
+        where.status === 'active'
+          ? [{ userId: MEMBER, deviceId: 'm1', groupId: GROUP, status: 'active' }]
+          : [seat('web-joining', { selfJoinClaimedAt: new Date() }), seat('web-waiting')]
+      );
+      const packages = controllerRepos.keyPackage;
+      groupMemberRepo.find.mockResolvedValue([]);
+      packages.find.mockResolvedValue([
+        { userId: TARGET, deviceId: 'web-joining' },
+        { userId: TARGET, deviceId: 'web-waiting' },
+      ]);
+      groupRepo.find.mockResolvedValue([{ id: GROUP }]);
 
-    const served = await controller.getPendingInvitations(MEMBER, 'm1', MEMBER);
+      const served = await controller.getPendingInvitations(MEMBER, 'm1', MEMBER);
 
-    expect(served.map((i: { deviceId: string }) => i.deviceId)).toEqual(['web-waiting']);
-  });
+      expect(served.map((i: { deviceId: string }) => i.deviceId)).toEqual(devices);
+    }
+  );
 
   /**
    * A REPORT PROMOTES A SEAT AND NEVER CREATES ONE - decided in the one writer

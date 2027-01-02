@@ -335,22 +335,32 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
     it('stamps the pending seat of an ask carrying selfJoinIfNobody', async () => {
       await service.notifyWelcomeRequest('requ', { ...body, selfJoinIfNobody: true });
 
-      expect(deviceGroupRepo.update).toHaveBeenCalledTimes(1);
-      const [where, set] = deviceGroupRepo.update.mock.calls[0];
+      const stamps = deviceGroupRepo.update.mock.calls.filter(
+        (c) => 'furtherDeviceAskedAt' in (c[1] as Record<string, unknown>)
+      );
+      expect(stamps).toHaveLength(1);
+      const [where, set] = stamps[0];
       expect(where).toEqual(
         expect.objectContaining({ deviceId: 'reqd', groupId: G1, status: 'pending' })
       );
       expect(set.furtherDeviceAskedAt).toBeInstanceOf(Date);
     });
 
-    it('writes nothing for an ask that is not a further device', async () => {
+    it('writes no further-device record for an ask that is not one', async () => {
       await service.notifyWelcomeRequest('requ', body);
 
-      expect(deviceGroupRepo.update).not.toHaveBeenCalled();
+      expect(
+        deviceGroupRepo.update.mock.calls.filter(
+          (c) => 'furtherDeviceAskedAt' in (c[1] as Record<string, unknown>)
+        )
+      ).toEqual([]);
     });
 
     it('still answers the ask when the record cannot be written', async () => {
-      deviceGroupRepo.update.mockRejectedValueOnce(new Error('db down'));
+      deviceGroupRepo.update.mockImplementation(async (_where: unknown, set: object) => {
+        if ('furtherDeviceAskedAt' in set) throw new Error('db down');
+        return { affected: 0 };
+      });
 
       const res = await service.notifyWelcomeRequest('requ', { ...body, selfJoinIfNobody: true });
 
@@ -362,6 +372,14 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
     beforeEach(() => {
       openTheDoor();
       groupInfoRepo.findOne.mockResolvedValue({ groupId: G1, groupInfo: 'AAA', baseEpoch: 7 });
+      // The further device's own seat, which the one door is claimed on.
+      deviceGroupRepo.findOne.mockResolvedValue({
+        userId: 'requ',
+        deviceId: 'reqd',
+        status: 'pending',
+        admittedAtEpoch: null,
+        kickedAt: null,
+      });
     });
 
     it('keeps the stored ask as the one door when the base is stale - the device cannot join on it', async () => {
@@ -443,13 +461,43 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
       expect(sets.get(`pending_welcome:${G1}`)?.has('requ:reqd')).toBe(true);
     });
 
-    it('gives the claim back on an ask that takes another door', async () => {
+    const released = [
+      expect.objectContaining({ userId: 'requ', deviceId: 'reqd', groupId: G1 }),
+      { selfJoinClaimedAt: null },
+    ] as const;
+
+    it.each([
+      ['a plain ask', {}],
+      ['a further-device ask forwarded to an online member', { selfJoinIfNobody: true }],
+    ])('gives the claim back on %s, BEFORE the ask is relayed', async (_label, extra) => {
+      redis.exists.mockResolvedValue(1);
+      const res = await service.notifyWelcomeRequest('requ', { ...body, ...extra });
+
+      expect(res.status).toBe('forwarded');
+      expect(deviceGroupRepo.update).toHaveBeenCalledWith(...released);
+      expect(deviceGroupRepo.update.mock.invocationCallOrder[0]).toBeLessThan(
+        redis.publish.mock.invocationCallOrder[0]
+      );
+      expect(claimed()).toHaveLength(0);
+    });
+
+    it('gives the claim back with the switch off too', async () => {
+      (service as unknown as { furtherDeviceSelfJoinOpen: boolean }).furtherDeviceSelfJoinOpen =
+        false;
       await service.notifyWelcomeRequest('requ', body);
 
-      expect(deviceGroupRepo.update).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: 'requ', deviceId: 'reqd', groupId: G1 }),
-        { selfJoinClaimedAt: null }
-      );
+      expect(deviceGroupRepo.update).toHaveBeenCalledWith(...released);
+    });
+
+    it.each([
+      ['no seat', null],
+      ['a kicked seat', seat({ kickedAt: new Date() })],
+    ])('offers no self-join to a device with %s: the Add stays its door', async (_label, held) => {
+      deviceGroupRepo.findOne.mockResolvedValue(held);
+      await service.notifyWelcomeRequest('requ', { ...body, selfJoinIfNobody: true });
+
+      expect(claimed()).toHaveLength(0);
+      expect(sets.get(`pending_welcome:${G1}`)?.has('requ:reqd')).toBe(true);
     });
 
     it('still stores and wakes an ask without the intent', async () => {

@@ -1037,8 +1037,19 @@ export class MlsPerGroupScheduler {
       if (loan.closing) loan.reclaim?.();
       else this.offerLoan();
     };
-    loan.returnBorrowed = release;
-    waiter.grant(release);
+    // A LOAN GIVEN BACK EARLY LEAVES ITS FRAME STILL WRITING, and the commit's own lead hold ends
+    // with the commit: the frame takes one of its own, so a session ending meanwhile keeps the lead
+    // until the frame is done, as for every other change ({@link grantMain}).
+    let releaseLead: (() => void) | null = null;
+    loan.returnBorrowed = () => {
+      releaseLead = takeLeadHold(`frame of ${waiter.frameKey?.slice(0, 8)}`);
+      release();
+    };
+    waiter.grant(() => {
+      release();
+      releaseLead?.();
+      releaseLead = null;
+    });
   }
 
   /**

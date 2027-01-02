@@ -59,6 +59,42 @@ describe('the MLS mutex holds the lead while it is held', () => {
     expect(zeroes).toBe(1);
   });
 
+  it('a frame that gave its loan back keeps the lead until it ends, past the commit', async () => {
+    const scheduler = new MlsPerGroupScheduler('web');
+    const answer = gate();
+    const frame = gate();
+    const lent = gate();
+    const commit = scheduler.runCommitUnderMlsLock('group-a', () =>
+      scheduler.lendMlsLockWhile('group-a', async () => {
+        lent.open();
+        await answer.promise;
+      })
+    );
+    await lent.promise;
+    scheduler.enqueue({
+      senderId: 's',
+      ciphertext: new Uint8Array([1]),
+      groupId: 'group-b',
+      isWelcome: false,
+      isCommit: false,
+    });
+    let returned = false;
+    const drained = scheduler.drain(async () => {
+      scheduler.returnBorrowedMlsLock('a history_bundle');
+      returned = true;
+      await frame.promise;
+    });
+    await vi.waitFor(() => expect(returned).toBe(true));
+
+    answer.open();
+    await commit;
+    expect(leadHoldsInFlight()).toBe(1);
+
+    frame.open();
+    await drained;
+    expect(leadHoldsInFlight()).toBe(0);
+  });
+
   it('releases when the body throws', async () => {
     const scheduler = new MlsPerGroupScheduler('web');
     await expect(

@@ -24,6 +24,8 @@ export type RedundancyCause = 'active' | 'welcome_queued' | 'self_joining';
 /** One device a commit would admit whose seat already holds its answer ({@link RedundancyCause}). */
 export interface RedundantAdmission extends DeviceRef {
   cause: RedundancyCause;
+  /** `self_joining` only: when the seat was claimed, for the refusal's line. Never answered. */
+  claimedAt?: Date;
 }
 
 /**
@@ -55,7 +57,8 @@ export interface RedundantAdmission extends DeviceRef {
 export async function redundantAdmissions(
   m: EntityManager,
   groupId: string,
-  devices: readonly DeviceRef[]
+  devices: readonly DeviceRef[],
+  { selfJoinOpen }: { selfJoinOpen: boolean }
 ): Promise<RedundantAdmission[]> {
   if (devices.length === 0) return [];
   const seats = await m.getRepository(DeviceGroupMembership).find({
@@ -77,8 +80,14 @@ export async function redundantAdmissions(
       redundant.set(key(s), { userId: s.userId, deviceId: s.deviceId, cause: 'active' });
     } else if (!s.kickedAt && s.admittedAtEpoch !== null && s.admittedAtEpoch !== undefined) {
       admittedPending.push(s);
-    } else if (!s.kickedAt && s.selfJoinClaimedAt) {
-      redundant.set(key(s), { userId: s.userId, deviceId: s.deviceId, cause: 'self_joining' });
+    } else if (selfJoinOpen && !s.kickedAt && s.selfJoinClaimedAt) {
+      // ONLY WHILE THE DOOR IS OPEN: switched off, no device is joining by itself any more.
+      redundant.set(key(s), {
+        userId: s.userId,
+        deviceId: s.deviceId,
+        cause: 'self_joining',
+        claimedAt: s.selfJoinClaimedAt,
+      });
     }
   }
   if (admittedPending.length > 0) {

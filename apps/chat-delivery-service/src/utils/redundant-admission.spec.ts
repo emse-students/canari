@@ -6,13 +6,13 @@ import { DeviceGroupMembership } from '../entities/device-group-membership.entit
 
 const DEVICE = { userId: 'user-a', deviceId: 'dev-web' };
 
-const judge = (seat: Record<string, unknown>) => {
+const judge = (seat: Record<string, unknown>, selfJoinOpen = true) => {
   const m = {
     getRepository: (entity: unknown) => ({
       find: jest.fn(async () => (entity === DeviceGroupMembership ? [seat] : [])),
     }),
   } as unknown as EntityManager;
-  return redundantAdmissions(m, 'group-1', [DEVICE]);
+  return redundantAdmissions(m, 'group-1', [DEVICE], { selfJoinOpen });
 };
 
 const pending = (over: Record<string, unknown>) => ({
@@ -26,9 +26,14 @@ const pending = (over: Record<string, unknown>) => ({
 
 describe('redundantAdmissions: a device joining by itself (D1)', () => {
   it('refuses an Add of a seat claimed by its own self-join', async () => {
-    await expect(judge(pending({ selfJoinClaimedAt: new Date() }))).resolves.toEqual([
-      { ...DEVICE, cause: 'self_joining' },
+    const claimedAt = new Date();
+    await expect(judge(pending({ selfJoinClaimedAt: claimedAt }))).resolves.toEqual([
+      { ...DEVICE, cause: 'self_joining', claimedAt },
     ]);
+  });
+
+  it('honours it once the door is switched off: the claim binds nothing', async () => {
+    await expect(judge(pending({ selfJoinClaimedAt: new Date() }), false)).resolves.toEqual([]);
   });
 
   it('honours the Add of an unclaimed pending seat', async () => {

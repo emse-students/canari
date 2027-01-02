@@ -3625,7 +3625,8 @@ recipient of every frame sealed from that epoch on (below).
 
 **A Welcome that lands after the pass found it owed brings its own convergence.** A pass answering
 `welcome_owed` runs neither the roster reconciliation nor the history request, so the install of a
-key group's Welcome runs both (`convergeAfterWelcomeInstall`, not awaited by the inbound handler). A
+key group's Welcome runs both (`convergeAfterWelcomeInstall`, not awaited by the inbound handler; the
+history request is a community's only). A
 group no loaded scope names (a salon of a community not loaded) waits for the load that names it.
 
 **Which leaves are swept, and which are not** (`reconcileDistributionGroupRoster`, run by every

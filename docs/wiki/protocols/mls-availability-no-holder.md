@@ -548,12 +548,13 @@ device), and D2 announces both entries the same way.
    `selfJoinClaimedAt`, migration 277). Before it answers "join by yourself", the server claims the
    door on the device's `pending` seat, under the seat lock the commit gate judges an Add under
    (`claimSelfJoin`). A claimed seat is left out of `GET mls/invitations/pending`, and an Add of it
-   is refused `admit_redundant` (`self_joining`). A seat an Add already admitted refuses the claim:
-   that Add's Welcome is the door, and the ask takes the ordinary path. A KICKED seat is never
-   claimed: a member owes it an Add. The claim ends when the seat moves on (activation, demotion,
-   the next admission) or on the device's next ask that takes another door. A device whose
-   external commit keeps failing on a current base stays claimed until it asks otherwise: read
-   that before lifting the gate.
+   is refused `admit_redundant` (`self_joining`, said at warn with the claim's age). The door is
+   offered only when it can be held: a seat an Add already admitted, a KICKED seat (a member owes it
+   an Add) and a device with no seat are not told to join by themselves. **Why a claim cannot
+   strand a device:** EVERY ask of the device releases it before anything is relayed (an ask says
+   the previous attempt is over), and only the one-door answer claims it again; and the claim binds
+   only while the switch is on, so switching it off gives every seat back to members at once. It
+   also ends when the seat moves on (activation, demotion, the next admission).
 2. **`minClientVersion` is at least the first release carrying D2/D3** (`1.6.7` at the earliest; read
    `gh release list` and the merge commit, never this line).
 

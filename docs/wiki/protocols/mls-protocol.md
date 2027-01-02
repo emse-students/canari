@@ -2250,7 +2250,8 @@ minute it lasts, and nothing is cut.
 settled). Its application (store writes, authorship checks, an encrypted checkpoint) outlasted a
 commit's round trip, and the commit then waited in the reclaim and spent its lock-hold budget. It
 changes no MLS state a merge could fork. Only the drain's frame borrows, so the archive replay never
-calls it.
+calls it. The frame takes a lead hold of its own as it gives the loan back, so a session ending
+meanwhile keeps the lead until the bundle is applied.
 
 **A slow borrower spends A's lock-hold budget - a behaviour change.** The reclaim waits for the
 borrower, and `COMMIT_LOCK_HOLD_BUDGET_MS` keeps running: a borrowed frame that awaits the network
