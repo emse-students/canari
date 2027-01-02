@@ -34,6 +34,8 @@ vi.mock('$lib/utils/mediaBlobCache', () => ({
 }));
 
 import PostMedia from './PostMedia.svelte';
+import { loadPdfViewer } from '$lib/components/shared/lazyOverlays';
+import { overlayDrawn } from '$lib/components/shared/lazyOverlays.test-helper';
 import { m } from '$lib/paraglide/messages';
 
 const mounted: (() => void)[] = [];
@@ -74,7 +76,7 @@ function mountFile(
 
 const settle = async () => {
   for (let i = 0; i < 4; i++) await tick();
-  flushSync();
+  await overlayDrawn(loadPdfViewer);
 };
 const rowButton = (t: HTMLElement) =>
   t.querySelector<HTMLButtonElement>(
@@ -184,7 +186,7 @@ it('a failure drops the request; "Reessayer" leaves the row ready and the next t
   expect(download).toHaveBeenCalledTimes(2);
   expect(viewerOpen(target)).toBe(false);
   rowButton(target).click();
-  flushSync();
+  await settle();
   expect(viewerOpen(target)).toBe(true);
   expect(download).toHaveBeenCalledTimes(2);
 });

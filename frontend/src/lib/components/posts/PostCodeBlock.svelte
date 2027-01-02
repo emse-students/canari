@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { highlightCode } from '$lib/utils/posts/codeHighlight';
+  import type { HighlightedCode } from '$lib/utils/posts/codeHighlight';
   import { ensureHljsTheme } from '$lib/utils/posts/hljsTheme';
+  import { Log } from '$lib/utils/Log';
 
   interface Props {
     lang: string;
@@ -16,14 +17,38 @@
     ensureHljsTheme();
   });
 
-  const highlighted = $derived(highlightCode(text, lang));
+  // highlight.js serves no first screen (WP-W5): the block draws as plain text, then highlighted.
+  let highlighted = $state<HighlightedCode | null>(null);
+
+  $effect(() => {
+    const source = text;
+    const language = lang;
+    let stale = false;
+    highlighted = null;
+    import('$lib/utils/posts/codeHighlight')
+      .then(({ highlightCode }) => {
+        if (!stale) highlighted = highlightCode(source, language);
+      })
+      .catch((error: unknown) => {
+        Log.w('PostCodeBlock', 'the highlighter did not load, the code stays plain', error);
+      });
+    return () => {
+      stale = true;
+    };
+  });
+
   const label = $derived(
-    highlighted.language && highlighted.language !== 'text' ? highlighted.language : lang || ''
+    highlighted?.language && highlighted.language !== 'text' ? highlighted.language : lang || ''
   );
 
   // highlight.js output (escaped source + <span class="hljs-…"> only) - see codeHighlight.ts
   $effect(() => {
     if (!codeEl) return;
+    if (!highlighted) {
+      // eslint-disable-next-line svelte/no-dom-manipulating -- text only, never parsed
+      codeEl.textContent = text.replace(/\n$/, '');
+      return;
+    }
     // eslint-disable-next-line svelte/no-dom-manipulating -- safe HTML from highlight.js only
     codeEl.innerHTML = highlighted.html;
   });

@@ -26,7 +26,8 @@
   import { isPdfAttachment } from '$lib/utils/pdfThumbnail';
   import { downloadDecryptedFile } from '$lib/utils/fileDownload';
   import PdfThumbnail from '$lib/components/shared/PdfThumbnail.svelte';
-  import PdfViewerModal from '$lib/components/shared/PdfViewerModal.svelte';
+  import LazyOverlay from '$lib/components/shared/LazyOverlay.svelte';
+  import { loadPdfViewer, loadReelViewer } from '$lib/components/shared/lazyOverlays';
   import AppLink from '$lib/components/shared/AppLink.svelte';
   import MessageInlineText from './MessageInlineText.svelte';
   import InlineFormatSpan from './InlineFormatSpan.svelte';
@@ -58,7 +59,6 @@
   import UploadAction from './UploadAction.svelte';
   import { uploadCaption } from '$lib/utils/chat/uploadLabel';
   import type { UploadView } from '$lib/utils/chat/uploadProgress.svelte';
-  import ReelViewer from '$lib/components/reels/ReelViewer.svelte';
   import { NO_FURTHER_REELS } from '$lib/reels/allReels';
   import { isReelMessage, reelMessageAsPost, reelTombstoneOf } from '$lib/reels/chatReel';
   import { dropGoneReelCopy } from '$lib/reels/chatReelCache';
@@ -988,21 +988,29 @@
   <!-- THE FEED'S REEL VIEWER, on this one reel: it downloads and streams on its own (nothing was
        fetched by the tile), shows the sender and the age, and carries the save beside the volume.
        No further page: a conversation's reels are not the feed's. -->
-  <ReelViewer
-    startPost={reelPost}
-    onClose={() => (showReelViewer = false)}
-    loadPage={NO_FURTHER_REELS}
-    onMediaGone={reelGone}
-  />
+  <LazyOverlay name="reel viewer" load={loadReelViewer} onClose={() => (showReelViewer = false)}>
+    {#snippet children(Viewer)}
+      <Viewer
+        startPost={reelPost}
+        onClose={() => (showReelViewer = false)}
+        loadPage={NO_FURTHER_REELS}
+        onMediaGone={reelGone}
+      />
+    {/snippet}
+  </LazyOverlay>
 {/if}
 
 {#if showPdfViewer && blobUrl && mediaRef}
-  <PdfViewerModal
-    url={blobUrl}
-    fileName={mediaRef.fileName ?? m.msg_attached_file_label()}
-    onClose={() => (showPdfViewer = false)}
-    onDownload={() => downloadBlob(blobUrl, mediaRef.fileName ?? 'document.pdf')}
-  />
+  <LazyOverlay name="PDF reader" load={loadPdfViewer} onClose={() => (showPdfViewer = false)}>
+    {#snippet children(PdfViewer)}
+      <PdfViewer
+        url={blobUrl}
+        fileName={mediaRef.fileName ?? m.msg_attached_file_label()}
+        onClose={() => (showPdfViewer = false)}
+        onDownload={() => downloadBlob(blobUrl, mediaRef.fileName ?? 'document.pdf')}
+      />
+    {/snippet}
+  </LazyOverlay>
 {/if}
 
 {#if

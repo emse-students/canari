@@ -6,7 +6,12 @@ import { republishBaseIfStale } from '$lib/utils/chat/staleBase';
 import { isStrandedSeat } from '$lib/utils/chat/welcomeOwed';
 import { DeviceLimitReachedError } from './mlsDeliveryApi';
 import { KeyPackageRoundNotWrittenError } from './keyPackages';
-import { SessionExpiredError, SignOutInProgressError, signOutGeneration } from '$lib/stores/auth';
+import {
+  getToken,
+  SessionExpiredError,
+  SignOutInProgressError,
+  signOutGeneration,
+} from '$lib/stores/auth';
 import { AccountSuspendedError } from '$lib/stores/authErrors';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import {
@@ -151,7 +156,6 @@ export function startGatewayHandshake(
   // The fence is read BEFORE the token fetch, which is the await a pause can land in.
   const fence = deps.mlsService.socketFence();
   return (async () => {
-    const { getToken } = await import('$lib/stores/auth');
     const token = await getToken();
     const ticket = await mintSocketTicketFor(deps.mlsService, token);
     await deps.mlsService.connect(token, fence, ticket);
@@ -198,7 +202,6 @@ export async function openGatewayConnection(
       // Read BEFORE the token fetch: a backgrounded phone parks this await, and the pause that lands
       // in it must not be followed by a socket (`IMlsService.connect`).
       const fence = mlsService.socketFence();
-      const { getToken } = await import('$lib/stores/auth');
       const token = await getToken();
       const ticket = await mintSocketTicketFor(mlsService, token);
       await mlsService.connect(token, fence, ticket);

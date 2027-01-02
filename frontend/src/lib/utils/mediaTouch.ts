@@ -30,6 +30,7 @@
  * feature must always be "the media expires as it would have before", never "the media expires
  * sooner".
  */
+import { getToken } from '$lib/stores/auth';
 import { guardedStorage, guardedStorageRead } from '$lib/utils/browserStorage';
 import { appendLog } from './sessionLog';
 import { errorName } from './errorName';
@@ -109,8 +110,6 @@ async function flush(): Promise<void> {
     byBase.set(baseUrl, list);
   }
   pending.clear();
-
-  const { getToken } = await import('$lib/stores/auth');
 
   for (const [baseUrl, mediaIds] of byBase) {
     try {

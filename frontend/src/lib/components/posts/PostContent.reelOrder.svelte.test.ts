@@ -12,6 +12,8 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import PostContent from './PostContent.svelte';
 import type { PostEntity } from '$lib/posts/api';
 import { settings } from '$lib/stores/settingsStore.svelte';
+import { loadReelViewer } from '$lib/components/shared/lazyOverlays';
+import { overlayDrawn } from '$lib/components/shared/lazyOverlays.test-helper';
 
 vi.mock('./PostMedia.svelte', async () => ({
   default: (await import('./PostMediaOpenStub.test-helper.svelte')).default,
@@ -44,6 +46,7 @@ async function settle() {
     await Promise.resolve();
     await tick();
   }
+  await overlayDrawn(loadReelViewer);
   flushSync();
 }
 

@@ -24,7 +24,8 @@
     Sparkles,
   } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import CameraOverlay from '$lib/components/reels/CameraOverlay.svelte';
+  import LazyOverlay from '$lib/components/shared/LazyOverlay.svelte';
+  import { loadCameraOverlay } from '$lib/components/shared/lazyOverlays';
   import { chatReelAllowed } from '$lib/reels/chatReelWriter';
   import GlassMenuButton, {
     type GlassMenuItem,
@@ -1485,13 +1486,17 @@
       {/each}
 
       {#if cameraOpen}
-        <CameraOverlay
-          destination="chat"
-          chatFilms={chatReelAllowed(!reelMessages)}
-          chatTarget={chatReelAllowed(!reelMessages) ? cameraTarget : null}
-          oncapture={onCameraCapture}
-          onclose={() => (cameraOpen = false)}
-        />
+        <LazyOverlay name="camera" load={loadCameraOverlay} onClose={() => (cameraOpen = false)}>
+          {#snippet children(Camera)}
+            <Camera
+              destination="chat"
+              chatFilms={chatReelAllowed(!reelMessages)}
+              chatTarget={chatReelAllowed(!reelMessages) ? cameraTarget : null}
+              oncapture={onCameraCapture}
+              onclose={() => (cameraOpen = false)}
+            />
+          {/snippet}
+        </LazyOverlay>
       {/if}
 
       <!-- Auto-expanding text field. Absent during a recording: see `isVoiceActive`. -->

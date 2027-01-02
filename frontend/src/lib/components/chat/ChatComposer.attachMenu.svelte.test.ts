@@ -56,6 +56,8 @@ vi.mock('$lib/posts/api', async (importOriginal) => ({
   getReelLimits: reelApi.getReelLimits,
 }));
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
+import { loadCameraOverlay } from '$lib/components/shared/lazyOverlays';
+import { overlayDrawn } from '$lib/components/shared/lazyOverlays.test-helper';
 
 // The menu fades; happy-dom rejects a cancelled animation, see the helper.
 afterAll(adoptTransitionAnimations());
@@ -262,7 +264,7 @@ describe('the one attachment menu - iOS app', () => {
     expect(native.pick).toHaveBeenCalledWith('files');
   });
 
-  it('opens the in-app camera overlay for photos - no input, no native picker', () => {
+  it('opens the in-app camera overlay for photos - no input, no native picker', async () => {
     stubMatchMedia(true);
     env.runtime = 'ios-app';
     mountComposer();
@@ -271,6 +273,7 @@ describe('the one attachment menu - iOS app', () => {
     openMenu();
     menuItem('Ouvrir la caméra').click();
     flushSync();
+    await overlayDrawn(loadCameraOverlay);
 
     expect(opened).toEqual([]);
     expect(native.pick).not.toHaveBeenCalled();
@@ -285,13 +288,14 @@ describe('the one attachment menu - iOS app', () => {
     [false, 'a salon', 0],
   ])(
     'reelMessages=%s (%s): the camera reads the reel limits %i time(s)',
-    (reelMessages, _, reads) => {
+    async (reelMessages, _, reads) => {
       stubMatchMedia(true);
       mountComposer({ reelMessages });
 
       openMenu();
       menuItem('Ouvrir la caméra').click();
       flushSync();
+      await overlayDrawn(loadCameraOverlay);
 
       expect(
         document.querySelector('[data-camera-overlay]')?.getAttribute('data-camera-overlay')

@@ -46,9 +46,80 @@ const MUST_STAY_STATIC: readonly string[] = [
   'lib/utils/openExternal.ts',
   'lib/reels/chatReelWriter.ts',
   'lib/stores/confirm.svelte.ts',
-  'lib/components/reels/ReelViewer.svelte',
+  'lib/stores/auth.ts',
+  'lib/utils/chat/prepareQueuedChatReel.ts',
   '@tauri-apps/api/core',
 ];
+
+/**
+ * Modules no first screen may pay for (WP-W5). One static import puts the module back in its
+ * importer's chunk, and the bundle budget only sees it when a build runs, which a change to
+ * `frontend/src` alone does not trigger in CI (`ci-scopes.sh`, `frontend_build`): this is the gate.
+ */
+const MUST_STAY_LAZY: readonly string[] = [
+  'lib/components/reels/ReelViewer.svelte',
+  'lib/components/reels/CameraOverlay.svelte',
+  'lib/components/shared/PdfViewerModal.svelte',
+  'lib/utils/posts/codeHighlight.ts',
+];
+
+/** `import x from`, `export ... from` and `import 'x'`; a type-only statement loads nothing. */
+const STATIC_IMPORT = /^\s*(?:import|export)\s+(?!type\b)(?:[^'";]*?\bfrom\s*)?(['"])([^'"]+)\1/gm;
+
+/** The lazy modules `text` (a source at `file`) imports statically. */
+function staticImportsOfLazy(text: string, file: string): string[] {
+  return [...withoutAnyComments(text).matchAll(STATIC_IMPORT)].flatMap((m) => {
+    const t = target(m[2], file);
+    const rel = t?.startsWith(src)
+      ? t
+          .slice(src.length + 1)
+          .split(sep)
+          .join('/')
+      : t;
+    return rel && MUST_STAY_LAZY.includes(rel) ? [rel] : [];
+  });
+}
+
+describe('modules loaded on open', () => {
+  it('have no static importer', () => {
+    const offenders = sources(src).flatMap((file) =>
+      staticImportsOfLazy(readFileSync(file, 'utf8'), file).map((rel) => `${file} -> ${rel}`)
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it('is caught in every static spelling, and a type import is not one', () => {
+    const from = join(lib, 'x.ts');
+    const path = '$lib/components/reels/ReelViewer.svelte';
+    expect(staticImportsOfLazy(`import ReelViewer from '${path}';`, from)).toHaveLength(1);
+    expect(staticImportsOfLazy(`import {\n  a,\n} from '${path}';`, from)).toHaveLength(1);
+    expect(staticImportsOfLazy(`export { default } from '${path}';`, from)).toHaveLength(1);
+    expect(staticImportsOfLazy(`import '${path}';`, from)).toHaveLength(1);
+    expect(staticImportsOfLazy(`import type V from '${path}';`, from)).toHaveLength(0);
+    expect(staticImportsOfLazy(`const load = () => import('${path}');`, from)).toHaveLength(0);
+  });
+});
+
+/** The `<LazyOverlay>` blocks of a markup that spread an object onto something they draw. */
+function spreadOverlays(text: string): string[] {
+  const blocks = withoutAnyComments(text).match(/<LazyOverlay\b[\s\S]*?<\/LazyOverlay>/g) ?? [];
+  return blocks.filter((block) => /\{\s*\.\.\./.test(block));
+}
+
+describe('the children of an overlay loaded on open', () => {
+  it('have their props written out, never spread from an object', () => {
+    const files = sources(src).filter((file) => file.endsWith('.svelte'));
+    const callers = files.filter((file) => readFileSync(file, 'utf8').includes('</LazyOverlay>'));
+    expect(callers.length).toBeGreaterThan(0);
+    expect(callers.filter((file) => spreadOverlays(readFileSync(file, 'utf8')).length)).toEqual([]);
+  });
+
+  it('is caught when spread', () => {
+    const spread = '<LazyOverlay>{#snippet children(C)}<C {...all} />{/snippet}</LazyOverlay>';
+    expect(spreadOverlays(spread)).toHaveLength(1);
+    expect(spreadOverlays(spread.replace('{...all}', '{all}'))).toHaveLength(0);
+  });
+});
 
 describe('dynamic imports', () => {
   it('never name a module that was made static to silence INEFFECTIVE_DYNAMIC_IMPORT', () => {
