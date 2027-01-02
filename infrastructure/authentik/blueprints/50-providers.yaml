@@ -116,6 +116,11 @@ entries:
         - matching_mode: "strict"
           url: "fr.emse.canari://callback"
           redirect_uri_type: "authorization"
+        # A phone sign-in's `https` return (dev builds): a PRODUCTION link host, because no build
+        # claims the dev one (frontend/src/lib/mobile/appSiteAssociation.ts).
+        - matching_mode: "strict"
+          url: "https://canari.emse.fr/auth/mobile-callback"
+          redirect_uri_type: "authorization"
         - matching_mode: "strict"
           url: "http://tauri.localhost/auth/callback"
           redirect_uri_type: "authorization"

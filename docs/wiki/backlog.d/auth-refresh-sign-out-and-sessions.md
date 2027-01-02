@@ -16,27 +16,15 @@ in 30, delete this section.
 
 ### P2 - The mobile sign-in returns through a custom scheme: PKCE binds the code, not the app (2026-10-23)
 
-PKCE (S256, [auth](../frontend/modules/auth.md#login-flow)) makes a code worthless without the request's
-verifier but does not say WHICH app receives the redirect: the phone sign-in returns on
-`fr.emse.canari://callback`, a custom scheme the OS does not verify (still registered in
-`infrastructure/authentik/blueprints/50-providers.yaml`). What closes it is an `https` callback on a verified host
-(`MOBILE_APP_LINK_HOSTS` in `frontend/src/lib/mobile/appSiteAssociation.ts`, App Links on Android, Universal
-Links on iOS) registered on the providers; then, once `minClientVersion` covers it
-([the floor rule](../legacy-compatibility.md#the-floor-rule-raised-when-both-stores-serve-the-latest-update-owner-2026-10-24)),
-the custom-scheme redirect comes off the providers (core-service already refuses a callback with no verifier, the legacy sweep of 2026-12-29;
-[legacy-compatibility](../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
-**Blocked: the procedure below cannot pass on a build as it stands** (read in the code, 2027-01-02): the iOS association
-file excludes `/auth/*` and Android's claimed paths do not name `/auth/mobile-callback`
-(`appSiteAssociation.ts`); neither platform claims `dev.canari-emse.fr` (`canari_iOS.entitlements`,
-`tauri.conf.json`); and the iOS plugin opens its session with `callbackURLScheme` only
-(`CustomTabsPlugin.swift`), the `https` callback form being iOS 17.4+ while the app supports 16.0. The probe therefore
-needs a native build, and the owner's answer on the iOS versions under 17.4 (keep the custom scheme for them, so it
-stays registered, or raise the minimum). Recommended: claim exactly `/auth/mobile-callback`, use the `https` callback
-from 17.4, and keep the scheme below it until the minimum moves. Then check, on the bench phones (no gate sees it), by this procedure, taken as part of the 1.12.4 alpha cut and
-never a `Reading owed - ` entry: (1) add `https://dev.canari-emse.fr/auth/mobile-callback` to the dev providers; (2) on the
-iPhone and the Mi 9T, start a sign-in with that `redirect_uri` and verify `ASWebAuthenticationSession` and the Custom Tab
-hand the callback back to the app (not to Safari or Chrome) with the code and state; (3) only then register it on the
-production providers, ship the client using it, and later drop the custom scheme.
+The `https` return is built and switched off; what it is and the two decisions of 2027-01-02 (scheme kept below
+iOS 17.4, only `/auth/mobile-callback` on the production link hosts) are in
+[auth](../frontend/modules/auth.md#the-phone-sign-ins-https-return). **Left, two readings:**
+
+- A stable must ship the association file and the dev provider's redirect URI before the iPhone probe; then
+  `HTTPS_SIGN_IN_SERVED` is turned on.
+- The iPhone probe (and the Mi 9T's): a signed-out sign-in on a dev alpha comes back into the app. Then register the
+  URI on production's provider and ship it to production builds; the custom scheme comes off the providers once no
+  supported iOS needs it.
 
 ### P3 - the WebSocket credential moves out of the URL (design improvement, 2026-11-13)
 

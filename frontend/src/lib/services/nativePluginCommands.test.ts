@@ -179,11 +179,16 @@ describe('customtabs native method names', () => {
   const kotlin = readDirSources(`${dir}android/src/main/java`, '.kt');
   const swift = readDirSources(`${dir}ios/Sources`, '.swift');
 
-  it('calls the three native methods the app uses', () => {
-    expect(names).toEqual(['openCustomTab', 'openPaymentPage', 'closePaymentPage']);
+  it('calls the four native methods the app uses', () => {
+    expect(names).toEqual([
+      'signInLinkState',
+      'openCustomTab',
+      'openPaymentPage',
+      'closePaymentPage',
+    ]);
   });
 
-  it.each(['openCustomTab', 'openPaymentPage', 'closePaymentPage'])(
+  it.each(['openCustomTab', 'openPaymentPage', 'closePaymentPage', 'signInLinkState'])(
     'has a Kotlin @Command and a Swift @objc %s',
     (name) => {
       expect(kotlin).toMatch(new RegExp(`@Command\\s+fun ${name}\\(`));

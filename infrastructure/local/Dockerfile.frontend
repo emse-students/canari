@@ -160,7 +160,7 @@ map $request_uri $route_redacted_request_uri {\n\
     "~^/api/mls/gifs(?:[?/]|$)" "/api/mls/gifs?query-redacted";\n\
     "~^(?<receipt_path>/f/[^/?]+/receipt)[?]" "${receipt_path}?query-redacted";\n\
     "~^(?<link_path>/api/mls/link-(?:preview|preview/image|safety))[?]" "${link_path}?query-redacted";\n\
-    "~^(?<callback_path>/auth/callback/?)[?]" "${callback_path}?query-redacted";\n\
+    "~^(?<callback_path>/auth/(?:mobile-)?callback/?)[?]" "${callback_path}?query-redacted";\n\
     "~^(?<avatar_path>/api/users/[^/?]+/avatar)[?]" "${avatar_path}?query-redacted";\n\
     "~^(?<invite_head>/api/(?:channels/invites|mls/group-invites)/)[^/?]+(?<invite_tail>.*)$" "${invite_head}redacted${invite_tail}";\n\
     "~^(?<join_page>/[cg]/join/)[^/?]+(?<join_page_tail>(?:/[^?]*)?)[?]" "${join_page}redacted${join_page_tail}?query-redacted";\n\
@@ -196,14 +196,14 @@ map $http_referer $logged_http_referer {\n\
     "" "-";\n\
     "~*^(?<ref_site_origin>[a-z][a-z0-9+.-]*://[^/?#]*)/vss(?:[/?#]|$)" "${ref_site_origin}/";\n\
     "~*^(?:(?<ref_join_origin>[a-z][a-z0-9+.-]*://[^/?#]*)(?=[/?#]|$))?.*?(?:/|%%2f|%%252f)[cg](?:/|%%2f|%%252f)join(?:/|%%2f|%%252f)(?:[a-z0-9_.~-]|%%[0-9a-f]{2})" "${ref_join_origin}/redacted";\n\
-    "~*^(?:(?<ref_page_origin>[a-z][a-z0-9+.-]*://[^/?#]*)(?=[/?#]|$))?/(?:f/[^/?#]+/receipt|auth/callback/?|api/users/[^/?#]+/avatar)[?]" "${ref_page_origin}/redacted";\n\
+    "~*^(?:(?<ref_page_origin>[a-z][a-z0-9+.-]*://[^/?#]*)(?=[/?#]|$))?/(?:f/[^/?#]+/receipt|auth/(?:mobile-)?callback/?|api/users/[^/?#]+/avatar)[?]" "${ref_page_origin}/redacted";\n\
     "~*^(?:(?<ref_query_origin>[a-z][a-z0-9+.-]*://[^/?#]*)(?=[/?#]|$))?[^?#]*[?](?:.*&)?(?:t|%%[57]4)(?:o|%%[46]f)(?:k|%%[46]b)(?:e|%%[46]5)(?:n|%%[46]e)(?:=|[[]|%%5b)" "${ref_query_origin}/redacted";\n\
     default $http_referer;\n\
 }\n\
 # A PAGE WHOSE URL CARRIES A CAPABILITY SENDS NO PATH IN ITS REFERER (2026-10-22 for `/f/`, paid public\n\
 # forms WP-P2; 2026-10-28 for the two join pages, the OIDC callback and login). `/f/<id>/receipt` carries\n\
 # a guest'"'"'s receipt in its query, `/c/join/<token>` and `/g/join/<token>` an invite in their path,\n\
-# `/auth/callback` a one-time code in its query, `/login` an invite in its returnTo when a join page sent\n\
+# `/auth/callback` (and the phones' `/auth/mobile-callback`) a one-time code in its query, `/login` an invite in its returnTo when a join page sent\n\
 # a reader there signed out; each page boots on the client, so the first requests it makes (its own\n\
 # chunks) leave before any <meta> in it can apply, carrying the whole URL as their Referer. So the\n\
 # policy is a HEADER of the page itself. Keyed on $request_uri, which @app_shell'"'"'s try_files does not\n\
@@ -216,7 +216,7 @@ map $request_uri $capability_referrer_policy {\n\
     default "";\n\
     "~^/f/" "no-referrer";\n\
     "~^/[cg]/join/" "strict-origin";\n\
-    "~^/auth/callback/?(?:[?]|$)" "strict-origin";\n\
+    "~^/auth/(?:mobile-)?callback/?(?:[?]|$)" "strict-origin";\n\
     "~^/login(?:[?]|$)" "strict-origin";\n\
 }\n\
 # FIVE DIAGNOSTIC FIELDS TRAIL THE LINE (2026-10-18), for the intermittent Messenger preview failure the\n\

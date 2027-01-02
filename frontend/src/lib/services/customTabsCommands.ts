@@ -20,6 +20,7 @@ export const CUSTOM_TABS_COMMAND_NAMES = {
   openCustomTab: 'open_custom_tab',
   openPaymentPage: 'open_payment_page',
   closePaymentPage: 'close_payment_page',
+  signInLinkState: 'sign_in_link_state',
 } as const;
 
 /** Fully-qualified `invoke()` identifier for the custom-tabs command. */
@@ -65,6 +66,12 @@ export function parseCustomTabOutcome(answer: unknown): CustomTabOutcome {
   return known;
 }
 
+/** An `https` sign-in return the iOS session is asked to watch for, and who takes the address. */
+export interface HttpsCallbackRequest {
+  redirectUri: string;
+  onCallback: (callbackUrl: string) => void;
+}
+
 /** A sign-in page address the allowlist refused: a typed refusal, never read from its message. */
 export class SignInPageRefusedError extends Error {
   constructor() {
@@ -83,13 +90,32 @@ export class SignInPageRefusedError extends Error {
  * a {@link SignInPageRefusedError} without calling the plugin; the URL is never logged (it carries
  * the OIDC state).
  */
-export async function openCustomTab(url: string): Promise<CustomTabOutcome> {
+export async function openCustomTab(
+  url: string,
+  https?: HttpsCallbackRequest
+): Promise<CustomTabOutcome> {
   if (!isSignInUrl(url)) {
     console.error('[customTabs] ERROR refused a sign-in page that is not on the identity provider');
     throw new SignInPageRefusedError();
   }
   Log.d('customTabs', 'opening the sign-in page in the in-app browser');
-  return parseCustomTabOutcome(await invoke(customTabsCommand('openCustomTab'), { url }));
+  const answer = await invoke(customTabsCommand('openCustomTab'), {
+    url,
+    ...(https ? { callbackUrl: https.redirectUri } : {}),
+  });
+  const outcome = parseCustomTabOutcome(answer);
+  if (https && outcome === 'completed') {
+    // The system hands an `https` callback to the session only, never to the app's link delivery.
+    const returned = (answer as { callbackUrl?: unknown }).callbackUrl;
+    if (typeof returned !== 'string') {
+      console.error('[customTabs] ERROR the session completed and handed no callback address back');
+      throw new Error('the in-app browser completed without the https callback address');
+    }
+    // Never logged: it carries the authorization code.
+    Log.d('customTabs', 'the https callback came back through the session');
+    https.onCallback(returned);
+  }
+  return outcome;
 }
 
 /**
@@ -105,4 +131,35 @@ export async function openPaymentPage(url: string): Promise<CustomTabOutcome> {
 /** Closes the payer's page when the payment's own return reached the app (iOS; a no-op on Android). */
 export async function closePaymentPage(): Promise<CustomTabOutcome> {
   return parseCustomTabOutcome(await invoke(customTabsCommand('closePaymentPage')));
+}
+
+/** Whether the system verified a host as an App Link of this install; mirrors `HostVerification`. */
+export type HostVerification = 'verified' | 'unverified' | 'unknown';
+
+const HOST_VERIFICATIONS: readonly HostVerification[] = ['verified', 'unverified', 'unknown'];
+
+/**
+ * Asks Android whether `host` is a verified App Link of this install (the signing key decides, so no
+ * build-time value can). Anything but `verified` is logged with the native side's reason. A command
+ * that fails or answers no known state is `unknown`: the caller then keeps the custom scheme.
+ */
+export async function signInHostVerification(host: string): Promise<HostVerification> {
+  try {
+    const answer = (await invoke(customTabsCommand('signInLinkState'), { host })) as {
+      state?: unknown;
+      reason?: unknown;
+    };
+    const state = HOST_VERIFICATIONS.find((v) => v === answer?.state);
+    if (!state) {
+      console.error(`[customTabs] ERROR no known link state: ${JSON.stringify(answer)}`);
+      return 'unknown';
+    }
+    if (state !== 'verified') {
+      console.info(`[customTabs] ${host} is ${state} as an App Link: ${String(answer.reason)}`);
+    }
+    return state;
+  } catch (error) {
+    console.error(`[customTabs] ERROR the link state of ${host} could not be read`, error);
+    return 'unknown';
+  }
 }

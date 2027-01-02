@@ -213,7 +213,8 @@
             "/calendar",
             "/shop",
             "/bookings",
-            "/"
+            "/",
+            "/auth/mobile-callback"
           ],
           "pathPrefix": [
             "/posts/",
@@ -244,7 +245,8 @@
             "/calendar",
             "/shop",
             "/bookings",
-            "/"
+            "/",
+            "/auth/mobile-callback"
           ],
           "pathPrefix": [
             "/posts/",

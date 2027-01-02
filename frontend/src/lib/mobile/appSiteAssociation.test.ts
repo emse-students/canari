@@ -6,6 +6,9 @@ import {
   buildAppleAppSiteAssociationJson,
   buildAssetLinksJson,
   MOBILE_APP_LINK_HOSTS,
+  OIDC_MOBILE_CALLBACK_PATH,
+  OIDC_MOBILE_HTTPS_REDIRECT_URI,
+  isHttpsSignInCallback,
   parseAndroidSha256Fingerprints,
 } from './appSiteAssociation';
 
@@ -131,6 +134,38 @@ describe('App Link path claim (iOS / Android parity)', () => {
     expect(claimed.sort()).toEqual([...MOBILE_APP_LINK_HOSTS].sort());
   });
 
+  it('the iOS entitlement holds webcredentials for exactly the same hosts', () => {
+    const entitlements = readFileSync(
+      resolve(TAURI_ROOT, 'gen/apple/canari_iOS/canari_iOS.entitlements'),
+      'utf8'
+    );
+    const claimed = [...entitlements.matchAll(/<string>webcredentials:([^<]+)<\/string>/g)].map(
+      (m) => m[1]
+    );
+    expect(claimed.sort()).toEqual([...MOBILE_APP_LINK_HOSTS].sort());
+  });
+
+  it('claims the https sign-in return, ahead of the /auth exclusion, and only that path', () => {
+    const json = JSON.parse(buildAppleAppSiteAssociationJson('ABCDE12345'));
+    const paths = json.applinks.details[0].paths as string[];
+    expect(paths.indexOf(OIDC_MOBILE_CALLBACK_PATH)).toBeGreaterThan(-1);
+    expect(paths.indexOf(OIDC_MOBILE_CALLBACK_PATH)).toBeLessThan(paths.indexOf('NOT /auth/*'));
+    expect(json.webcredentials.apps).toEqual(['ABCDE12345.fr.emse.canari']);
+    expect(androidAppLinkPaths().path).toContain(OIDC_MOBILE_CALLBACK_PATH);
+    expect(androidAppLinkPaths().path).not.toContain('/auth/callback');
+  });
+
+  it('reads only a claimed https return as a sign-in callback', () => {
+    expect(isHttpsSignInCallback(new URL(`${OIDC_MOBILE_HTTPS_REDIRECT_URI}?code=a`))).toBe(true);
+    for (const other of [
+      'https://canari.emse.fr/auth/callback',
+      'https://evil.example/auth/mobile-callback',
+      'http://canari.emse.fr/auth/mobile-callback',
+    ]) {
+      expect(isHttpsSignInCallback(new URL(other)), other).toBe(false);
+    }
+  });
+
   it('the Android intent-filter claims exactly the same hosts', () => {
     const hosts = [...(webFilter ?? '').matchAll(/android:host="([^"]+)"/g)].map((m) => m[1]);
     expect(hosts.sort()).toEqual([...MOBILE_APP_LINK_HOSTS].sort());
@@ -148,6 +183,8 @@ describe('App Link path claim (iOS / Android parity)', () => {
 
     for (const path of claimed) {
       if (path === '/') continue; // the bare root is an exact match, not a prefix
+      // The one exception, exact and never a prefix: the phone sign-in's `https` return.
+      if (path === OIDC_MOBILE_CALLBACK_PATH) continue;
       for (const bad of forbidden) {
         expect(path.startsWith(bad), `${path} claims ${bad}`).toBe(false);
       }

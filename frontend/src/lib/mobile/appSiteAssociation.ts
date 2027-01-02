@@ -20,6 +20,20 @@ export function appDeepLink(hostAndPath: string): string {
 /** Where Authentik sends a Tauri mobile login back: the deep-link plugin registers this host. */
 export const OIDC_MOBILE_REDIRECT_URI = appDeepLink('callback');
 
+/**
+ * The path a phone sign-in returns on when it uses an `https` callback: the one `/auth` path the app
+ * claims. `/auth/callback` stays the browser's own (see {@link androidAppLinkPaths}).
+ */
+export const OIDC_MOBILE_CALLBACK_PATH = '/auth/mobile-callback';
+
+/**
+ * The `https` redirect URI of a phone sign-in: a host only this app can be verified on, unlike the
+ * custom scheme, which the OS does not verify. It is a PRODUCTION link host even for a dev build
+ * (no build claims the dev host), so the dev provider registers it
+ * (`infrastructure/authentik/blueprints/50-providers.yaml`). Who sends it: `signInCallback.ts`.
+ */
+export const OIDC_MOBILE_HTTPS_REDIRECT_URI = `https://canari.emse.fr${OIDC_MOBILE_CALLBACK_PATH}`;
+
 /** The host MiConnect sends a phone app back to once a sign-out has ended its session. */
 export const OIDC_SIGNED_OUT_HOST = 'signed-out';
 
@@ -46,6 +60,15 @@ export const OIDC_MOBILE_POST_LOGOUT_URI = appDeepLink(OIDC_SIGNED_OUT_HOST);
  */
 export const MOBILE_APP_LINK_HOSTS = ['canari-emse.fr', 'canari.emse.fr'] as const;
 
+/** Whether `url` is a sign-in returning on a claimed link host ({@link OIDC_MOBILE_CALLBACK_PATH}). */
+export function isHttpsSignInCallback(url: URL): boolean {
+  return (
+    url.protocol === 'https:' &&
+    (MOBILE_APP_LINK_HOSTS as readonly string[]).includes(url.hostname) &&
+    url.pathname === OIDC_MOBILE_CALLBACK_PATH
+  );
+}
+
 /**
  * SPA path prefixes opened in the native app when the user taps an https link.
  * Keep in sync with {@link import('$lib/utils/publicAppUrl').IN_APP_ROUTE_RE}.
@@ -71,6 +94,9 @@ export const MOBILE_UNIVERSAL_LINK_PATHS = [
   '/bookings/*',
   '/lives/*',
   '/',
+  // Not a page: the phone sign-in's `https` return. Listed here so both platforms claim it, and
+  // BEFORE Apple's `NOT /auth/*`, whose list is first match wins.
+  OIDC_MOBILE_CALLBACK_PATH,
 ] as const;
 
 const EXCLUDED_UNIVERSAL_PATHS = [
@@ -182,6 +208,8 @@ export function buildAppleAppSiteAssociationJson(teamId: string | undefined): st
       apps: [],
       details,
     },
+    // The association an `https` sign-in callback needs on iOS (`ASWebAuthenticationSession`).
+    webcredentials: { apps: details.map((d) => d.appID) },
   };
 
   return `${JSON.stringify(body, null, 2)}\n`;

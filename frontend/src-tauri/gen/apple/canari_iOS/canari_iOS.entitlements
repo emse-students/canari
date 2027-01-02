@@ -28,6 +28,9 @@
 	<array>
 		<string>applinks:canari-emse.fr</string>
 		<string>applinks:canari.emse.fr</string>
+		<!-- The iOS 17.4+ `https` sign-in callback (CustomTabsPlugin.swift). Same hosts. -->
+		<string>webcredentials:canari-emse.fr</string>
+		<string>webcredentials:canari.emse.fr</string>
 	</array>
 	<key>com.apple.security.application-groups</key>
 	<array>

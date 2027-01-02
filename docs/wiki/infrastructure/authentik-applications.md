@@ -29,7 +29,7 @@ refresh is closed: [alumni and gates](authentik-alumni-and-gates.md).
 | Provider | Used by | Authorized redirect URIs (all STRICT) |
 | --- | --- | --- |
 | `miconnect-canari` | production: web and the stores' STABLE builds | `https://canari.emse.fr/auth/callback`, `https://canari-emse.fr/auth/callback` (the old origin), `fr.emse.canari://callback` |
-| `miconnect-canari-dev` | `dev.canari-emse.fr` and every PRE-RELEASE build, TestFlight and Play tester tracks | `https://dev.canari-emse.fr/auth/callback`, `fr.emse.canari://callback` |
+| `miconnect-canari-dev` | `dev.canari-emse.fr` and every PRE-RELEASE build, TestFlight and Play tester tracks | `https://dev.canari-emse.fr/auth/callback`, `fr.emse.canari://callback`, `https://canari.emse.fr/auth/mobile-callback` ([the https return](../frontend/modules/auth.md#the-phone-sign-ins-https-return)) |
 | `miconnect-canari-local` | the local estate on a workstation, the harness APK | `http://localhost:8081/auth/callback`, `http://localhost:1420/auth/callback`, `http://127.0.0.1:1420/auth/callback`, `fr.emse.canari://callback` |
 
 Each also lists a `logout` URI per web origin (`<origin>/login`) and `fr.emse.canari://signed-out`, and runs

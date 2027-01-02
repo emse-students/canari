@@ -27,6 +27,7 @@
     "customtabs:default",
     "customtabs:allow-open-payment-page",
     "customtabs:allow-close-payment-page",
+    "customtabs:allow-sign-in-link-state",
     "gallery:default",
     "speech:default",
     "restore:default",
