@@ -500,14 +500,13 @@ like the theme: not per account, not wiped by a sign-out.
   (`webkit.messageHandlers.canariDeviceVolume`) the shell answers with one event. The handler is
   registered at `didBecomeActive` and at page load, and the page re-pulls on every video `play` and
   on return to view.
-- **The shell activates its own audio session** (`1.12.6-alpha.6` failed without it). WKWebView
-  plays in WebKit's processes, on their own session (bug
-  [205192](https://bugs.webkit.org/show_bug.cgi?id=205192)), so the app's was never active:
-  `outputVolume` stayed 0 and the KVO silent. Developer reports
-  and our reading (not Apple's docs) say activation is needed. Every read first sets **ambient** and `setActive:YES`: it mixes, so it
-  interrupts nothing, and leaves WebKit's categories (a call's included) alone. A refusal logs
-  `ERROR device volume unreadable` and sends nothing, never a 0.
-  Pinned by `iosDeviceVolume.test.ts`.
+- **The shell activates its own audio session**. WebKit
+  plays on its own processes' session (bug
+  [205192](https://bugs.webkit.org/show_bug.cgi?id=205192)), so the app's was never active and
+  `outputVolume` stayed 0 (observed; Apple documents none of it). It sets **ambient**
+  (mixes, interrupts nothing) once per stretch, off the main thread; leaves it alone in background,
+  under CallKit and with a call at the ear (released then, so proximity reads the route as before).
+  A refusal logs `ERROR device volume unreadable`, never sends 0.
 - **One volume LEVEL, and a desktop slider** (owner, 2026-11-11). `videoSound.level` is the last
   NON-ZERO level in (0, 1], stored under `canari-video-volume` (every read and write in try/catch) and
   applied to every video's `volume` (`VideoPlayer`'s effect, `LiveViewer`'s, `followVideoSound` for
@@ -639,7 +638,7 @@ after a swipe), and its `interrupted` state after a background.
   the conversation viewer;
 - **iPhone 12, the gate that would route WebKit streams:** a STREAMED (segmented) reel, routed by hand
   on a bench build, has sound; until then a stream plays at unity at most and
-  `a WebKit stream is not routed` is the expected info line, once;
+  `a WebKit stream is not routed` is the expected info line, once. No backlog entry owns this: it waits on a decision to route streams;
 - the next reel after a swipe on the iPhone: no `routed and SILENT` line, sound present;
 - a routed video after the app went to the background and back: sound present; and on the Mi 9T,
   `dumpsys audio` shows no started AAudio stream for the app while it is in the background;

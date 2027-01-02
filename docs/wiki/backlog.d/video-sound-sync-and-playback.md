@@ -22,7 +22,7 @@ Built: Android (`DeviceVolumeWatch`, arithmetic by `DeviceVolumeTest`) and iOS (
 
 **Read on the bench iPhone 12, `1.12.6-alpha.6`, 2027-01-02: FAIL.** Cold launch at volume 0, the glyph struck in all six states; syslog showed one `volume changed` at registration, then only `page pull` lines, always 0.000000 at a real volume of about 0.25, and three hardware presses produced none. The app process's audio session was never active; fixed by activating an ambient one before each read.
 
-Reading on the next alpha, bench iPhone 12, syslog filtered on `[CanariIOS]` (not a `Reading owed - ` entry). Start: force-quit, volume 0, silent switch off, cold launch, open a feed video (CanaReels). Six states, then three controls:
+Reading on the next alpha, bench iPhone 12, syslog filtered on `[CanariIOS]` (not a `Reading owed - ` entry). Start: force-quit, volume 0, silent switch off, cold launch, open a feed video (CanaReels). Six states, then four controls:
 
 1. volume 0, before any tap: glyph struck. Syslog: `listening for the device volume`, `device volume 0.000000 sent (volume changed)`, `... sent (page pull)`;
 2. volume up 4 presses: glyph NOT struck; one `device volume 0.2xxxxx sent (volume changed)` per press, rising (about 0.06 each);
@@ -32,6 +32,7 @@ Reading on the next alpha, bench iPhone 12, syslog filtered on `[CanariIOS]` (no
 6. home, change the volume, return: the glyph follows. `stopped listening`, then `listening` and the new value. A stale value here (an iOS 18 report on developer forums) fails the step;
 7. play music in another app, open Canari: the music keeps playing;
 8. silent switch ON, unmuted reel: it is still heard;
-9. with the second bench device, a voice call: both sides heard, on the usual output, before and after opening a video.
+9. with the second bench device, a voice call: both sides heard, on the usual output, before and after opening a video;
+10. lock the phone, call it, answer from the LOCK SCREEN: both sides heard; with the phone held to the ear the screen goes off (`call proximity (...): page=1 outputs=[Receiver] receiver=1 now=1`); hang up, open a feed video: the glyph follows the volume again.
 
 No line `ERROR device volume unreadable` anywhere. Mi 9T: press volume down to 0 on a feed video, the glyph strikes; up, it returns to the reader's answer; also a cold start at volume 0 (struck at once).

@@ -17,12 +17,12 @@ const iosMm = readFileSync(
 describe('iOS device volume observer (anti-regression)', () => {
   it('registers the KVO only behind its flag, and removes it only behind the same flag', () => {
     expect(iosMm).toMatch(
-      /if \(g_canariVolumeObserving\) \{\s*return;\s*\}\s*CanariActivateVolumeSession\(@"observe"\);\s*\[\[AVAudioSession sharedInstance\] addObserver:g_canariVolumeHandler/
+      /if \(g_canariVolumeObserving\) \{\s*CanariPushDeviceVolume\(@"activation or page load"\);\s*return;\s*\}\s*\[\[AVAudioSession sharedInstance\] addObserver:g_canariVolumeHandler/
     );
     expect(iosMm).toMatch(
       /if \(!g_canariVolumeObserving \|\| g_canariVolumeHandler == nil\) \{\s*return;\s*\}\s*\[\[AVAudioSession sharedInstance\] removeObserver:/
     );
-    expect(iosMm.match(/addObserver:g_canariVolumeHandler/g)).toHaveLength(1);
+    expect(iosMm.match(/addObserver:g_canariVolumeHandler\s+forKeyPath/g)).toHaveLength(1);
     expect(iosMm.match(/\] removeObserver:g_canariVolumeHandler/g)).toHaveLength(1);
   });
 
@@ -51,23 +51,48 @@ describe('iOS device volume observer (anti-regression)', () => {
     return iosMm.slice(from, iosMm.indexOf('\n}\n', from));
   };
 
-  it('activates an AMBIENT session before every read - the value is stale over an inactive one', () => {
+  it('reads only over an AMBIENT session, activated once and off the main thread', () => {
     const push = body('static void CanariPushDeviceVolume');
-    expect(push).toMatch(/if \(!CanariActivateVolumeSession\(why\)\) \{\s*return;\s*\}/);
-    expect(push.indexOf('CanariActivateVolumeSession')).toBeLessThan(push.indexOf('outputVolume'));
-    const activate = body('static BOOL CanariActivateVolumeSession');
+    expect(push).toMatch(/if \(g_canariVolumeSessionActive\) \{\s*CanariSendDeviceVolume\(why\);/);
+    expect(push).toMatch(
+      /dispatch_async\(CanariVolumeQueue\(\), \^\{\s*NSString \*refusal = Canari/
+    );
+    expect(push).not.toContain('outputVolume');
+    const activate = body('static NSString *CanariActivateVolumeSession');
     expect(activate).toContain('setCategory:AVAudioSessionCategoryAmbient');
     expect(activate).toContain('setActive:YES');
     // Ambient alone: any other category could silence another app or fight a call's.
     expect(iosMm.match(/setCategory:\w+/g)).toEqual(['setCategory:AVAudioSessionCategoryAmbient']);
-    expect(iosMm).not.toMatch(/setActive:NO|setMode:/);
+    expect(iosMm).not.toContain('setMode:');
+  });
+
+  it('touches nothing in the background, under CallKit, or with a call at the ear', () => {
+    const hold = body('static NSString *CanariVolumeSessionHold');
+    expect(hold).toContain('!g_isInForeground');
+    expect(hold).toContain('g_canariCallAtEar');
+    expect(hold).toContain('g_canariCallObserver.calls');
+    const push = body('static void CanariPushDeviceVolume');
+    expect(push.indexOf('CanariVolumeSessionHold()')).toBeLessThan(push.indexOf('dispatch_async'));
+    // Asked again once the activation answers: an overtaken one neither sends nor accuses.
+    expect(push).toMatch(/heldSince != nil \|\| epoch != g_canariVolumeSessionEpoch/);
+    expect(push.indexOf('overtaken')).toBeLessThan(push.indexOf('ERROR device volume unreadable'));
+  });
+
+  it('forgets the activation at every event that can take the session', () => {
+    expect(body('static void CanariUnobserveDeviceVolume')).toContain('CanariForgetVolumeSession');
+    expect(iosMm).toContain('AVAudioSessionInterruptionNotification');
+    expect(iosMm).toContain('AVAudioSessionMediaServicesWereResetNotification');
+    expect(iosMm).toContain('callChanged:(CXCall *)call {\n  CanariForgetVolumeSession');
+    expect(iosMm).toContain('CanariReleaseVolumeSession(@"a call is at the ear"');
+    expect(iosMm.match(/setActive:NO/g)).toHaveLength(1);
   });
 
   it('sends nothing, and accuses, when the session cannot be activated', () => {
-    const activate = body('static BOOL CanariActivateVolumeSession');
-    expect(activate.match(/NSLog\(@"\[CanariIOS\] ERROR device volume unreadable/g)).toHaveLength(
-      2
+    const activate = body('static NSString *CanariActivateVolumeSession');
+    expect(activate).toContain('ambient category refused');
+    expect(activate).toContain('audio session not activated');
+    expect(body('static void CanariPushDeviceVolume')).toMatch(
+      /if \(refusal != nil\) \{\s*NSLog\(@"\[CanariIOS\] ERROR device volume unreadable[^\n]*\n\s*return;/
     );
-    expect(activate.match(/return NO;/g)).toHaveLength(2);
   });
 });
