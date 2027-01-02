@@ -14,9 +14,10 @@
   import { keepRowActivationKeys } from '$lib/utils/dndActivationKeys';
   import { longPress } from '$lib/actions/longPress';
   import CommunityRailMenu from './CommunityRailMenu.svelte';
-  import { Hash, LoaderCircle, Lock, MessageSquarePlus, Plus, Settings, X } from '@lucide/svelte';
+  import { LoaderCircle, MessageSquarePlus, Plus, Settings, X } from '@lucide/svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import GroupAvatar from '../shared/GroupAvatar.svelte';
+  import SalonGlyph from './SalonGlyph.svelte';
   import ConversationTile from '../chat/ConversationTile.svelte';
   import SidebarHeaderControls from './SidebarHeaderControls.svelte';
   import SidebarMarkAllReadButton from './SidebarMarkAllReadButton.svelte';
@@ -1050,11 +1051,7 @@
                       : 'text-text-muted hover:text-text-main hover:bg-cn-surface dark:hover:bg-black/20'}"
                   >
                     <span class="opacity-70" aria-hidden="true">
-                      {#if channel.isPrivate}
-                        <Lock size={16} />
-                      {:else}
-                        <Hash size={16} />
-                      {/if}
+                      <SalonGlyph isPrivate={channel.isPrivate ?? false} />
                     </span>
                     <span
                       class="text-fade min-w-0 flex-1 font-medium {unjoined ? 'opacity-60' : ''}"

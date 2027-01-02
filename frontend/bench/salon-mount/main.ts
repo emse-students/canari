@@ -33,6 +33,8 @@ interface OpenOptions {
    * seed's shape). A salon read for months has a day separator per day, each one named.
    */
   days: number;
+  /** `hub` only: salon rows in each community (9: the bench seed's shape). */
+  salons: number;
 }
 
 /** What one open cost, in ms from the gesture (`performance.now()` clock). */
@@ -52,6 +54,22 @@ interface OpenReading {
    * undelivered notifications" is one, which neither `console.*` nor the engine's `Log` reports.
    */
   errors: string[];
+  /** Lucide icons mounted at the reveal: every one, and those inside a message row, by name. */
+  icons: IconCount;
+  /** `hub` only: drawing the hub itself (rail and salon rows), before the tap. */
+  hubMountMs?: number;
+}
+
+/**
+ * How many `@lucide/svelte` icons are in the DOM, by name. Each one spreads its attributes through
+ * Svelte's `get_attributes`/`get_setters` at mount, so the count says whether the cost is per row
+ * (worth inlining) or a fixed number of chrome icons (not).
+ */
+interface IconCount {
+  total: number;
+  /** The same, restricted to icons inside a message row. */
+  inRows: number;
+  byName: Record<string, number>;
 }
 
 const ROW_SELECTOR = '[id^="msg-"]';
@@ -90,6 +108,22 @@ new PerformanceObserver((list) => {
 /** Error events since the page loaded; `measure` keeps the ones of its own open. */
 const errorEvents: string[] = [];
 window.addEventListener('error', (e) => errorEvents.push(e.message));
+
+/** Counts the icons under `target`, naming each by its `lucide-<name>` class. */
+function countIcons(target: HTMLElement): IconCount {
+  const icons = [...target.querySelectorAll('svg.lucide')];
+  const byName: Record<string, number> = {};
+  for (const svg of icons) {
+    const name =
+      [...svg.classList].find((c) => c.startsWith('lucide-') && c !== 'lucide-icon') ?? 'unnamed';
+    byName[name] = (byName[name] ?? 0) + 1;
+  }
+  return {
+    total: icons.length,
+    inRows: icons.filter((svg) => svg.closest(ROW_SELECTOR)).length,
+    byName,
+  };
+}
 
 /** One frame. */
 const frame = () => new Promise<number>((r) => requestAnimationFrame(r));
@@ -138,6 +172,7 @@ async function measure(
   flushSync();
   const mountMs = performance.now() - t0;
   const shown = await reveal(target, t0);
+  const icons = countIcons(target);
   // The reveal's frame is painted before anything else is read.
   await frame();
   await new Promise((r) => setTimeout(r, settleMs));
@@ -151,6 +186,7 @@ async function measure(
       .filter(([s, d]) => s + d >= t0 && s <= end)
       .map(([s, d]) => [Math.round(s - t0), Math.round(d)]),
     errors: errorEvents.slice(errorsBefore),
+    icons,
   };
   await teardown();
   target.replaceChildren();
@@ -178,26 +214,29 @@ function open(options: OpenOptions): Promise<OpenReading> {
 }
 
 /**
- * `hub`: the communities hub is drawn first (ten communities, nine salons each), then the tap on a
+ * `hub`: the communities hub is drawn first (ten communities, `salons` rows each), then the tap on a
  * salon row is timed - the pane takes the salon, the sidebar hides, the listing refreshes.
  */
 async function openFromHub(options: OpenOptions): Promise<OpenReading> {
   const target = document.getElementById('pane')!;
+  const h0 = performance.now();
   const scene = mount(HubScene, {
     target,
     props: {
       communities: 10,
-      salons: 9,
+      salons: options.salons,
       salon: salonOf(options.rows, options.shape, options.days),
     },
   });
   flushSync();
+  const hubMountMs = performance.now() - h0;
   await frame();
   await new Promise((r) => setTimeout(r, 300));
-  return measure(target, options.settleMs, () => {
+  const reading = await measure(target, options.settleMs, () => {
     (scene as unknown as { open: () => void }).open();
     return () => unmount(scene);
   });
+  return { ...reading, hubMountMs };
 }
 
 (window as unknown as { __salonBench: unknown }).__salonBench = { open, openFromHub };

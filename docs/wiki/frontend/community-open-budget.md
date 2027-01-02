@@ -1099,7 +1099,7 @@ an app defect, and the same on both arms.
   built.
 - Ordered next steps: (1) the four closed overlays per bubble, mounted on first intent (above;
   built 2026-11-17, [below](#the-four-closed-overlays-mounted-on-first-intent-2026-11-17));
-  (2) the `Icon` count and cost; (3) the Mi 9T first-open reading that names the 190 ms before the
+  (2) the `Icon` count and cost ([done 2027-01-02](#the-icon-count-and-the-one-icon-that-was-per-row-2027-01-02)); (3) the Mi 9T first-open reading that names the 190 ms before the
   pane on `1.6.8-alpha.1`, which no desktop bench can.
 
 ### The four closed overlays, mounted on first intent (2026-11-17)
@@ -1136,6 +1136,28 @@ this machine was 100-400 ms, so the profile's estimate (~0.3 ms a bubble at x4, 
 widen has run) is the size of the gain and these medians only say it is not negative. **Owed on the
 Mi 9T** with the next pre-release: `community-open.mjs`, cold and warm, `salon>msgs` and the long
 tasks inside the salon open, against the `1.7.0-alpha.7` reading taken in the same sitting.
+
+### The icon count, and the one icon that was per row (2027-01-02)
+
+**The count** (`frontend/bench/salon-mount`, hub scene, which now reports every `@lucide/svelte`
+icon at the reveal, by name): the hub's first open held 18, of which **one** was inside a message
+row (the own last message's sent check; none with another sender's rows), 10 were the `#` of the
+nine salon rows plus the header's, and 7 the header and composer chrome. A bubble draws no icon by
+default, so nothing per bubble was built. The salon row is the one place an icon is drawn once per
+row, and it is now `SalonGlyph.svelte`, a static inline SVG with Lucide's `hash` and `lock` paths.
+Every other icon stays a `@lucide/svelte` component.
+
+**Measured** (hub scene, CPU x4, 9 runs interleaved against the build before the change, a desktop
+V8: a SHAPE, not the Mi 9T), drawing the hub (rail and salon rows), median:
+
+| salons per community | before | after |
+| --- | ---: | ---: |
+| 9 | 228 ms | 206 ms |
+| 40 | 322 ms | 261 ms |
+
+About 1.5 ms per row at x4, so a community with many salons gains the most. The tap to the salon
+itself did not move by more than the noise. The bench also takes `--salons N`, and its Vite config
+now applies the app's transcription compile switch (without it the page threw on load).
 
 ## 7. Not measured, and owed
 
