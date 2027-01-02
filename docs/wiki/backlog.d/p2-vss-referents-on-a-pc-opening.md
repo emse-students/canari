@@ -18,10 +18,11 @@ routes have callers, so their `built-ahead` declarations are gone. Details: [sli
 
 **Left, in this order, none of it blocked on the owner**:
 
-1. **The PC screen and the phone's scan screen** (UI, Paraglide strings): the QR (a QR image library is not yet a
-   dependency of the web build, check `qr.ts` and the phone's scanner first), the single confirmation sentence "Cet
-   ordinateur pourra lire tous les dossiers", the passkey creation order (passkey first, then `s`, then the QR), the
-   re-pairing that removes the old PC device first, and the (i) texts. The logic they call is built and tested.
+1. **The PC screen** (UI, Paraglide strings): the QR (drawn by `ShownCode`, as the other codes), the passkey creation
+   order (passkey first, then `s`, then the QR), the re-pairing that removes the old PC device first, and the (i) texts.
+   **It comes with item 2**: its `keep` needs the web's anchor store, and `s` wrapped beside the blob until anchored needs a
+   new core function. **The phone's scan screen is built (2027-01-02, `/vss/referents/pc`)**; its link from the
+   referents' home lands with item 3, so nothing offers a gesture no computer can answer yet.
 2. **The browser backend of `referentSession`** (the largest part): the WASM does not mirror the Tauri commands
    (`vss_referent_chain`, `_chain_write`, `_dossier`, `_dossier_write`, `_notes`, `_identity`, the forget ledger), so the web
    needs its own held logs in IndexedDB (never taken shorter or different, the expected head, the `not-anchored` rule
