@@ -171,6 +171,10 @@ BEGIN
                      JOIN pg_index t ON t.indrelid = d.indrelid AND t.indexrelid <> d.indexrelid
                                     AND t.indkey::text = d.indkey::text
                                     AND t.indisunique AND t.indisvalid AND t.indpred IS NULL
+                                    AND t.indnkeyatts = d.indnkeyatts AND t.indclass::text = d.indclass::text
+                                    AND t.indcollation::text = d.indcollation::text
+                                    AND t.indnullsnotdistinct = d.indnullsnotdistinct
+                                    AND t.indimmediate AND t.indexprs IS NULL
                     WHERE d.indexrelid = (SELECT conindid FROM pg_constraint WHERE conrelid = 'public.workspace_invites'::regclass AND conname = 'UQ_52c6f7f77e04ee30c5ff3f0012f')) THEN
       RAISE EXCEPTION 'UQ_52c6f7f77e04ee30c5ff3f0012f would be the last unique index on its columns of workspace_invites: refused';
     END IF;
@@ -198,6 +202,10 @@ BEGIN
                      JOIN pg_index t ON t.indrelid = d.indrelid AND t.indexrelid <> d.indexrelid
                                     AND t.indkey::text = d.indkey::text
                                     AND t.indisunique AND t.indisvalid AND t.indpred IS NULL
+                                    AND t.indnkeyatts = d.indnkeyatts AND t.indclass::text = d.indclass::text
+                                    AND t.indcollation::text = d.indcollation::text
+                                    AND t.indnullsnotdistinct = d.indnullsnotdistinct
+                                    AND t.indimmediate AND t.indexprs IS NULL
                     WHERE d.indexrelid = 'public."IDX_4a5c921b75fb3874e7c818a76c"'::regclass) THEN
       RAISE EXCEPTION 'IDX_4a5c921b75fb3874e7c818a76c would be the last unique index on its columns of minesweeper_scores: refused';
     END IF;

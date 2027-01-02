@@ -7,12 +7,17 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  ORM_SERVICES,
   REPO,
   buildFromBaseline,
+  cleanBuilds,
+  compileService,
   dumpSchema,
+  newDb,
   newerFiles,
   readBaselines,
   runMigrationFile,
+  synchronizeService,
 } from './lib.mjs';
 
 const MINUTES = 60_000;
@@ -105,6 +110,18 @@ const LIVE_DOUBLES = [
 
 const names = async (db, sql) => new Set((await db.query(sql)).rows.map((r) => r.n));
 
+/** The columns of {@link COLUMN_TYPES} that `db` types otherwise, one line each. */
+async function wrongTypes(db) {
+  const { rows } = await db.query(
+    `SELECT c.relname || '.' || a.attname AS n, format_type(a.atttypid, a.atttypmod) AS t FROM pg_attribute a
+       JOIN pg_class c ON c.oid = a.attrelid WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND a.attnum > 0`
+  );
+  const types = new Map(rows.map((r) => [r.n, r.t]));
+  return Object.entries(COLUMN_TYPES)
+    .filter(([column, type]) => types.get(column) !== type)
+    .map(([column, type]) => `column ${column} is ${types.get(column)}, not ${type}`);
+}
+
 /** What of the live estates' schema `db` does not hold, one line each; empty means it holds all of it. */
 async function missing(db) {
   const out = [];
@@ -114,15 +131,7 @@ async function missing(db) {
   );
   for (const n of [...FOREIGN_KEYS, ...CHECKS])
     if (!constraints.has(n)) out.push(`constraint ${n}`);
-  const { rows } = await db.query(
-    `SELECT c.relname || '.' || a.attname AS n, format_type(a.atttypid, a.atttypmod) AS t FROM pg_attribute a
-       JOIN pg_class c ON c.oid = a.attrelid WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND a.attnum > 0`
-  );
-  const types = new Map(rows.map((r) => [r.n, r.t]));
-  for (const [column, type] of Object.entries(COLUMN_TYPES)) {
-    if (types.get(column) !== type)
-      out.push(`column ${column} is ${types.get(column)}, not ${type}`);
-  }
+  out.push(...(await wrongTypes(db)));
   const defs = new Map(
     (
       await db.query(
@@ -223,6 +232,24 @@ describe('a fresh database holds the schema of the live estates', () => {
         }
       } finally {
         await db.close();
+      }
+    },
+    10 * MINUTES
+  );
+
+  test(
+    'the entities alone declare the live column types, as a synchronize-built test database has them',
+    async () => {
+      const db = await newDb();
+      try {
+        for (const service of ORM_SERVICES) {
+          compileService(service, { rebuild: true });
+          await synchronizeService(db, service, { port: 54398 });
+        }
+        expect(await wrongTypes(db)).toEqual([]);
+      } finally {
+        await db.close();
+        cleanBuilds();
       }
     },
     10 * MINUTES

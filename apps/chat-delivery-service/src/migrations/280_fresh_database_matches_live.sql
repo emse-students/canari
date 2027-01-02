@@ -50,6 +50,10 @@ BEGIN
                      JOIN pg_index t ON t.indrelid = d.indrelid AND t.indexrelid <> d.indexrelid
                                     AND t.indkey::text = d.indkey::text
                                     AND t.indisunique AND t.indisvalid AND t.indpred IS NULL
+                                    AND t.indnkeyatts = d.indnkeyatts AND t.indclass::text = d.indclass::text
+                                    AND t.indcollation::text = d.indcollation::text
+                                    AND t.indnullsnotdistinct = d.indnullsnotdistinct
+                                    AND t.indimmediate AND t.indexprs IS NULL
                     WHERE d.indexrelid = (SELECT conindid FROM pg_constraint WHERE conrelid = 'public.group_invites'::regclass AND conname = 'UQ_10d879ff6ab405de7a646a53e00')) THEN
       RAISE EXCEPTION 'UQ_10d879ff6ab405de7a646a53e00 would be the last unique index on its columns of group_invites: refused';
     END IF;
@@ -65,6 +69,10 @@ BEGIN
                      JOIN pg_index t ON t.indrelid = d.indrelid AND t.indexrelid <> d.indexrelid
                                     AND t.indkey::text = d.indkey::text
                                     AND t.indisunique AND t.indisvalid AND t.indpred IS NULL
+                                    AND t.indnkeyatts = d.indnkeyatts AND t.indclass::text = d.indclass::text
+                                    AND t.indcollation::text = d.indcollation::text
+                                    AND t.indnullsnotdistinct = d.indnullsnotdistinct
+                                    AND t.indimmediate AND t.indexprs IS NULL
                     WHERE d.indexrelid = 'public."IDX_354c637bb0d652be8a51aed42c"'::regclass) THEN
       RAISE EXCEPTION 'IDX_354c637bb0d652be8a51aed42c would be the last unique index on its columns of mls_commit_log: refused';
     END IF;

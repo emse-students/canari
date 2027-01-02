@@ -24,8 +24,8 @@ bring that to none
 
 **Left, in this order:**
 
-1. The lead takes an encrypted backup of `users_pre_wp3`, the four held files (the three `..._types` and
-   core `063`) get their approval lines, and a release applies all seven.
+1. The four held files (the three `..._types` and core `063`) have their approval lines. The lead takes an
+   encrypted backup of `users_pre_wp3`, then a release applies all seven.
 2. The lead re-runs `compare` on dumps of both estates: it must exit 0.
 3. Then, and only then, the deletion pull request: the files go, the `canari:replaces` lines stay (they
    are what the "past" check reads, from the ledger, never from disk), and `canari:cut` may move.

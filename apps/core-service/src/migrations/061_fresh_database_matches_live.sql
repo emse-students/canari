@@ -54,6 +54,10 @@ BEGIN
                      JOIN pg_index t ON t.indrelid = d.indrelid AND t.indexrelid <> d.indexrelid
                                     AND t.indkey::text = d.indkey::text
                                     AND t.indisunique AND t.indisvalid AND t.indpred IS NULL
+                                    AND t.indnkeyatts = d.indnkeyatts AND t.indclass::text = d.indclass::text
+                                    AND t.indcollation::text = d.indcollation::text
+                                    AND t.indnullsnotdistinct = d.indnullsnotdistinct
+                                    AND t.indimmediate AND t.indexprs IS NULL
                     WHERE d.indexrelid = (SELECT conindid FROM pg_constraint WHERE conrelid = 'public.user_blocks'::regclass AND conname = 'UQ_fc74151c76df192714f76b2a2e1')) THEN
       RAISE EXCEPTION 'UQ_fc74151c76df192714f76b2a2e1 would be the last unique index on its columns of user_blocks: refused';
     END IF;
@@ -73,6 +77,10 @@ BEGIN
                      JOIN pg_index t ON t.indrelid = d.indrelid AND t.indexrelid <> d.indexrelid
                                     AND t.indkey::text = d.indkey::text
                                     AND t.indisunique AND t.indisvalid AND t.indpred IS NULL
+                                    AND t.indnkeyatts = d.indnkeyatts AND t.indclass::text = d.indclass::text
+                                    AND t.indcollation::text = d.indcollation::text
+                                    AND t.indnullsnotdistinct = d.indnullsnotdistinct
+                                    AND t.indimmediate AND t.indexprs IS NULL
                     WHERE d.indexrelid = 'public."IDX_3967bde6eed75a8f8309971fa7"'::regclass) THEN
       RAISE EXCEPTION 'IDX_3967bde6eed75a8f8309971fa7 would be the last unique index on its columns of restore_credentials: refused';
     END IF;

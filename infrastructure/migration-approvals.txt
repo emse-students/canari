@@ -250,3 +250,14 @@ apps/social-service/src/migrations/273_drop_spaces_opened_at.sql 17cde0e168c5cf7
 # the quiz_players cascade; the old image runs without the key and the new one with it; 5 s lock_timeout).
 # It runs on dev through the next 1.12.6 pre-release before any stable ships it. Any edit holds it again.
 apps/social-service/src/migrations/274_canaquiz_answers_drop_game_fk.sql 20a0cfa0136753673a65f20b34af03291982d150fe9593c87fe2e3e4bdfc4d9a
+
+# 281 (chat-delivery), 062 (core) and 280 (social) align column types a fresh database had wrong; each
+# statement is guarded on the catalog and is a no-op on dev and production. 063 (core) drops
+# users_pre_wp3 with its user rows (owner's decision of 2027-01-02); the lead takes an encrypted backup
+# of the table before any deploy that carries it. Approved by the lead under the owner's 2026-11-03
+# delegation after two adversarial Opus reviews (745efb57de and 785df58c6e, no blocker). They run on dev
+# through the next pre-release, with its backup, before any stable ships them. Any edit holds them again.
+apps/chat-delivery-service/src/migrations/281_fresh_database_matches_live_types.sql fa7c4a3ef8e48ad59f5652f45b64ecbda4a7ef50561baa5de068ed99fb13c243
+apps/core-service/src/migrations/062_fresh_database_matches_live_types.sql 0f7bb598d1f75dc06523f526382b1f785600ae8bfbd31f9d4387994a4d31b63f
+apps/core-service/src/migrations/063_drop_users_pre_wp3.sql bdd32d858b21a02054ab1bfeeacc80e7012e86d9f132a401e1b69949a89f84b6
+apps/social-service/src/migrations/280_fresh_database_matches_live_types.sql f8ebd3533ee9c5d72147d500bd3da53d0760b982ac2ed22829349ac80e1977d4
