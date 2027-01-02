@@ -2,7 +2,7 @@
 
 import {
   CONVERSATION_KIND_EXTENSION_TYPE,
-  KEY_PACKAGE_KIND_FILTER_OPEN,
+  keyPackageKindFilterEnabled,
   keyPackageKindVerdict,
   kindFilterServes,
   readLeafExtensionTypes,
@@ -39,8 +39,15 @@ describe('key-package-kind - does a served KeyPackage list the conversation-kind
     expect(keyPackageKindVerdict(other.toString('base64'))).toBe('unreadable');
   });
 
-  it('serves everything while the gate is shut, and holds back only a READ package that lacks the type once open', () => {
-    expect(KEY_PACKAGE_KIND_FILTER_OPEN).toBe(false);
+  it('is off by default and for any word but 1', () => {
+    expect(keyPackageKindFilterEnabled({})).toBe(false);
+    expect(keyPackageKindFilterEnabled({ KEY_PACKAGE_KIND_FILTER: '' })).toBe(false);
+    expect(keyPackageKindFilterEnabled({ KEY_PACKAGE_KIND_FILTER: '0' })).toBe(false);
+    expect(keyPackageKindFilterEnabled({ KEY_PACKAGE_KIND_FILTER: 'true' })).toBe(false);
+    expect(keyPackageKindFilterEnabled({ KEY_PACKAGE_KIND_FILTER: '1' })).toBe(true);
+  });
+
+  it('serves everything while the switch is off, and holds back only a READ package that lacks the type once on', () => {
     expect(kindFilterServes(ALICE_KEY_PACKAGE, false)).toBe(true);
     expect(kindFilterServes(ALICE_KEY_PACKAGE, true)).toBe(false);
     expect(kindFilterServes(keyPackageListing([0xf1ca]), true)).toBe(true);

@@ -285,6 +285,7 @@ services:
       FIREBASE_SERVICE_ACCOUNT_JSON: ${FIREBASE_SERVICE_ACCOUNT_JSON:-}
       # Sealed names E2c: exactly `1` sends a device that states it composes channel titles itself a content-free title and no community or salon name; anything else is off.
       PUSH_DEVICE_COMPOSED_TITLES: ${PUSH_DEVICE_COMPOSED_TITLES:-}
+      KEY_PACKAGE_KIND_FILTER: ${KEY_PACKAGE_KIND_FILTER:-0}
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-}
       # Keys the at-rest Argon2id of every PIN verifier; 32+ chars, the service refuses to start without.
       PIN_VERIFIER_PEPPER: ${PIN_VERIFIER_PEPPER:-}
