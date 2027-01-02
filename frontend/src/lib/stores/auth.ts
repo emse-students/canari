@@ -10,6 +10,7 @@
  * Refresh token → HttpOnly cookie set by the backend (never accessible to JS).
  */
 
+import { clearWebViewHttpCache } from '$lib/utils/webViewHttpCache';
 import { Log } from '$lib/utils/Log';
 import { discardLocalMessageIndex } from '$lib/search/localIndexRegistry';
 import { saveUserLocally, clearUserLocally, currentUserId, getSavedUserId } from '$lib/stores/user';
@@ -1442,6 +1443,11 @@ export async function signOutByChoice(): Promise<void> {
   if (!(await confirmChosenSignOut())) return;
   try {
     await endSessionByChoice('chosen');
+    try {
+      await clearWebViewHttpCache(false);
+    } catch (e) {
+      console.warn('[auth] sign-out: the HTTP cache was not cleared:', e);
+    }
     await leaveSignedOut();
   } catch (e) {
     console.error('[auth] sign-out the user chose failed:', e);

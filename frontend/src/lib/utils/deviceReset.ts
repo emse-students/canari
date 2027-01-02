@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { clearWebViewHttpCache } from '$lib/utils/webViewHttpCache';
 import { closeOpenIndexedDbStores } from '$lib/db';
 import { closeOutboxBlobStores } from '$lib/db/outboxBlob';
 import { forgetMirroredAvatars } from '$lib/utils/avatarMirror';
@@ -290,6 +291,9 @@ export async function wipeDeviceToFactory(): Promise<string[]> {
     // id_token it needs (`stores/passingLeave.ts`), present only when such a leave is owed. Read
     // before the clear and put back after it; the leave removes both once it has run.
     const kept = passingLeaveEntriesToKeep();
+    // The WebView's HTTP cache goes with them. AFTER the read above: on iOS this erases local storage
+    // itself, and what is kept is written back below.
+    await step('the HTTP cache', () => clearWebViewHttpCache(true));
     localStorage.clear();
     sessionStorage.clear();
     for (const [key, value] of kept) localStorage.setItem(key, value);

@@ -361,9 +361,19 @@ cache, so no phone or desktop read of the `private, no-cache` per-group routes e
 and history pages still paid the chunk loop (F7's second half). It now builds its `fetch` with
 `createRoutedFetch`, the same rule as `window.fetch`: a read of a Canari origin is the WebView's, a write
 stays on the plugin (`TauriMlsService.conformedFetch.test.ts`). Two consequences: the WebView's cache now
-holds the answers of these reads in app storage, as a browser does on the web; and a read on a socket the
-OS killed during suspension waits for its deadline, since `stuckReadResend` is wired to `apiFetch` only.
+holds the answers of these reads in app storage (below); and its pooled sockets can be ones the OS killed
+during a suspension, so every GET of `MlsDeliveryApi` lives under the `read` deadline and the
+[stuck-read re-send](offline-and-weak-network.md) (`boundedReads`,
+`mlsDeliveryApi.boundedReads.test.ts`). A `keepOnPlugin` read stays on the plugin and is never re-sent:
+the two key-package claims, which spend a package, and the `no-store` pull, which keeps its own stall ladder.
 **Not read on a device yet.**
+
+**Erasing that cache.** `caches.delete` does not reach it, and Tauri's `clearAllBrowsingData` is the
+cache alone on Android but every WebView store elsewhere (`utils/webViewHttpCache.ts`). So: a factory
+wipe clears it on every app; a sign-out and an account's wipe clear it on Android; **on iOS and desktop a
+sign-out or an account's wipe leaves it** in the app's sandbox, as a browser does on the web. It is never
+reused without asking the server (`no-cache`), which answers each caller for itself. Clearing the cache
+alone on iOS needs a native call, not built.
 
 ### A relative `/api/` path is dead on mobile, and it fails as a SUCCESS
 

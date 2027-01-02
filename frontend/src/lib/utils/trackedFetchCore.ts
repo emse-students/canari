@@ -52,10 +52,12 @@ import {
 import {
   bodyByteLength,
   classOfMethod,
+  DEADLINE_MS,
   deadlineFor,
   fetchUnderDeadline,
   type RequestClass,
 } from '$lib/utils/requestDeadline';
+import type { RoutedInit } from '$lib/utils/fetchRouting';
 
 /**
  * Whether `status` is a success no layer of OURS writes with a non-JSON body: a 2xx (a redirect the
@@ -128,6 +130,33 @@ async function trackedFetchWith(
     () => fetchResendingStuckRead(fetchImpl, url, init, requestClass, deadlineMs, opts.mayResend),
     opts.readsSuspension === true
   );
+}
+
+/**
+ * `fetchImpl` whose GETs and HEADs cannot hang: each one that brings no bound of its own (no
+ * `signal`) lives under the `read` deadline, and is re-sent once when it is proven stuck on a dead
+ * pooled socket ({@link fetchResendingStuckRead}). For a client that calls `fetch` directly rather
+ * than through `apiFetch` (the MLS delivery API): a read that never settles would otherwise be
+ * handed to every caller that joins it. Writes pass through untouched, and a `keepOnPlugin` read
+ * gets the deadline without the re-send.
+ *
+ * @param mayResend asked at send time; false (offline) leaves the read with its deadline alone.
+ */
+export function boundedReads<F extends typeof fetch>(fetchImpl: F, mayResend: () => boolean): F {
+  return ((input: RequestInfo | URL, init?: RoutedInit) => {
+    const method = (init?.method ?? 'GET').toUpperCase();
+    if (typeof input !== 'string' || (method !== 'GET' && method !== 'HEAD') || init?.signal) {
+      return fetchImpl(input, init);
+    }
+    return fetchResendingStuckRead(
+      fetchImpl,
+      input,
+      init ?? {},
+      'read',
+      DEADLINE_MS.read,
+      init?.keepOnPlugin ? undefined : mayResend
+    );
+  }) as F;
 }
 
 /**

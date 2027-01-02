@@ -228,6 +228,11 @@ stored GET of the same URL (RFC 9111 section 4.4).
 The three `users/:id/groups` reads of one boot are not merged: the sweeps purge on absence, so none
 may read a snapshot older than its own pass.
 
+**Telling a phone apart in a later reading.** Its reads no longer say `tauri-plugin-http`; its writes
+still do. A read carries the WebView's user agent and, if sent, a `tauri.localhost` referer: look for
+`; wv)` on Android and a WebKit agent without `Safari/` on iOS, or match the address of that phone's
+`POST`s. Confirm which of these the log shows on the first phone reading.
+
 **Production 1.12.5**, the frontend's access log (the delivery log holds no status), 2027-01-01 00:16Z
 to 2027-01-02 09:47Z (33.5 h). "Native" is the user agent `tauri-plugin-http` (every phone and desktop
 build). "Client" is address plus user agent, so two devices behind one address count once.

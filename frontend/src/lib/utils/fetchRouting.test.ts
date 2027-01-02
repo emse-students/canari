@@ -283,3 +283,14 @@ describe('a binary body to the Canari API (the upload transport)', () => {
     expect(hasBinaryBody(upload, { body: null })).toBe(false);
   });
 });
+
+describe('a read that must stay on the plugin', () => {
+  it('keeps a `keepOnPlugin` GET to a Canari origin off the WebView', () => {
+    const url = 'https://canari-emse.fr/api/mls/devices/u/d/key-package';
+    const api = ['https://canari-emse.fr'];
+    const claim = { keepOnPlugin: true } as RequestInit;
+
+    expect(shouldUseNativeFetch(url, claim, url, api)).toBe(false);
+    expect(shouldUseNativeFetch(url, {}, url, api)).toBe(true);
+  });
+});

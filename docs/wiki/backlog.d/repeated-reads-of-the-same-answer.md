@@ -19,6 +19,8 @@ then to keep the claimed package for the session, a design to write with that re
 carrying it: sign in, open a conversation and a salon, send and receive, then start the app twice. The
 access log shows `users/:id/groups` answered 304 to the phone, and the log shows no `[STUCK_READ]`,
 CORS or "unreachable" line. On a pending rename the server clock is still read (`Date` is exposed).
+Time a cold start too: each distinct URL pays a CORS preflight (reused 10 minutes at most on WebKit).
+Then run a wipe on the iPhone and confirm it completes: it now clears every WebView store.
 
 **Readings owed (`/api/version`, built):** on the bench phones, a return from the identity provider's
 browser (Custom Tab on Android, ASWebAuthenticationSession on iOS) fires exactly one `/api/version`; and
