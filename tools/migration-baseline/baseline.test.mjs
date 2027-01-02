@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LIVE_ONLY, check, compare, diffBlocks, parseCompareArgs } from './cli.mjs';
 import { deadCandidates, statementKinds } from './churn.mjs';
+import { canonTableSpelling, equate, interchangeableNames } from './equivalence.mjs';
 import {
   EMPTY_DATABASE_NOOPS, REPO, RETIRED_COLUMNS, SERVICES, buildCutReference, buildFromBaseline, buildHeadReference, dumpSchema, canonArrayCasts, cleanBuilds, compileService,
   cutOf, filesAtTag, tagCommit, verifyCutCommit, generateBaselines, listMigrations, newDb, newerFiles, normaliseDump, ORM_SERVICES, parseDump,
@@ -233,6 +234,19 @@ describe('a live dump compared with the baselines (Proof 2 of the deletion)', ()
     expect(after.differences.some((d) => d.startsWith('TABLE|mail_check_round: missing on the live database'))).toBe(true);
   }, 15 * MINUTES);
 
+  test('a constraint named by PostgreSQL and not by TypeORM is no difference, and is reported as name-only', async () => {
+    const other = await buildFromBaseline({ baselines, newer: [] });
+    try {
+      const { rows } = await other.query(`SELECT conname, conrelid::regclass::text AS relation FROM pg_constraint WHERE contype = 'p' AND conname ~ '^PK_[0-9a-f]{27}$' ORDER BY conname LIMIT 1`);
+      await other.exec(`ALTER TABLE ${rows[0].relation} RENAME CONSTRAINT "${rows[0].conname}" TO renamed_by_hand_pkey`);
+      const { differences, renamed } = await compare(await dumpSchema(other), { release });
+      expect(differences).toEqual([]);
+      expect(renamed.join(NL)).toContain('renamed_by_hand_pkey');
+    } finally {
+      await other.close();
+    }
+  }, 15 * MINUTES);
+
   test('an input with no schema block is refused, not read as an empty database', async () => {
     await expect(compare('pg_dump: error: connection refused', { release })).rejects.toThrow(/no schema block/);
   });
@@ -299,6 +313,63 @@ END $$;`);
     expect(differences).toHaveLength(1);
     expect(differences[0]).toStartWith('constructor: only on the live database');
     expect(expected).toHaveLength(1);
+  });
+
+  test('only a TypeORM hash name is interchangeable', () => {
+    expect(interchangeableNames('"PK_43f7a0e0b0549fe2581e9cb57bc"', 'workspace_invites_pkey')).toBe(true);
+    expect(interchangeableNames('users_pkey', '"CHK_51f3c8317d996c7c20cebc0ce3"')).toBe(true);
+    expect(interchangeableNames('"UQ_device_signature_key"', 'device_signature_key_key')).toBe(false);
+    expect(interchangeableNames('"CHK_user_blocks_not_self"', 'user_blocks_check')).toBe(false);
+  });
+
+  const table = (...lines) => `CREATE TABLE public.t (${NL}${lines.map((l) => `    ${l}`).join(`,${NL}`)}${NL});`;
+  const one = (key, sql) => new Map([[key, [sql]]]);
+  const pk = (name, column = 'id') => one(`CONSTRAINT|t ${name}`, `ALTER TABLE ONLY public.t${NL}    ADD CONSTRAINT ${name} PRIMARY KEY (${column});`);
+  const HASH = '"PK_43f7a0e0b0549fe2581e9cb57bc"';
+  const CHK = '"CHK_51f3c8317d996c7c20cebc0ce3"';
+
+  test('the same definition under a generated name is equal; another definition or two written names are not', () => {
+    expect(diffBlocks(pk(HASH), pk('t_pkey')).differences).toEqual([]);
+    expect(diffBlocks(pk(HASH), pk('t_pkey', 'other')).differences).toHaveLength(2);
+    expect(diffBlocks(pk('written_one'), pk('written_two')).differences).toHaveLength(2);
+    const index = (name, order) => one(`INDEX|${name}`, `CREATE INDEX ${name} ON public.t USING btree (a${order});`);
+    expect(diffBlocks(index('"IDX_10d879ff6ab405de7a646a53e0"', ''), index('idx_t_a', '')).differences).toEqual([]);
+    expect(diffBlocks(index('"IDX_10d879ff6ab405de7a646a53e0"', ''), index('idx_t_a', ' DESC')).differences).toHaveLength(2);
+    const unique = one('INDEX|uq', 'CREATE UNIQUE INDEX uq ON public.t USING btree (a);');
+    expect(diffBlocks(index('"IDX_10d879ff6ab405de7a646a53e0"', ''), unique).differences).toHaveLength(2);
+  });
+
+  test('a second object of one definition is still reported: each name pairs once', () => {
+    const two = new Map([...pk(HASH), ...pk('"PK_0000000000000000000000000a"')]);
+    const { differences, renamed } = diffBlocks(two, pk('t_pkey'));
+    expect(renamed).toHaveLength(1);
+    expect(differences).toHaveLength(1);
+  });
+
+  test('equivalent spellings of a default are equal, and every other change of a column is a difference', () => {
+    const built = table('id uuid DEFAULT public.uuid_generate_v4() NOT NULL', "n smallint DEFAULT '1'::smallint NOT NULL", 'w integer NOT NULL');
+    const live = table('id uuid DEFAULT gen_random_uuid() NOT NULL', 'n smallint DEFAULT 1 NOT NULL', 'w integer CONSTRAINT "t_old_not_null" NOT NULL');
+    const run = (have) => diffBlocks(one('TABLE|t', built), one('TABLE|t', have)).differences;
+    expect(run(live)).toEqual([]);
+    for (const drift of [
+      live.replace('DEFAULT 1 ', 'DEFAULT 2 '),
+      live.replace('DEFAULT gen_random_uuid() ', ''),
+      live.replace('w integer', 'w bigint'),
+      live.replace('CONSTRAINT "t_old_not_null" NOT NULL', '')
+    ]) expect(run(drift)).toHaveLength(1);
+    expect(canonTableSpelling(table("s character varying DEFAULT '1'::character varying"))).toContain("'1'::character varying");
+  });
+
+  test('a CHECK under a generated name equals the same expression; a changed or absent CHECK does not', () => {
+    const check = (name, expr) => `CONSTRAINT ${name} CHECK (${expr})`;
+    const built = table(check(CHK, '(a > 0)'), 'a integer');
+    const run = (b, have) => diffBlocks(one('TABLE|t', b), one('TABLE|t', have)).differences;
+    expect(run(built, table(check('t_a_check', '(a > 0)'), 'a integer'))).toEqual([]);
+    expect(run(built, table(check('t_a_check', '(a > 1)'), 'a integer'))).toHaveLength(1);
+    expect(run(built, table('a integer'))).toHaveLength(1);
+    expect(run(table('a integer'), table(check('t_a_check', '(a > 0)'), 'a integer'))).toHaveLength(1);
+    expect(run(table(check('"CHK_written"', '(a > 0)'), 'a integer'), table(check('t_a_check', '(a > 0)'), 'a integer'))).toHaveLength(1);
+    expect(equate(one('TABLE|t', built), one('TABLE|t', table(check('t_a_check', '(a > 0)'), 'a integer'))).renamed).toHaveLength(1);
   });
 
   test('the arguments of compare: both spellings of --release, and nothing it does not know', () => {

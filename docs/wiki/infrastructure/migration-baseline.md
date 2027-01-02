@@ -70,8 +70,45 @@ that release's newer files on PGlite, then compares block by block and prints bo
   key, and the `pg_trgm` and `unaccent` extensions with their comments. A new excuse names its creator.
 - A CRLF dump is read as LF. An input with no schema block, or without `pg_dump`'s final footer (truncated), is
   refused, never read as missing objects. An unknown argument is refused, and the commit the tag resolved to is printed.
+- **A name or a spelling is not a difference** (`equivalence.mjs`, `compare` only; `check` stays literal): a
+  constraint, index or CHECK whose definition is identical under another name, when one of the two names is
+  a TypeORM hash (`PK_...`, `FK_...`, `UQ_...`, `CHK_...`, `IDX_...`, `REL_...`), each pairing once and logged as
+  `name only:`; `uuid_generate_v4()` = `gen_random_uuid()` (both random uuids); `'1'::smallint` = `1`; the name of a
+  NOT NULL. Two hand-written names, a unique index against a unique constraint, and everything else stay
+  differences. Column order is ignored. A later migration that drops a constraint BY NAME must allow for both.
 - A PostgreSQL 18 dump of a database built by these files compared with zero differences (2027-01-02,
   throwaway container), so a difference on an estate is not the dump tool's version.
+
+## Proof 2, read 2027-01-02: both estates differ from the baselines in substance
+
+Dev (`dev-deployed`) and production (`prod-released`) gave the same result: 323 differing blocks raw, of which
+233 are name or spelling only, 0 column order only, and **90 real, identical on the two estates**. Cause: the
+generator synchronizes the entities FIRST, then replays the chain, so a `CREATE TABLE IF NOT EXISTS` of the
+chain is a no-op there, while on the estates it built the table. `check` cannot see this (it compares the
+baselines with that same order). A FRESH database therefore differs from the estates.
+
+| Lacking in baseline + newer, held by both estates | |
+| --- | --- |
+| 21 foreign keys, all `ON DELETE CASCADE` but `spaces_bdeAssociationId_fkey` and `poster_entries_zoneId_fkey` (`SET NULL`) | `association_audiences`, `association_role_history`, `channel_message_fanout`, `dm_group_last_message`, `form_respondents`, `form_seat_holds`, `member_repost_notices`, `member_reposts`, `minesweeper_replays`, `partnership_codes`, `post_republications` (2), `post_told`, `poster_entries` (3), `poster_zones`, `proposals` (2), `push_envelope`, `spaces` |
+| 11 CHECK constraints | `distribution_departures` (outcome), `lydia_refunds` (amount > 0, kind, status), `pin_reset_attempt` (state), `post_told` (via), `profile_correction_requests` (status), `proposals` (status, decided, not to self), `user_blocks` (not self) |
+| 5 indexes | `dm_user_dismissed_groups."userId"`, `purchase_records."userId"`, `revoked_device."userId"`, `user_tags."userId"`, `webhook_deliveries."productId"` |
+| 1 table | `users_pre_wp3`, a backup table of a past repair (holds user rows; dropping it is the owner's) |
+
+| Type or default (table: baseline, live) | |
+| --- | --- |
+| `timestamp` against `timestamptz`, 11 columns | `createdAt` of `document_reviewer_grants`, `group_invites`, `legacy_cotisations`, `partnership_cards`, `partnership_codes`, `poster_projects`, `user_blocks`, `workspace_invites`; `updatedAt` of `partnership_cards`, `poster_projects`; `association_role_history.created_at` |
+| `varchar` against a bounded `varchar` | `association_products."iconUrl"` and `partnership_cards."iconUrl"` (500), `channels."writePolicy"` (32) |
+| `post_notifications` | `"associationId"` varchar, live `uuid`; `"associationLogoUrl"` varchar, live `text` |
+| `platform_config.id` | `DEFAULT 1` in the baseline, no default live |
+
+| Index or uniqueness | |
+| --- | --- |
+| 4 indexes of one name, other order | `IDX_admin_flag_changes_at`, `IDX_platform_config_changes_at` (live `at DESC, id DESC`), `IDX_bio_erasures_untold` (live `NULLS FIRST`), `IDX_post_notifications_recipient_created` (live `"createdAt" DESC`) |
+| 4 UNIQUE constraints (and the live side of one of them) | `group_invites.token`, `workspace_invites.token`, `user_blocks` pair: live enforces each by a unique index of another name. `UQ_device_signature_key`: constraint in the baseline, unique index live (2 blocks) |
+| 35 indexes only in the baseline | `IDX_...` hash indexes of entity decorators. 31 duplicate a live index or unique index on the same columns (or its leading column); `legacy_cotisations."matchKey"`, `webhook_deliveries."nextAttemptAt"` are only partially covered live; `minesweeper_scores."durationMs"` and `profile_changes."userId"` are covered by a wider one |
+
+What aligns them is a NEW migration per service (not written): it adds to a fresh database what the estates hold
+(keys, CHECKs, types) and needs a decision per line for the rest. Re-run `compare` until it exits 0.
 
 ## Regenerating
 
