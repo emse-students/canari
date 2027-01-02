@@ -1,4 +1,5 @@
 import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
+import { NotFromApiError } from '$lib/utils/apiJson';
 import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
@@ -6,11 +7,11 @@ import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.te
  * reader and the meta reader each sent their own) and `user-members` once per asker. Simultaneous
  * identical reads now share ONE request; nothing is held once the answer is in.
  */
-function counting(body: string) {
+function counting(body: string, contentType = 'application/json') {
   const urls: string[] = [];
   const fetchImpl: MlsDeliveryFetch = async (input) => {
     urls.push(String(input));
-    return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
+    return new Response(body, { status: 200, headers: { 'content-type': contentType } });
   };
   const api = new MlsDeliveryApi({
     environment: testServiceEnvironment(),
@@ -135,4 +136,20 @@ describe('the account-level reads of a boot (WP-W4)', () => {
     expect(calls).toBe(1);
     await expect(api.getUserGroups('u1')).resolves.toEqual([]);
   });
+});
+
+/** A roster of this account alone ends a retry (R-E9), so only the API's own answer is one. */
+describe('a user-members 200 that is not the roster', () => {
+  it('rejects a JSON body the API did not write (text/html)', async () => {
+    const { api } = counting(JSON.stringify([{ userId: 'a' }]), 'text/html');
+    await expect(api.getGroupUserMembers('g1')).rejects.toBeInstanceOf(NotFromApiError);
+  });
+
+  it.each(['{"title":"blocked"}', 'null', '[null]', '[{"name":"a"}]'])(
+    'rejects the JSON %s, which is no roster',
+    async (body) => {
+      const { api } = counting(body);
+      await expect(api.getGroupUserMembers('g1')).rejects.toBeInstanceOf(NotFromApiError);
+    }
+  );
 });

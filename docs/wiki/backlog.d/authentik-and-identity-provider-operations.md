@@ -1,24 +1,17 @@
-## P2 - Login provider: check the remaining sign-in screens, and bring the test and dev stacks up to the production setup
+## P2 - Login provider: finish the sign-in screens, and bring the test and dev stacks up to the production setup
 
 target: 1.12.6
 
-### P2 - Audit every authentik (MiConnect) screen: clear, readable and consistent at every screen size (2026-12-13)
+### P2 - Sign-in screens: one hand copy left
 
-Owner request, 2026-12-13. The public stages (identification, password, fallback refusal, enrolment refusal, 404)
-were read at 360 / 768 / 1280 px and the clipped source buttons, double padding and edge-to-edge divider are fixed
-in `70-brand.yaml` ([authentik](../infrastructure/authentik-blueprints.md#login-page-branding)). Defects are in the brand
-theme, not in delivery. **Left:**
+Every stage is now read at 360 / 768 / 1280 px by the MiConnect job and the defects it found are fixed
+([authentik](../infrastructure/authentik-blueprints.md#login-page-branding)); MiConnect has no recovery flow.
+**Left, lead, on both stacks** (the release does not copy it; without it the 404 title stays English):
 
-1. The stages behind a sign-in (consent, MFA, source selection after a first sign-in, recovery), read at the three
-   widths on a dev test account.
-2. A screenshot check over those stages that guards the layout.
-3. (needs a dev measurement) The language selector floats beside the card at 768 px but sits at the page corner at 1280 px.
-4. (needs a dev measurement and a template) The 404 page is in English ("Not Found") and its grey cross icon is decorative only.
-
-The description under the title is now centred by its own bare rule (written 2026-12-24, guarded by
-`brand-css-alignment.test.mjs`); it still has to be READ on the next pre-release's dev flow page at 360 and 1280 px.
-Items 3 and 4 need the live markup: the locale selector's class and the 404 template are not in the repo (no
-`custom-templates` file is tracked), so measure them on dev first.
+1. Copy `infrastructure/authentik/custom-templates/if/error.html` to `custom-templates/if/error.html` beside the
+   stack's compose file.
+2. `docker compose restart server`.
+3. A request for a missing page with `Accept-Language: fr` answers `Page introuvable`.
 
 No host or account detail belongs here.
 
@@ -33,40 +26,47 @@ its own project name and domain and runs **PostgreSQL 16 on the volume `database
 
 **Built (2026-12-25):** the compose file takes the project name (`MICONNECT_PROJECT`) and the public domain
 (`AUTHENTIK_URL_DOMAIN`) as parameters whose defaults are production's values, pinned by
-`authentik-compose-params.test.sh` (volume names do not move). **Left:** the test stack on 18 (the hand step
-below); the release copying that file and refusing a named volume that does not exist yet (a new volume is a
-data migration, never a deploy), an owner-held change to `deploy-stack.sh`; then the `.env` line and its
-interpolation can go.
+`authentik-compose-params.test.sh` (volume names do not move). **Left:** the test stack on 18 (the 2026-10-31
+procedure, [authentik](../infrastructure/authentik.md#database-and-backup)); the release copying that file and
+refusing a named volume that does not exist yet (a new volume is a data migration, never a deploy), an
+owner-held change to `deploy-stack.sh`; then the `.env` line and its interpolation can go.
+
+**The test stack's move to 18, by hand in its directory** (the old volume `database` stays untouched, so it is the
+rollback):
+
+1. `docker compose stop server worker`.
+2. `docker compose exec -T postgresql pg_dump -U authentik -Fc authentik > <private dir>/test-16.dump`, and read it
+   back with `pg_restore --list`. Keep the row count of `django_migrations`.
+3. Keep a copy of the compose file; give `postgresql` the repository's `image:` line (18, with its digest) and the
+   mount `database_18:/var/lib/postgresql`, and declare `database_18` under `volumes:`.
+4. `docker compose up -d --no-deps postgresql`; ready means three `pg_isready -h 127.0.0.1` in a row, and `\dt` shows
+   no table.
+5. `docker compose exec -T postgresql pg_restore --exit-on-error -U authentik -d authentik < <private dir>/test-16.dump`,
+   then the same migration count.
+6. `docker compose up -d --no-deps server worker`, then `deploy-stack.sh health --project miconnect-test`.
+   Rollback: put the copy back and `docker compose up -d`.
+
+Before the repository's file is ever copied whole to the test stack, its `.env` needs `MICONNECT_PROJECT`,
+`AUTHENTIK_URL_DOMAIN` and every variable the file requires, `MICONNECT_READER_TOKEN` included (any value: dev has
+no reader), and `database_18` must exist. Then delete the `postgresql` row of `image-drift-known.txt`.
 
 **Why the two rows of `image-drift-known.txt` are still there (read 2027-01-02):** no repository change can
 remove them. The release writes one file of the stack (`.env`; the runner cannot write the directory), never
-creates a service that is not running (the `gate`) and never recreates a database (PostgreSQL 16). Both go in
-one hand step on the test stack, by the lead or the owner. **Deadline 2027-01-31**, the day the rows turn
+creates a service that is not running (the `gate`) and never recreates a database (PostgreSQL 16). Each takes a
+hand step on the test stack, by the lead or the owner: the move to 18 below, then
+[the gate](#p3---the-dev-and-test-miconnect-stacks-run-the-in-app-browser-gate). **Deadline 2027-01-31**, the day the rows turn
 the daily `drift` job red (set 2026-12-27, not moved since).
-
-1. In the test stack's directory, copy `compose.yml` aside. `pg_dump -Fc` the database to a private folder
-   and read it back with `pg_restore --list`; note the row counts
-   ([the cut-over checks](../infrastructure/authentik.md#database-and-backup)).
-2. `docker compose stop server worker`. Copy the repository's `infrastructure/authentik/compose.yml` and
-   `leave-in-app-browser/` there. In `.env`, set `MICONNECT_PROJECT=miconnect-test`,
-   `AUTHENTIK_URL_DOMAIN` to the test domain and `AUTHENTIK_PUBLISH` to the address the stack answers on
-   today; `docker compose config -q` must pass (it names any required variable missing).
-3. `docker compose up -d --no-deps postgresql` (18, on the new empty volume `database_18`; the volume
-   `database` stays untouched, it is the rollback). Wait for three `pg_isready -h 127.0.0.1` in a row,
-   then `pg_restore --exit-on-error` the dump and compare the counts.
-4. `docker compose up -d --no-deps server`, then `server worker gate`
-   ([the gate's order and checks](../frontend/leaving-in-app-browsers.md#miconnect-in-production---the-hand-step)).
-5. `deploy-stack.sh health --project miconnect-test`, one sign-in, then delete the two rows in a pull request.
-   Rollback: the old `compose.yml` back and `docker compose up -d`, after `docker compose rm -sf gate`.
 
 Mechanism: [authentik](../infrastructure/authentik-release-deploy.md).
 
 ### P3 - The dev and test MiConnect stacks run the in-app-browser gate
 
 The gate ([leaving-in-app-browsers](../frontend/leaving-in-app-browsers.md), owner decision of 2026-11-25) is live
-in production. **Left:** the test stack's (dev's sign-in) `gate absent` row of
-`infrastructure/deploy/image-drift-known.txt` leaves with the hand step above, which puts the gate in. Delete this
-entry when the row is gone.
+in production. **Left, lead:** on the test stack, [the hand step](../frontend/leaving-in-app-browsers.md#miconnect-in-production---the-hand-step)
+(copy `leave-in-app-browser/`, add the `gate` service and the `server` publish change, `up -d --no-deps server`
+then `up -d gate`, `deploy-stack.sh health`), after its precondition on the sibling sites is checked for the sites
+that sign in there; then delete the `miconnect-test gate absent` row of `image-drift-known.txt` (until 2027-01-31,
+moved only with a reason written here). Delete this entry when the rows are gone.
 
 ### P3 - MiConnect's unused Docker service connection (BUILT 2026-12-28, one reading owed)
 
@@ -75,15 +75,9 @@ proven on a test instance. **Lead reading, after the first stable that carries i
 through the usual remote shell): the apply output of that stable holds `DELETED  docker connection 'Local Docker connection'`,
 and `docker logs --since 1h miconnect-worker-1 2>&1 | grep -c DockerException` prints `0`. Delete this entry then.
 
-### P3 - authentik's admin says that a hand edit is overwritten at the next stable
+### P3 - the admin's overwrite notice is built and unseen
 
-The owner asked (2026-11-23) for something visible INSIDE authentik's admin saying that a hand edit to MiConnect's
-configuration is overwritten at the next stable (the stable re-applies the blueprints, the daily drift job reports
-differences, [authentik](../infrastructure/authentik-blueprints.md)).
-Candidates, each to be MEASURED on the current authentik: the brand's custom CSS or a banner shown in the admin;
-the blueprint's description or managed metadata as the admin displays it; a notice in each managed object's name
-or description. If one is cheap and clearly correct, build it directly and delete this entry.
-**Measured 2026-12-28 on a test instance:** a superuser signs in only through a recovery link there (the password guard
-refuses a password), and a recovery session DISABLES custom branding ("Custom branding is disabled"), so the brand CSS
-cannot be measured in the admin from it. The measurement needs a real admin session on dev (the browser's inspector,
-looking for the admin page's header and sidebar roots, as the in-shadow-root measurements of the source buttons did).
+The notice is CSS in the brand ([authentik](../infrastructure/authentik-blueprints.md#login-page-branding)), applied by
+the next stable. **Left:** nobody has seen it drawn (a test instance showed the sheet reaches the sidebar's shadow
+root; the screenshot of it was refused to the session that built it). After that stable, an admin looks at the foot of
+the admin's sidebar: the sentence is there and hides no menu entry. Delete this entry then.

@@ -58,6 +58,7 @@ export function createMlsServiceStub(
       finish: vi.fn().mockResolvedValue(true),
     }),
     runUnderMlsLock: vi.fn((fn: () => Promise<unknown>) => fn()),
+    returnBorrowedMlsLock: vi.fn(),
     exportSecret: vi.fn().mockResolvedValue(new Uint8Array(32)),
     exportSecretAtEpoch: vi.fn().mockResolvedValue({ secret: new Uint8Array(32), epoch: 0 }),
     connect: vi.fn().mockResolvedValue(undefined),
@@ -123,6 +124,7 @@ export function createMlsServiceStub(
     whenDistributionEpochSettled: vi.fn().mockResolvedValue(undefined),
     onDistributionGapVerdict: vi.fn(),
     getDeviceId: vi.fn().mockReturnValue('device-test'),
+    getUserId: vi.fn().mockReturnValue('user-test'),
     // The seal's refusals without its cryptography - `fakeHistorySealEngine` says what it keeps.
     historySealEngine: vi.fn(() => fakeHistorySealEngine()),
     resolveDeviceId: vi.fn().mockResolvedValue('device-test'),

@@ -128,6 +128,10 @@ demarrage), et les objets par defaut d Authentik. La sauvegarde de la base reste
 ce qui les restaure. Le pourquoi de chaque choix, et les pieges d Authentik
 trouves en l ecrivant, sont dans le [wiki](../../docs/wiki/infrastructure/authentik-blueprints.md).
 
+**Les pages d erreur rendues par le serveur (404 en tete) ont leur titre en anglais chez authentik** :
+`custom-templates/if/error.html` les remplace en francais. La release ne le copie PAS : a la main, a
+cote du `compose.yml` de chaque stack (`custom-templates/if/`), puis `docker compose restart server`.
+
 ## Deux choses retirees le 2026-09-24, avant le demenagement
 
 **Le socket Docker n est plus monte dans le worker.** Authentik ne s en sert que

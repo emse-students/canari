@@ -180,7 +180,7 @@ never a candidate.
   next stable)**: its Welcome and the tree travel inside the commit and are stored in the advance's
   transaction, as the background Add's are ([the foreground Add](../services/chat-delivery-mls-background-welcome.md#the-foreground-add-rides-the-same-door-1126)).
   A bulk Add of several devices still sends its one Welcome in a second call, so for that shape a stale
-  ask drained in that round trip still passes the gate ([backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p3---a-foreground-add-stores-its-welcome-in-the-same-transaction-as-its-commit-what-is-left)). **A client older than
+  ask drained in that round trip still passes the gate ([backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p3---a-bulk-add-of-several-devices-still-sends-its-welcome-in-a-second-request)). **A client older than
   this change** keeps what the gate cannot give it: its join is reported after the ACK (a re-Add in
   that window replaces a leaf, as before); its failed-Welcome ask names nothing (the gate may refuse
   the re-Add once, until the drain's ACK lands; the cadence asks again); and its ask, relayed to a
@@ -544,15 +544,23 @@ device), and D2 announces both entries the same way.
 **Two conditions lift it, in this order** - the row in
 [legacy-compatibility](../legacy-compatibility.md) carries both:
 
-1. **The self-join and a member's Add of the same device are made EXCLUSIVE on the server**
-   ([backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p2---before-d1-opens-a-further-devices-self-join-and-a-members-add-of-it-are-not-exclusive-on-the-server),
-   review of #2832). Withdrawing the stored ask clears only the Redis copy: the device's `pending`
-   `dm_device_group_memberships` row is still served by `GET mls/invitations/pending`
-   (`getPendingInvitations`), so a member's `processPendingInvitations` can build an Add of the
-   device while the device builds its own external commit - both on epoch E, settled by the epoch
-   gate, the loser rebuilding. `further_device_door.rs` proves that convergence, and that is exactly
-   a race that heals, which the rules call a defect. Not reachable while the door is shut (no device
-   self-joins); owed before it opens.
+1. **The self-join and a member's Add of the same device are EXCLUSIVE on the server** (built,
+   `selfJoinClaimedAt`, migration 277). Before it answers "join by yourself", the server claims the
+   door on the device's `pending` seat, under the seat lock the commit gate judges an Add under
+   (`claimSelfJoin`). A claimed seat is left out of `GET mls/invitations/pending`, and an Add of it
+   is refused `admit_redundant` (`self_joining`, said at warn with the claim's age). The door is
+   offered only when it can be held: a seat an Add already admitted, a KICKED seat and a device with
+   no seat keep the Add, and **only an answer backed by a claim says `selfJoin: true`** (the stored
+   path says `false`). The availability trade: a kicked seat now waits for a member's device even in a
+   quiet conversation, because a member owes it an Add and a self-join would be a second door.
+   **Known race, not closed:** an overlapping ask of the same device releases the claim of the join it
+   has in flight. The strict epoch gate accepts only one of two commits built on one epoch; an Add
+   built after that join and before its report is not refused, and replaces the leaf the device just
+   wrote, as before the claim existed. **Why a claim cannot
+   strand a device:** EVERY ask of the device releases it before anything is relayed (an ask says
+   the previous attempt is over), and only the one-door answer claims it again; and the claim binds
+   only while the switch is on, so switching it off gives every seat back to members at once. It
+   also ends when the seat moves on (activation, demotion, the next admission).
 2. **`minClientVersion` is at least the first release carrying D2/D3** (`1.6.7` at the earliest; read
    `gh release list` and the merge commit, never this line).
 

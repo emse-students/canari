@@ -47,6 +47,10 @@ const MIGRATION_036 = readFileSync(join(dir, '036_seat_evictions.sql'), 'utf8');
 const MIGRATION_038 = readFileSync(join(dir, '038_group_member_awaiting_admission.sql'), 'utf8');
 const MIGRATION_039 = readFileSync(join(dir, '039_departure_seat_generation.sql'), 'utf8');
 const MIGRATION_042 = readFileSync(join(dir, '042_group_created_by.sql'), 'utf8');
+const MIGRATION_277 = readFileSync(
+  join(dir, '277_device_group_membership_self_join_claimed_at.sql'),
+  'utf8'
+);
 
 const GROUP = '00000000-0000-4000-8000-0000000000c1';
 /** The phone that answered the ask within seconds. */
@@ -63,10 +67,20 @@ maybe('the commit gate refuses an Add whose answer the seat already holds (Postg
   let service: MessagingService;
   const q = (sql: string, params: unknown[] = []) => ds.query(sql, params);
 
-  /** Only what the commit gate, a Welcome store and an activation use. */
+  /** A pipeline or transaction of the stored-ask path: every command chains, `exec` resolves. */
+  const queuedCommands = () => {
+    const chain: Record<string, unknown> = { exec: async () => [] };
+    for (const op of ['sadd', 'expire', 'lrem', 'rpush', 'srem']) chain[op] = () => chain;
+    return chain;
+  };
+
+  /** Only what the commit gate, a Welcome store, an ask and an activation use. */
   const redis = {
     smembers: async () => [],
     sadd: async () => 0,
+    del: async () => 0,
+    pipeline: () => queuedCommands(),
+    multi: () => queuedCommands(),
     srem: jest.fn(async (..._args: string[]) => 0),
     smismember: async (_key: string, ...members: string[]) => members.map(() => 0),
     set: async () => 'OK',
@@ -172,6 +186,10 @@ maybe('the commit gate refuses an Add whose answer the seat already holds (Postg
     await q(MIGRATION_038);
     await q(MIGRATION_039);
     await q(MIGRATION_042);
+    // The claim column from the migration's own SQL, not from `synchronize`; twice, as it is re-run.
+    await q(`ALTER TABLE dm_device_group_memberships DROP COLUMN "selfJoinClaimedAt"`);
+    await q(MIGRATION_277);
+    await q(MIGRATION_277);
     await q(
       `CREATE TABLE user_blocks ("blockerId" varchar NOT NULL, "blockedId" varchar NOT NULL)`
     );
@@ -373,6 +391,116 @@ maybe('the commit gate refuses an Add whose answer the seat already holds (Postg
     await expect(webReportsJoin()).resolves.toEqual({ ok: true });
 
     await expect(askAnswered()).resolves.toEqual({ cause: 'welcome_queued' });
+  });
+
+  /** Opens or shuts the D1 door, as the switch would. */
+  const selfJoinDoor = (open: boolean) =>
+    ((service as unknown as { furtherDeviceSelfJoinOpen: boolean }).furtherDeviceSelfJoinOpen =
+      open);
+  /** The claim the D1 one-door answer writes, as `notifyWelcomeRequest` calls it. */
+  const webClaimsSelfJoin = () =>
+    (
+      service as unknown as {
+        claimSelfJoin: (g: string, u: string, d: string, t: string) => Promise<boolean>;
+      }
+    ).claimSelfJoin(GROUP, WEB.userId, WEB.deviceId, 'it');
+
+  describe('D1: a self-join and a member Add of one device', () => {
+    beforeEach(() => selfJoinDoor(true));
+    afterAll(() => selfJoinDoor(false));
+
+    it('self-join answered first: the member Add is refused, nothing advances', async () => {
+      await expect(webClaimsSelfJoin()).resolves.toBe(true);
+
+      await expect(addWeb(LATE, 1)).resolves.toEqual({
+        accepted: false,
+        currentEpoch: 1,
+        reason: 'admit_redundant',
+        devices: [{ ...WEB, cause: 'self_joining' }],
+      });
+      expect(await epoch()).toBe(1);
+      expect(await welcomesForWeb()).toBe(0);
+    });
+
+    it('a member Add accepted first: the self-join claim is refused, the Add is the door', async () => {
+      await expect(addWeb(PHONE, 1)).resolves.toMatchObject({ accepted: true, newEpoch: 2 });
+
+      await expect(webClaimsSelfJoin()).resolves.toBe(false);
+    });
+
+    it('both at once: exactly one door is taken', async () => {
+      const [claimed, add] = await Promise.all([webClaimsSelfJoin(), addWeb(LATE, 1)]);
+
+      expect(claimed).not.toBe((add as { accepted: boolean }).accepted);
+      expect(await epoch()).toBe(claimed ? 1 : 2);
+    });
+
+    it('a claim, then an ask forwarded to an online member: that member Add is accepted', async () => {
+      await expect(webClaimsSelfJoin()).resolves.toBe(true);
+
+      // The self-join failed; on the next pass a member is online and the ask goes to them.
+      const online = jest
+        .spyOn(redis, 'smembers')
+        .mockResolvedValue([`${LATE.userId}:${LATE.deviceId}`] as never);
+      const present = jest.spyOn(redis, 'exists').mockResolvedValue(1 as never);
+      await expect(
+        service.notifyWelcomeRequest(WEB.userId, {
+          groupId: GROUP,
+          requesterUserId: WEB.userId,
+          requesterDeviceId: WEB.deviceId,
+          selfJoinIfNobody: true,
+        })
+      ).resolves.toMatchObject({ status: 'forwarded' });
+      online.mockRestore();
+      present.mockRestore();
+
+      await expect(addWeb(LATE, 1)).resolves.toMatchObject({ accepted: true, newEpoch: 2 });
+    });
+
+    /** The web device's D1 ask with no member online, on a base it could join on. */
+    const webAsksWithNobodyOnline = async () => {
+      await ds.getRepository(MlsGroupInfo).save({ groupId: GROUP, groupInfo: 'AAA', baseEpoch: 1 });
+      jest
+        .spyOn(
+          service as unknown as { sendFcmWelcomeRequestPending: () => Promise<void> },
+          'sendFcmWelcomeRequestPending'
+        )
+        .mockResolvedValue(undefined);
+      return service.notifyWelcomeRequest(WEB.userId, {
+        groupId: GROUP,
+        requesterUserId: WEB.userId,
+        requesterDeviceId: WEB.deviceId,
+        selfJoinIfNobody: true,
+      });
+    };
+
+    it('a claimable seat with no member online is told to join by itself', async () => {
+      await expect(webAsksWithNobodyOnline()).resolves.toMatchObject({
+        status: 'no_peer_online',
+        selfJoin: true,
+      });
+    });
+
+    it.each([
+      ['a kicked seat', `"kickedAt" = now()`],
+      ['a seat an Add admitted', `"admittedAtEpoch" = 1`],
+    ])('%s with no member online is NOT told to join by itself', async (_seat, assignment) => {
+      await q(`UPDATE dm_device_group_memberships SET ${assignment} WHERE "deviceId" = $1`, [
+        WEB.deviceId,
+      ]);
+
+      await expect(webAsksWithNobodyOnline()).resolves.toMatchObject({
+        status: 'no_peer_online',
+        selfJoin: false,
+      });
+    });
+
+    it('a claim, then the door switched off: the member Add is accepted', async () => {
+      await expect(webClaimsSelfJoin()).resolves.toBe(true);
+      selfJoinDoor(false);
+
+      await expect(addWeb(LATE, 1)).resolves.toMatchObject({ accepted: true, newEpoch: 2 });
+    });
   });
 
   it('a resubmission of the admitting commit itself is still answered as its acceptance', async () => {

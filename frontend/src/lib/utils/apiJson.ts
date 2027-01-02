@@ -76,7 +76,9 @@ export function responseOrigin(res: Pick<Response, 'headers'>): ResponseOrigin {
  * error_code }`). Its body never repeats the status as `statusCode` and never carries a contract
  * code, so these shapes separate it where {@link responseOrigin} cannot. The gateway's own error
  * pages (nginx) imitate the envelope for 413/429/5xx, and for a 404 under `/api/media/public/live/`:
- * no destructive reader acts on those statuses, nor on that route. A body that does not parse is the
+ * no destructive reader acts on a 5xx, nor on that route. ONE acts on a 413 or a 429:
+ * `poolRefusedUnstored` (`keyPackages.ts`) forgets a key package pool, which is safe whoever wrote
+ * the page, because nginx gives both before it proxies the request. A body that does not parse is the
  * edge's. The body is read from a CLONE, so the caller can still
  * read or report the original.
  *

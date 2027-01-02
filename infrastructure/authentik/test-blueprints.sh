@@ -35,6 +35,8 @@ trap cleanup EXIT
 cp "$here/compose.yml" "$work/compose.yml"
 # The gate's generated configuration, mounted by the `gate` service (compose.yml).
 cp -R "$here/leave-in-app-browser" "$work/leave-in-app-browser"
+# The server-rendered error pages' override (mounted on /templates): the 404 the layout check reads.
+cp -R "$here/custom-templates" "$work/custom-templates"
 # THE SCHOOL'S CAS IS NEVER REACHED (2026-12-19). Applying 30-sources.yaml makes authentik fetch the
 # CAS source's discovery document (and trust its JWKS URL) from https://cas.emse.fr, so a CI runner
 # that could not reach the school's server failed the gate with a connect timeout. The blueprint stays
@@ -936,8 +938,8 @@ gate_port="$(docker port "${project}-gate-1" 8080/tcp | awk -F: '!/^\[/ && !seen
 gate="http://127.0.0.1:$gate_port"
 page_accept='text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
 fixtures="$(git -C "$here" rev-parse --show-toplevel)/libs/leave-in-app-browser/fixtures.json"
-# One line per case: "gated|let" TAB user agent. Python reads the JSON - the CI job installs no bun,
-# and the runner's interpreter is `python3` (PYTHON overrides it on a machine that names it otherwise);
+# One line per case: "gated|let" TAB user agent. Python reads the JSON, so this gate needs no bun
+# (the layout check at the end does); the runner's interpreter is `python3` (PYTHON overrides it on a machine that names it otherwise);
 # the shell only drives curl.
 cases="$("${PYTHON:-python3}" -c 'import json, sys
 for c in json.load(open(sys.argv[1], encoding="utf-8"))["cases"]:
@@ -977,3 +979,49 @@ compose up -d --no-deps --force-recreate --wait server >/dev/null
 status="$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$gate/-/health/live/")"
 [ "$status" = 200 ] || { echo "::error::after recreating server, the gate answers $status on /-/health/live/ (stale upstream address?)"; exit 1; }
 echo "a recreated server is reached through the gate with no restart of it"
+
+# OUR COPY OF AN AUTHENTIK TEMPLATE IS ONLY RIGHT WHILE AUTHENTIK'S DOES NOT CHANGE. custom-templates/if/error.html
+# is upstream's with French titles; a version bump that changes upstream's file fails here, so the copy is
+# redone rather than quietly shadowing a page that moved on.
+UPSTREAM_ERROR_SHA256=90ed2ab52b27301f5ed61f54cb238e4b0793f5363f3e35cd38b696683d62fac4
+upstream_now="$(docker exec "${project}-server-1" sha256sum //authentik/core/templates/if/error.html | awk '{print $1}')"
+if [ "$upstream_now" != "$UPSTREAM_ERROR_SHA256" ]; then
+  echo "::error::authentik's if/error.html changed (sha256 ${upstream_now:-unreadable}): redo custom-templates/if/error.html from it, then record the new hash here"
+  exit 1
+fi
+
+# THE FOUR ERROR TITLES, IN FRENCH: the template is rendered as a French browser gets it.
+echo "error pages: rendering the four titles in French"
+if ! run_ak_shell "$worker" 2>&1 <<'PY' | tee >(cat >&2) | grep -x 'ERROR-TITLES-OK' >/dev/null; then
+from django.template.loader import render_to_string
+from django.utils import translation
+
+for title, french in {"Not Found": "Page introuvable", "Bad Request": "Requête invalide", "Forbidden": "Accès interdit", "Server Error": "Erreur du serveur"}.items():
+    with translation.override("fr-fr"):
+        page = render_to_string("if/error.html", {"title": title, "message": ""})
+    heading = " ".join(page.split('data-test-id="card-title">', 1)[1].split("</h1>", 1)[0].split())
+    assert heading == french, f"the {title!r} page is headed {heading!r}, not {french!r}"
+ak_marker("ERROR-TITLES-OK")
+PY
+  echo "::error::an error page's title is not French - read the assertion above"
+  exit 1
+fi
+
+# THE LAYOUT OF EVERY SIGN-IN STAGE, READ IN A BROWSER (owner, 2026-12-13): the public pages and the ones
+# behind a sign-in (second factor, terms, refusal, TOTP setup), at 360, 768 and 1280 px, through the gate
+# (tools/miconnect-layout). Needs bun and a Chrome; MICONNECT_LAYOUT_OUT keeps the screenshots.
+echo "layout: reading every stage in a browser"
+states="$work/layout-states.log"
+if ! run_ak_shell "$worker" <"$here/test-layout-states.py" >"$states" 2>&1 || ! grep -qx 'LAYOUT-STATES-OK' "$states"; then
+  grep -v '^{' "$states" | tail -20
+  echo "::error::the layout states could not be made - read the assertion above"
+  exit 1
+fi
+root="$(git -C "$here" rev-parse --show-toplevel)"
+out_args=()
+[ -z "${MICONNECT_LAYOUT_OUT:-}" ] || out_args=(--out "$MICONNECT_LAYOUT_OUT")
+if ! bun "$root/tools/miconnect-layout/check.mjs" --base "$gate" --states "$states" "${out_args[@]}"; then
+  echo "::error::a sign-in stage does not hold its layout - read the FAIL lines above"
+  exit 1
+fi
+echo "every sign-in stage holds its layout at 360, 768 and 1280 px"

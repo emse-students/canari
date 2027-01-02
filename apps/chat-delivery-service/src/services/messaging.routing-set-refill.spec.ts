@@ -55,7 +55,10 @@ describe('MessagingService - the routing set is reloaded from the rows, once, at
       exec: jest.fn().mockResolvedValue([]),
     })),
   };
-  const deviceGroupRepo = { find: jest.fn().mockResolvedValue([]) };
+  const deviceGroupRepo = {
+    find: jest.fn().mockResolvedValue([]),
+    update: jest.fn().mockResolvedValue({ affected: 0 }),
+  };
 
   /**
    * The seat lock's transaction: every route is written under it, against a re-read of the rows.

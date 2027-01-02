@@ -51,6 +51,10 @@ vi.mock('$lib/utils/chat/messageUtils', async (importOriginal) => {
   };
 });
 
+vi.mock('$lib/utils/graine/distributionGroup', () => ({
+  convergeAfterWelcomeInstall: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock('$lib/utils/chat/recovery', () => ({
   requestReAdd: vi.fn().mockResolvedValue(undefined),
   cancelReAdd: vi.fn(),
@@ -61,6 +65,7 @@ vi.mock('$lib/utils/chat/recovery', () => ({
   endOnKindRewrite: vi.fn(),
 }));
 
+import { convergeAfterWelcomeInstall } from '$lib/utils/graine/distributionGroup';
 import { treeGenerationOf } from '$lib/utils/chat/treeGeneration';
 import { forgetConversationMoves, movedKeyOf } from '$lib/utils/chat/conversationMoves';
 import { registerFollowingOutbox, registerMovingOutbox } from '../../../test/groupFollowerFakes';
@@ -2471,6 +2476,7 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
 
   describe('a Welcome into a KEY-DISTRIBUTION group (channel-encryption section 20)', () => {
     const keyGroup = '33333333-3333-4333-8333-333333333333';
+    beforeEach(() => vi.mocked(convergeAfterWelcomeInstall).mockClear());
 
     function keyGroupDeps(meta: Record<string, unknown>) {
       const deps = baseDeps();
@@ -2507,6 +2513,9 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         keyGroup,
         'active'
       );
+      // The install owns the reconciliation and the history request: a pass that found this
+      // Welcome owed ran neither.
+      expect(convergeAfterWelcomeInstall).toHaveBeenCalledWith(mls, keyGroup, deps.log);
       // The whole reason for the branch: a key group is not a conversation.
       expect(deps.conversations.has(keyGroup)).toBe(false);
       expect(deps.saveConversation).not.toHaveBeenCalled();
@@ -2530,6 +2539,7 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
       expect(await onMsg('admin', new Uint8Array([1]), keyGroup, true)).toBe(true);
       expect(mls.processWelcome).not.toHaveBeenCalled();
       expect(mls.updateInvitationStatus).toHaveBeenCalled();
+      expect(convergeAfterWelcomeInstall).not.toHaveBeenCalled();
     });
 
     /**

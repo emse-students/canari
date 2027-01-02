@@ -832,6 +832,11 @@ const SENT_MESSAGE_ID = /^[A-Za-z0-9_-]{1,128}$/;
  * idempotent protocol step, and no caller names one), or one missing its group, author or device.
  * Keyed on the authenticated author when there is one. ONE reading, for the lock a named send holds
  * and the receipt it writes, so the two can never name different messages.
+ *
+ * AN ADDRESSED FRAME TAKES NO RECEIPT, whatever id it names. The receipt's key is (group, sender,
+ * device, messageId) and says nothing of the addressees, so the same id sent again to another device
+ * would be answered as a repeat of the first copy and dropped: that device would never get its frame.
+ * No client names an addressed frame (a history answer, a seed answer); this holds it on the server.
  */
 export function readSentFrameIdentity(
   body: SendMessageBody,
@@ -840,6 +845,7 @@ export function readSentFrameIdentity(
   const messageId = readSentMessageId(body);
   const senderId = sanitizeOptionalQueryValue(authUserIdRaw, 'x-user-id') ?? body.senderId;
   if (!messageId || body.isCommit || body.isWelcome || !body.groupId || !senderId) return undefined;
+  if (body.recipientDevices != null) return undefined;
   if (!body.senderDeviceId) return undefined;
   return { groupId: body.groupId, senderId, senderDeviceId: body.senderDeviceId, messageId };
 }
@@ -2573,6 +2579,13 @@ export class MessagingService {
     // step, and no caller names one. Keyed on the authenticated author when there is one.
     const sentMessageId = readSentMessageId(body);
     const named = readSentFrameIdentity(body, authUserIdRaw);
+    if (sentMessageId && addressed) {
+      // No client does this: said at the level that accuses, because its resend is not deduplicated.
+      this.logger.warn(
+        `[SEND][${traceId}] ADDRESSED_FRAME_NAMED group=${body.groupId} msg=${sentMessageId.slice(0, 8)} ` +
+          '- an addressed frame takes no receipt, so the id is not recorded'
+      );
+    }
     const receipt: SentFrameKey | undefined = named
       ? {
           senderId: named.senderId,
@@ -3651,12 +3664,17 @@ export class MessagingService {
           // stored before the device was admitted and drained by a member connecting minutes later
           // ({@link redundantAdmissions}, {@link AdmitRedundant}). The inline Welcome's target is an
           // admission too.
-          const redundant = await redundantAdmissions(m, groupId, [
-            ...admitted,
-            ...(welcome && !admitted.some((a) => a.deviceId === welcome.deviceId)
-              ? [{ userId: welcome.userId, deviceId: welcome.deviceId }]
-              : []),
-          ]);
+          const redundant = await redundantAdmissions(
+            m,
+            groupId,
+            [
+              ...admitted,
+              ...(welcome && !admitted.some((a) => a.deviceId === welcome.deviceId)
+                ? [{ userId: welcome.userId, deviceId: welcome.deviceId }]
+                : []),
+            ],
+            { selfJoinOpen: this.furtherDeviceSelfJoinOpen }
+          );
           if (redundant.length > 0) throw new AdmitRedundant(redundant);
           // A SELF GROUP ("MES NOTES") TAKES IN ONLY A DEVICE WHOSE BUILD KNOWS IT - an Admit, the
           // inline Welcome's target, or the committer of an external join: an older build would read
@@ -3970,6 +3988,7 @@ export class MessagingService {
                 kickedAt: null,
                 skippedReason: null,
                 furtherDeviceAskedAt: null,
+                selfJoinClaimedAt: null,
               }
             );
             // ITS ADMISSION, guarded on `pending` like `admittedAtEpoch`: a kicked seat is pending, so
@@ -4008,7 +4027,7 @@ export class MessagingService {
                   groupId,
                   status: 'pending' as const,
                 },
-                { skippedReason: null, furtherDeviceAskedAt: null }
+                { skippedReason: null, furtherDeviceAskedAt: null, selfJoinClaimedAt: null }
               );
               // The Welcome this commit carries admits its target with this advance, declared or not -
               // a pending seat only, as for `admits`.
@@ -4117,16 +4136,31 @@ export class MessagingService {
         // led here is answered. Said once, at LOG: an ordinary answer to a stale ask, not a defect -
         // the defect was accepting it.
         if (e instanceof AdmitRedundant) {
-          this.logger.log(
-            `[COMMIT][${traceId}] ADMIT_REDUNDANT group=${groupId} baseEpoch=${baseEpoch} ` +
-              `devices=${e.devices.map((d) => `${cutUserId(d.userId)}:${cutDeviceId(d.deviceId)}(${d.cause})`).join(',')} - ` +
-              `the seat already holds this answer; nothing advanced, the ask is answered`
-          );
+          const name = (d: RedundantAdmission) =>
+            `${cutUserId(d.userId)}:${cutDeviceId(d.deviceId)}`;
+          const answered = e.devices.filter((d) => d.cause !== 'self_joining');
+          if (answered.length > 0) {
+            this.logger.log(
+              `[COMMIT][${traceId}] ADMIT_REDUNDANT group=${groupId} baseEpoch=${baseEpoch} ` +
+                `devices=${answered.map((d) => `${name(d)}(${d.cause})`).join(',')} - ` +
+                `the seat already holds this answer; nothing advanced, the ask is answered`
+            );
+          }
+          // AT WARN: nothing answers this device but its own commit. One that stays here with a
+          // growing age is a self-join that is not landing.
+          for (const d of e.devices.filter((x) => x.cause === 'self_joining')) {
+            const age = d.claimedAt ? Math.round((Date.now() - d.claimedAt.getTime()) / 1000) : -1;
+            this.logger.warn(
+              `[COMMIT][${traceId}] ADD_REFUSED_SELF_JOINING group=${groupId} baseEpoch=${baseEpoch} ` +
+                `seat=${name(d)} claimAgeSeconds=${age} - the device was told to join by itself and ` +
+                `has not; nothing advanced, its next ask releases the claim`
+            );
+          }
           return {
             accepted: false,
             currentEpoch: group.activeEpoch,
             reason: 'admit_redundant',
-            devices: e.devices,
+            devices: e.devices.map(({ userId, deviceId, cause }) => ({ userId, deviceId, cause })),
           };
         }
         // A push tried to answer an invitation link's ask: nothing was written.
@@ -7215,6 +7249,7 @@ export class MessagingService {
           admittedAtEpoch: null,
           skippedReason: null,
           furtherDeviceAskedAt: null,
+          selfJoinClaimedAt: null,
         })
         .where('"userId" = :userId AND "deviceId" = :deviceId AND "groupId" = :groupId', {
           userId,
@@ -7661,6 +7696,7 @@ export class MessagingService {
         // The Add that refused its package is answered: the reason means nothing now.
         skippedReason: null,
         furtherDeviceAskedAt: null,
+        selfJoinClaimedAt: null,
       },
       { conflictPaths: ['deviceId', 'groupId'] }
     );
@@ -7799,6 +7835,7 @@ export class MessagingService {
         // A skip reason answers the Add that refused the package; a demoted seat awaits another.
         skippedReason: null,
         furtherDeviceAskedAt: null,
+        selfJoinClaimedAt: null,
         // A KICK ends the admission too: the leaf is out of the tree, so the device is answered no
         // commit time until the Add that answers the kick records a new one (`commitFloorOf`). A
         // demotion with no kick (the cron, a self-report) leaves the leaf - and the floor - alone.
@@ -8313,6 +8350,12 @@ export class MessagingService {
       );
     }
 
+    // EVERY ASK GIVES THE SELF-JOIN DOOR BACK FIRST, whatever the switch says and whichever way this
+    // ask is answered: an ask is the device saying its previous attempt is over, and a claim left
+    // behind a failed join would refuse the very Add this ask is about to request. Only the one-door
+    // answer below claims it again. Before any relay, so no member is shown an ask the gate refuses.
+    await this.releaseSelfJoin(groupId, requesterUserId, requesterDeviceId, traceId);
+
     if (body.selfJoinIfNobody === true) {
       await this.noteFurtherDeviceAsk(groupId, requesterUserId, requesterDeviceId, traceId);
     }
@@ -8474,12 +8517,17 @@ export class MessagingService {
     // connection replays it either. One door per answer. Not for an ask awaiting a member (D4), and
     // ONLY ON A CURRENT BASE: on a stale or absent one the device cannot let itself in, so the member's
     // Add stays its one door and the ask is stored and woken as any other.
-    if (
+    // THE DOOR IS CLAIMED ON THE SEAT, under the lock the commit gate judges an Add under, before
+    // the device is told to let itself in: from then on no member lists the seat and the gate refuses
+    // its Add ({@link DeviceGroupMembership.selfJoinClaimedAt}). The door is offered ONLY WHEN IT CAN
+    // BE HELD: a seat an Add has admitted, a kicked seat and a device with no seat keep the Add.
+    const oneDoor =
       body.selfJoinIfNobody === true &&
       this.furtherDeviceSelfJoinOpen &&
       !memberOnlyAsk &&
-      (await this.baseIsCurrent(groupId, traceId))
-    ) {
+      (await this.baseIsCurrent(groupId, traceId)) &&
+      (await this.claimSelfJoin(groupId, requesterUserId, requesterDeviceId, traceId));
+    if (oneDoor) {
       await this.withdrawStoredWelcomeRequest(
         groupId,
         requesterUserId,
@@ -8501,7 +8549,7 @@ export class MessagingService {
       return {
         status: 'no_peer_online',
         ...(facts ? { facts } : {}),
-        selfJoin: this.furtherDeviceSelfJoinOpen,
+        selfJoin: true,
       };
     }
 
@@ -8567,7 +8615,9 @@ export class MessagingService {
     return {
       status: 'no_peer_online',
       ...(facts ? { facts } : {}),
-      selfJoin: this.furtherDeviceSelfJoinOpen,
+      // Only an answer backed by a claim says "join by yourself": this ask is stored and woken, so a
+      // member may Add the device, and a join told here would be a second door.
+      selfJoin: false,
     };
   }
 
@@ -8639,6 +8689,87 @@ export class MessagingService {
         `[WELCOME_REQ][${traceId}] seat of ${who} in group=${groupId} unreadable - the ask is put to a member, and the gate judges the Add: ${String(e)}`
       );
       return null;
+    }
+  }
+
+  /**
+   * Whether the D1 self-join door is open, as this server decides it ({@link
+   * FURTHER_DEVICE_SELF_JOIN_OPEN}). A self-join claim binds only while it is: switching the door off
+   * gives every claimed seat back to members at once.
+   */
+  isFurtherDeviceSelfJoinOpen(): boolean {
+    return this.furtherDeviceSelfJoinOpen;
+  }
+
+  /**
+   * Claims the self-join door on the device's `pending` seat ({@link
+   * DeviceGroupMembership.selfJoinClaimedAt}), under the seat lock the commit gate holds while it
+   * judges an Add, so the two are ordered: either the claim lands first and the Add is refused, or the
+   * Add lands first and the claim is refused here.
+   *
+   * @returns whether the device may be told to join by itself: the claim was written, or the seat is
+   * `active` (the gate refuses a member's Add of it already). `false` for a seat an Add admitted, a
+   * kicked seat (a member owes it an Add) and a device with no seat (nothing to claim): the Add stays
+   * their one door.
+   */
+  private async claimSelfJoin(
+    groupId: string,
+    requesterUserId: string,
+    requesterDeviceId: string,
+    traceId: string
+  ): Promise<boolean> {
+    const userId = canonicalUserId(requesterUserId);
+    return withSeatLock(this.groupRepo.manager, groupId, async (m) => {
+      const repo = m.getRepository(DeviceGroupMembership);
+      const seat = await repo.findOne({
+        where: { userId, deviceId: requesterDeviceId, groupId },
+      });
+      const who = `group=${groupId} device=${cutDeviceId(requesterDeviceId)}`;
+      if (seat?.status === 'active') return true;
+      const refusal = !seat
+        ? 'it holds no seat to claim'
+        : seat.kickedAt
+          ? 'its seat was kicked, a member owes it an Add'
+          : seat.admittedAtEpoch !== null
+            ? 'an Add admitted the seat already, its Welcome is the door'
+            : null;
+      if (refusal) {
+        this.logger.log(`[WELCOME_REQ][${traceId}] self-join not offered ${who} - ${refusal}`);
+        return false;
+      }
+      await repo.update(
+        { userId, deviceId: requesterDeviceId, groupId, status: 'pending' as const },
+        { selfJoinClaimedAt: new Date() }
+      );
+      this.logger.log(`[WELCOME_REQ][${traceId}] self-join claimed ${who}`);
+      return true;
+    });
+  }
+
+  /**
+   * Gives back the device's self-join claim, if it holds one. NOT best effort: a claim that cannot be
+   * released fails the ask, which the device puts again, rather than relaying an ask whose Add the
+   * gate would refuse.
+   */
+  private async releaseSelfJoin(
+    groupId: string,
+    requesterUserId: string,
+    requesterDeviceId: string,
+    traceId: string
+  ): Promise<void> {
+    const released = await this.deviceGroupRepo.update(
+      {
+        userId: canonicalUserId(requesterUserId),
+        deviceId: requesterDeviceId,
+        groupId,
+        selfJoinClaimedAt: Not(IsNull()),
+      },
+      { selfJoinClaimedAt: null }
+    );
+    if (released?.affected) {
+      this.logger.log(
+        `[WELCOME_REQ][${traceId}] self-join claim released group=${groupId} device=${cutDeviceId(requesterDeviceId)}`
+      );
     }
   }
 

@@ -15,6 +15,11 @@ vi.mock('$lib/utils/users/displayName', async (importOriginal) => ({
 
 import { createMlsServiceStub } from '$lib/mls-client/test/fixtures/mlsServiceStub';
 import { decodeAppMessage } from '$lib/proto/codec';
+import { canari } from '$lib/proto/canari.js';
+import { authorDescriptor } from '$lib/crypto/messageAuthorship';
+import { keySource, newTestAuthor } from '$lib/crypto/messageAuthorship.testKit';
+import { webCryptoEngine } from '$lib/crypto/graineV2.testEngine';
+import { vetRestoredMessage } from './restoredAuthorship';
 import { DeliveryUnreachableError, GroupDeletedError } from '$lib/mls-client/mlsDeliveryApi';
 import { FrameNotHandedError } from '$lib/mls-client/frameFromAnyTab';
 import type { StoredMessage } from '$lib/db';
@@ -208,6 +213,120 @@ const PICTURE = {
   mediaId: 'media-1',
   ref: { key: 'a'.repeat(64), iv: 'b'.repeat(24), mimeType: 'image/jpeg', size: 1024 },
 };
+
+describe("the acting device's own row carries the frame's proof", () => {
+  /** A send that signs the bytes it is handed, as mls-core does at encrypt. */
+  async function signedSend() {
+    const alice = await newTestAuthor(`${ALICE}:dev-a`);
+    const mlsService = createMlsServiceStub();
+    vi.mocked(mlsService.sendMessage).mockImplementation(async (groupId, bytes) => {
+      const signature = await webCryptoEngine.signWithSessionKey(
+        alice.secret,
+        await authorDescriptor(groupId, alice.identity, bytes as Uint8Array)
+      );
+      const authorProof = canari.AuthorProof.encode(
+        canari.AuthorProof.create({ version: 1, author: alice.identity, signature })
+      ).finish();
+      return { sealed: new Uint8Array(), authorProof, receivedAt: AT };
+    });
+    // This device, and its leaf's key as the tree holds it.
+    Object.assign(mlsService, keySource({ tree: [alice] }));
+    vi.mocked(mlsService.getUserId).mockReturnValue(ALICE);
+    vi.mocked(mlsService.getDeviceId).mockReturnValue('dev-a');
+    vi.mocked(mlsService.getGroupMemberIdentities).mockResolvedValue([alice.identity]);
+    return { alice, mlsService };
+  }
+
+  it('so a device restoring it from this one verifies it instead of marking it', async () => {
+    const { alice, mlsService } = await signedSend();
+    const addMessageToChat = vi.fn<NoticeWriter>(async () => {});
+
+    await sendVisibleNotice(
+      mlsService,
+      GROUP,
+      'memberAdded',
+      { newUsers: ['bob'] },
+      { contactName: GROUP, actor: ALICE, addMessageToChat }
+    );
+
+    const [, content, , options] = addMessageToChat.mock.calls[0];
+    expect(options?.authorship).toBeDefined();
+    const verdict = await vetRestoredMessage(
+      keySource({ tree: [alice] }),
+      GROUP,
+      {
+        id: options!.messageId!,
+        senderId: 'system',
+        content,
+        timestamp: AT,
+        authorship: options!.authorship,
+      },
+      'bob',
+      () => {}
+    );
+    expect(verdict.kind).toBe('verified');
+  });
+
+  it.each([
+    ['does not decode', () => new Uint8Array([255, 255, 255])],
+    ['does not verify under this key', undefined],
+  ])('is not kept when it %s - the notice is still written', async (_, bytes) => {
+    const { mlsService } = await signedSend();
+    if (bytes) {
+      vi.mocked(mlsService.sendMessage).mockResolvedValue({
+        sealed: new Uint8Array(),
+        authorProof: bytes(),
+        receivedAt: AT,
+      });
+    } else {
+      Object.assign(mlsService, keySource({ tree: [await newTestAuthor(`${ALICE}:dev-a`)] }));
+    }
+    await expectNoProofKept(mlsService);
+  });
+
+  it('is not kept when it names another user than the actor', async () => {
+    const { mlsService } = await signedSend();
+    await expectNoProofKept(mlsService, 'carol');
+  });
+
+  /** The row is written, without authorship, and the drop is said at error. */
+  async function expectNoProofKept(
+    mlsService: ReturnType<typeof createMlsServiceStub>,
+    actor = ALICE
+  ) {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const addMessageToChat = vi.fn<NoticeWriter>(async () => {});
+    await sendVisibleNotice(
+      mlsService,
+      GROUP,
+      'memberAdded',
+      { newUsers: ['bob'] },
+      { contactName: GROUP, actor, addMessageToChat }
+    );
+    expect(addMessageToChat).toHaveBeenCalledTimes(1);
+    expect(addMessageToChat.mock.calls[0][3]?.authorship).toBeUndefined();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('is not kept'));
+    vi.restoreAllMocks();
+  }
+
+  it('is written without one, and says so, when the send answered none', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const addMessageToChat = vi.fn<NoticeWriter>(async () => {});
+
+    await sendVisibleNotice(
+      createMlsServiceStub(),
+      GROUP,
+      'memberAdded',
+      { newUsers: ['bob'] },
+      { contactName: GROUP, actor: ALICE, addMessageToChat }
+    );
+
+    expect(addMessageToChat.mock.calls[0][3]?.authorship).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no usable author proof'));
+    warn.mockRestore();
+  });
+});
 
 describe('the other notices the acting device used to miss', () => {
   it('a rename', async () => {

@@ -373,9 +373,18 @@ export class InvitationsController {
     // 2. Find all pending memberships in those groups.
     // Uses In() to generate a single WHERE groupId IN (...) AND status = 'pending' predicate
     // instead of N OR clauses (one per group), which is far more efficient in PostgreSQL.
-    const pending = await this.deviceGroupRepo.find({
+    const allPending = await this.deviceGroupRepo.find({
       where: { groupId: In(conversationIds), status: 'pending' as const },
     });
+    // A SEAT ITS DEVICE IS JOINING BY ITSELF IS NO INVITATION (`selfJoinClaimedAt`): one door. Only
+    // while that door is open: switched off, every claimed seat is a member's to Add again.
+    const selfJoinOpen = this.messagingService.isFurtherDeviceSelfJoinOpen();
+    const pending = allPending.filter((p) => !selfJoinOpen || !p.selfJoinClaimedAt || p.kickedAt);
+    if (pending.length < allPending.length) {
+      this.logger.log(
+        `[PENDING][${traceId}] Left out ${allPending.length - pending.length} seat(s) joining by their own commit`
+      );
+    }
 
     if (pending.length === 0) {
       this.logger.log(`[PENDING][${traceId}] DONE groups=${myGroupIds.length} invitations=0`);

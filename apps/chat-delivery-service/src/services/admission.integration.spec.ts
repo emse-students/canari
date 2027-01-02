@@ -142,7 +142,10 @@ maybe('a link join waits for a member admission (PostgreSQL)', () => {
       ds.getRepository(RevokedDevice),
       ds.getRepository(QueuedMessage),
       redis as unknown as Redis,
-      { notifyWelcomeRequest: async () => undefined } as unknown as MessagingService
+      {
+        notifyWelcomeRequest: async () => undefined,
+        isFurtherDeviceSelfJoinOpen: () => false,
+      } as unknown as MessagingService
     );
   const awaiting = async (who: { userId: string }): Promise<boolean | null> => {
     const rows: { awaitingAdmission: boolean }[] = await q(

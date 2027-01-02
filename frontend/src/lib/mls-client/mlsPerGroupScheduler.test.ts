@@ -30,6 +30,28 @@ describe('the drain summary line', () => {
     expect(drainCompleteLine(148, 9927.4)).toBe('[QUEUE] Drain complete: 148 frame(s) in 9927 ms');
   });
 
+  it('says where the time went only for a drain that ran partly hidden', () => {
+    const spent = {
+      lockMs: 1,
+      handlerMs: 20_000,
+      yieldMs: 3,
+      closeMs: 40_000.4,
+      sealMs: 0,
+      storeMs: 0,
+    };
+    expect(drainCompleteLine(2, 60_004, { hiddenMs: 0, ...spent })).toBe(
+      '[QUEUE] Drain complete: 2 frame(s) in 60004 ms'
+    );
+    expect(drainCompleteLine(2, 60_004, { hiddenMs: 59_000, ...spent })).toBe(
+      '[QUEUE] Drain complete: 2 frame(s) in 60004 ms (hidden 59000 ms; waiting for the lock 1 ms, handling frames 20000 ms, yielding 3 ms, closing 40000 ms)'
+    );
+    expect(
+      drainCompleteLine(2, 60_004, { hiddenMs: 1, ...spent, sealMs: 7, storeMs: 9 })
+    ).toContain(
+      'closing 40000 ms; checkpoints meanwhile: export and seal 7 ms, IndexedDB transaction 9 ms)'
+    );
+  });
+
   it('is written ONCE per drain, at INFO, counting every frame handed to the handler', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -852,6 +874,54 @@ describe('MlsPerGroupScheduler', () => {
       answer.open();
       await commit.done;
       expect(order).toEqual(['stage group-a', 'frame group-b', 'merge group-a']);
+    });
+
+    it('a frame that gives its loan back never delays the merge, however long it then takes (DEV-6)', async () => {
+      const scheduler = new MlsPerGroupScheduler('web');
+      const order: string[] = [];
+      const answer = gate();
+      const commit = commitOf(scheduler, 'group-a', order, answer.promise);
+      await commit.lent;
+
+      const frameMayEnd = gate();
+      scheduler.enqueue(msg('group-b', 'b'));
+      const drained = scheduler.drain(async () => {
+        scheduler.returnBorrowedMlsLock('a history_bundle');
+        order.push('bundle applying');
+        await frameMayEnd.promise;
+        order.push('bundle applied');
+      });
+      await flushMacrotask();
+
+      answer.open();
+      await commit.done;
+      // The commit merged while the bundle is still being applied.
+      expect(order).toEqual(['stage group-a', 'bundle applying', 'merge group-a']);
+
+      frameMayEnd.open();
+      await drained;
+      expect(order.at(-1)).toBe('bundle applied');
+    });
+
+    it('giving back when the frame holds the mutex itself changes nothing', async () => {
+      const scheduler = new MlsPerGroupScheduler('web');
+      const order: string[] = [];
+      const frameMayEnd = gate();
+      scheduler.enqueue(msg('group-b', 'b'));
+      const drained = scheduler.drain(async () => {
+        scheduler.returnBorrowedMlsLock('a history_bundle');
+        await frameMayEnd.promise;
+        order.push('frame end');
+      });
+      await flushMacrotask();
+      const other = scheduler.runUnderMlsLock(async () => {
+        order.push('other holder');
+      });
+      await flushMacrotask();
+      expect(order).toEqual([]);
+      frameMayEnd.open();
+      await Promise.all([drained, other]);
+      expect(order).toEqual(['frame end', 'other holder']);
     });
 
     it('takes the mutex back only once the frame being applied under the loan has finished', async () => {

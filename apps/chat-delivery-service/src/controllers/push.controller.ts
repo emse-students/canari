@@ -229,6 +229,17 @@ export const KEY_GROUP_PUSH_LIMIT_PER_MINUTE = 64;
  */
 export const WAKE_FETCH_LIMIT_PER_MINUTE = 600;
 
+/**
+ * Admission-refusal reports one USER may make per minute on `mls/push/admission-refused`.
+ *
+ * A stranded newcomer wakes a phone once per group it waits in, and the phone reports each group it
+ * refuses: 42 in the measured sitting, within minutes. The module default of 10 answered `429` to
+ * most of them, and a lost report is not retried, so no current device was woken for those groups.
+ * The figure matches the key-group routes' (a phone's groups, at most 64) and is a bound on abuse,
+ * not the dedup: the server wakes once per group, requester and epoch whatever arrives.
+ */
+export const ADMISSION_REFUSED_LIMIT_PER_MINUTE = 64;
+
 /** A queued row's id (`QueuedMessage.id`) and an envelope's (`PushEnvelope.id`) are uuids: anything else is refused before Postgres sees it. */
 const QUEUED_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -588,7 +599,7 @@ export class PushController {
    * failed release reports nothing. The other waker is `release-add-lock` itself, for a build that
    * does not report (it takes the marker the 409 recorded); the claim dedups the two. A wake that reached nobody
    * releases its claim, so a later report at the same epoch may wake again; that is bounded by the
-   * route's throttler.
+   * route's throttler ({@link ADMISSION_REFUSED_LIMIT_PER_MINUTE}).
    *
    * `refusal` is an ALLOWLIST (anything else is a 400: a client cannot name the line it likes), and
    * the caller must be an admitted member of the group. Not awaited, never rejecting: the phone
@@ -597,6 +608,7 @@ export class PushController {
    * Auth: PushSecret (no JWT).
    */
   @UseGuards(PushSecretGuard, PushSecretThrottlerGuard)
+  @Throttle({ default: { limit: ADMISSION_REFUSED_LIMIT_PER_MINUTE, ttl: 60_000 } })
   @Post('mls/push/admission-refused')
   async reportAdmissionRefusedPush(
     @Headers('authorization') authHeader: string,

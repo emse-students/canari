@@ -4,8 +4,8 @@
  *
  * `70-brand.yaml` holds the ONLY copy of the login CSS. The terms stage and the first-sign-in
  * stage draw their checkboxes from it: without these rules a box hugs the left edge while its label
- * centres in a narrower column and the helper text falls under the box (2026-11-22). Nothing runs a
- * browser in CI, so this pins the three rules by their text, whitespace-insensitive. A rule edited
+ * centres in a narrower column and the helper text falls under the box (2026-11-22). The MiConnect job reads
+ * the drawn pages (tools/miconnect-layout); this pins the rules by their text without Docker, whitespace-insensitive. A rule edited
  * on purpose is edited here too.
  *
  * Run by `make test-ci-scripts`; needs no Docker.
@@ -31,6 +31,22 @@ const RULES = [
   [
     'the description under the title is centred like the title',
     /\.pf-c-login__main-header, \.pf-c-login__main-header-desc, \.pf-c-login__main-header-desc p \{ text-align: center !important;/,
+  ],
+  [
+    'the sign-in sentence is centred',
+    /:host\(ak-stage-identification\) \.pf-c-form > p \{ text-align: center;/,
+  ],
+  [
+    'a field label sits on its field',
+    /\.pf-c-form__label \{ display: block; text-align: left !important;/,
+  ],
+  [
+    'the language selector is in the corner',
+    /ak-locale-select \{ grid-area: auto !important; top: 1rem; left: 1rem;/,
+  ],
+  [
+    'the admin says a hand edit is overwritten',
+    /:host\(ak-sidebar\)::after \{ content: "[^"]*écrasée à la prochaine version stable\.";/,
   ],
 ];
 

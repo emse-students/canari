@@ -18,6 +18,7 @@ vi.mock('$lib/utils/hex', async (importOriginal) => ({
 
 import { MlsStateWriteRefusedError } from '$lib/utils/hex';
 import { WebMlsService } from './WebMlsService';
+import { checkpointPhasesSoFar } from '$lib/mls-client/checkpointPhases';
 
 function changeDeviceKeyImpl(key: string): Promise<void> {
   const ctx = { userId: 'u1', saveState: vi.fn().mockResolvedValue(new Uint8Array([7])) };
@@ -107,6 +108,24 @@ describe('WebMlsService.writeCheckpoint', () => {
       warn.mockRestore();
     }
   );
+
+  it('books its two awaits apart for the drain line, and logs nothing of its own', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const before = checkpointPhasesSoFar();
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    saveMlsState.mockImplementationOnce(async () => {
+      now += 30;
+      return 'written';
+    });
+    await writeCheckpoint();
+    const after = checkpointPhasesSoFar();
+    expect(after.storeMs - before.storeMs).toBe(30);
+    expect(after.sealMs - before.sealMs).toBe(0);
+    expect(info).not.toHaveBeenCalled();
+    clock.mockRestore();
+    info.mockRestore();
+  });
 
   it('hands the latch to the write, read at its put after this capture and its seal', async () => {
     saveMlsState.mockResolvedValueOnce('written');

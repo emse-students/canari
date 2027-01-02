@@ -1178,8 +1178,7 @@ Add), the conversation base is served without the asking device's seat (a join r
 `seat_unreadable`), and a `selfJoinIfNobody` ask is stored and woken as any other
 ([the gate](protocols/mls-availability-no-holder.md#the-gate-d1-waits-for-d2-and-d3-on-every-member-client)).
 **Removal condition, two parts, in order:** (1) the self-join and a member's Add of the same device
-made exclusive on the server - today a `pending` row withdrawn from Redis is still served by
-`getPendingInvitations` ([backlog](backlog.d/mls-joins-welcomes-and-the-add-lock.md#p2---before-d1-opens-a-further-devices-self-join-and-a-members-add-of-it-are-not-exclusive-on-the-server));
+made exclusive on the server (built: `selfJoinClaimedAt`, [the gate](protocols/mls-availability-no-holder.md#the-gate-d1-waits-for-d2-and-d3-on-every-member-client));
 (2) a CLIENT FLOOR - `minClientVersion` at least the first release carrying D2/D3 (`1.6.7` at the
 earliest; read it from `gh release list` and the merge commit). Then the constant flips to `true` in its own one-line pull request, and once a later floor is
 reached the constant and its two reads go.

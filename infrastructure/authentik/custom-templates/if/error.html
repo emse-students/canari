@@ -1,0 +1,40 @@
+{% extends 'login/base_full.html' %}
+
+{% comment %}
+authentik's own if/error.html (the server-rendered 400, 403, 404 and 500 pages) with ONE change: its
+titles are hard-coded in English in authentik's views and its fr_FR catalog has no entry for them, so a
+French page showed an English heading. Everything
+else is upstream's, and test-blueprints.sh fails when upstream's file changes (UPSTREAM_ERROR_SHA256),
+so this copy is refreshed, never left behind. Deployed by hand: the release does not copy it
+(docs/wiki/infrastructure/authentik-blueprints.md).
+{% endcomment %}
+
+{% load static %}
+{% load i18n %}
+
+{% block title %}
+{{ brand.branding_title }}
+{% endblock %}
+
+{% block card_title %}
+{% get_current_language as LANGUAGE %}
+{% if LANGUAGE|slice:":2" != "fr" %}{% trans title %}
+{% elif title == "Not Found" %}Page introuvable
+{% elif title == "Bad Request" %}Requête invalide
+{% elif title == "Forbidden" %}Accès interdit
+{% elif title == "Server Error" %}Erreur du serveur
+{% else %}{% trans title %}
+{% endif %}
+{% endblock %}
+
+{% block card %}
+<div class="pf-c-form">
+    <p>{% trans message %}</p>
+
+    <div class="pf-c-form__group">
+        <a id="ak-back-home" href="{% url 'authentik_core:root-redirect' %}" class="pf-c-button pf-m-primary pf-m-block">
+            {% trans 'Go home' %}
+        </a>
+    </div>
+</div>
+{% endblock %}

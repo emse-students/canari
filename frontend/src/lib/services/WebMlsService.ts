@@ -5,6 +5,7 @@ import {
   type ConversationKindReading,
   type ConversationKindSpec,
 } from '$lib/mls-client/conversationKind';
+import { noteCheckpointPhases } from '$lib/mls-client/checkpointPhases';
 import type { MlsPageWorkers } from '$lib/mls-client/mlsInlineWorkers';
 import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
@@ -1214,6 +1215,9 @@ export class WebMlsService extends BaseMlsService {
     latch: MlsStateWriteLatch,
     ledgers?: StateLedgerChanges
   ): Promise<void> {
+    // A checkpoint a hidden tab ran took 27-116 s (owner web log 1.8.3): its two awaits are booked
+    // apart, and a partly hidden drain's line says them (`checkpointPhases.ts`). No line of its own.
+    const startedAt = performance.now();
     let sealed: Uint8Array;
     try {
       // IN THIS TURN, BEFORE THE EXPORT: `saveState` captures synchronously below, so the ledgers
@@ -1223,9 +1227,11 @@ export class WebMlsService extends BaseMlsService {
     } catch (e) {
       throw new MlsCheckpointNotWrittenError('export', e);
     }
+    const sealedAt = performance.now();
     let outcome: Awaited<ReturnType<typeof saveMlsState>>;
     try {
       outcome = await saveMlsState(this.userId, sealed, latch);
+      noteCheckpointPhases(sealedAt - startedAt, performance.now() - sealedAt);
     } catch (e) {
       // The transaction failed, so nothing was stored: an accusation, not a retry's footnote.
       console.error('[MLS] the MLS checkpoint transaction failed - nothing was stored:', e);

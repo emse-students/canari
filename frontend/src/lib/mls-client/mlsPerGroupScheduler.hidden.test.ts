@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { noteCheckpointPhases } from './checkpointPhases';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MlsPerGroupScheduler } from '$lib/mls-client/mlsPerGroupScheduler';
 import type { MlsQueuedMessage } from '$lib/mls-client/mlsPerGroupScheduler';
@@ -71,5 +72,25 @@ describe('a phase that spent its time hidden is not stuck', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(stuck()).toHaveLength(1);
     expect(stuck()[0]).toContain('60s on screen (+30s hidden)');
+  });
+
+  it('books a hidden drain per await, so a log names the one that was slow', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    setVisibility('hidden');
+    const scheduler = new MlsPerGroupScheduler('web');
+    scheduler.enqueue(msg('group-a'));
+    let finish = () => {};
+    // A checkpoint before the drain is not the drain's.
+    noteCheckpointPhases(1_000, 1_000);
+    const drained = scheduler.drain(() => new Promise<void>((r) => (finish = r)), {
+      onDrainEnd: async () => noteCheckpointPhases(11, 22),
+    });
+    await vi.advanceTimersByTimeAsync(40_000);
+    finish();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await drained;
+    const line = info.mock.calls.map(String).find((l) => l.includes('Drain complete'));
+    expect(line).toMatch(/hidden 40000 ms; .*handling frames 40000 ms/);
+    expect(line).toContain('export and seal 11 ms, IndexedDB transaction 22 ms');
   });
 });
