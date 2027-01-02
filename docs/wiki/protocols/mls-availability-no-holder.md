@@ -549,8 +549,14 @@ device), and D2 announces both entries the same way.
    door on the device's `pending` seat, under the seat lock the commit gate judges an Add under
    (`claimSelfJoin`). A claimed seat is left out of `GET mls/invitations/pending`, and an Add of it
    is refused `admit_redundant` (`self_joining`, said at warn with the claim's age). The door is
-   offered only when it can be held: a seat an Add already admitted, a KICKED seat (a member owes it
-   an Add) and a device with no seat are not told to join by themselves. **Why a claim cannot
+   offered only when it can be held: a seat an Add already admitted, a KICKED seat and a device with
+   no seat keep the Add, and **only an answer backed by a claim says `selfJoin: true`** (the stored
+   path says `false`). The availability trade: a kicked seat now waits for a member's device even in a
+   quiet conversation, because a member owes it an Add and a self-join would be a second door.
+   **Known race, not closed:** an overlapping ask of the same device releases the claim of the join it
+   has in flight. The strict epoch gate accepts only one of two commits built on one epoch; an Add
+   built after that join and before its report is not refused, and replaces the leaf the device just
+   wrote, as before the claim existed. **Why a claim cannot
    strand a device:** EVERY ask of the device releases it before anything is relayed (an ask says
    the previous attempt is over), and only the one-door answer claims it again; and the claim binds
    only while the switch is on, so switching it off gives every seat back to members at once. It

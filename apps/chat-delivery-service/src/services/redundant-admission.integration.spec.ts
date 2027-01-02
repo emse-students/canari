@@ -67,11 +67,20 @@ maybe('the commit gate refuses an Add whose answer the seat already holds (Postg
   let service: MessagingService;
   const q = (sql: string, params: unknown[] = []) => ds.query(sql, params);
 
-  /** Only what the commit gate, a Welcome store and an activation use. */
+  /** A pipeline or transaction of the stored-ask path: every command chains, `exec` resolves. */
+  const queuedCommands = () => {
+    const chain: Record<string, unknown> = { exec: async () => [] };
+    for (const op of ['sadd', 'expire', 'lrem', 'rpush', 'srem']) chain[op] = () => chain;
+    return chain;
+  };
+
+  /** Only what the commit gate, a Welcome store, an ask and an activation use. */
   const redis = {
     smembers: async () => [],
     sadd: async () => 0,
     del: async () => 0,
+    pipeline: () => queuedCommands(),
+    multi: () => queuedCommands(),
     srem: jest.fn(async (..._args: string[]) => 0),
     smismember: async (_key: string, ...members: string[]) => members.map(() => 0),
     set: async () => 'OK',
@@ -446,6 +455,44 @@ maybe('the commit gate refuses an Add whose answer the seat already holds (Postg
       present.mockRestore();
 
       await expect(addWeb(LATE, 1)).resolves.toMatchObject({ accepted: true, newEpoch: 2 });
+    });
+
+    /** The web device's D1 ask with no member online, on a base it could join on. */
+    const webAsksWithNobodyOnline = async () => {
+      await ds.getRepository(MlsGroupInfo).save({ groupId: GROUP, groupInfo: 'AAA', baseEpoch: 1 });
+      jest
+        .spyOn(
+          service as unknown as { sendFcmWelcomeRequestPending: () => Promise<void> },
+          'sendFcmWelcomeRequestPending'
+        )
+        .mockResolvedValue(undefined);
+      return service.notifyWelcomeRequest(WEB.userId, {
+        groupId: GROUP,
+        requesterUserId: WEB.userId,
+        requesterDeviceId: WEB.deviceId,
+        selfJoinIfNobody: true,
+      });
+    };
+
+    it('a claimable seat with no member online is told to join by itself', async () => {
+      await expect(webAsksWithNobodyOnline()).resolves.toMatchObject({
+        status: 'no_peer_online',
+        selfJoin: true,
+      });
+    });
+
+    it.each([
+      ['a kicked seat', `"kickedAt" = now()`],
+      ['a seat an Add admitted', `"admittedAtEpoch" = 1`],
+    ])('%s with no member online is NOT told to join by itself', async (_seat, assignment) => {
+      await q(`UPDATE dm_device_group_memberships SET ${assignment} WHERE "deviceId" = $1`, [
+        WEB.deviceId,
+      ]);
+
+      await expect(webAsksWithNobodyOnline()).resolves.toMatchObject({
+        status: 'no_peer_online',
+        selfJoin: false,
+      });
     });
 
     it('a claim, then the door switched off: the member Add is accepted', async () => {

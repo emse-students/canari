@@ -8536,7 +8536,7 @@ export class MessagingService {
       return {
         status: 'no_peer_online',
         ...(facts ? { facts } : {}),
-        selfJoin: this.furtherDeviceSelfJoinOpen,
+        selfJoin: true,
       };
     }
 
@@ -8602,7 +8602,9 @@ export class MessagingService {
     return {
       status: 'no_peer_online',
       ...(facts ? { facts } : {}),
-      selfJoin: this.furtherDeviceSelfJoinOpen,
+      // Only an answer backed by a claim says "join by yourself": this ask is stored and woken, so a
+      // member may Add the device, and a join told here would be a second door.
+      selfJoin: false,
     };
   }
 
