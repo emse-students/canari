@@ -33,22 +33,40 @@ its own project name and domain and runs **PostgreSQL 16 on the volume `database
 
 **Built (2026-12-25):** the compose file takes the project name (`MICONNECT_PROJECT`) and the public domain
 (`AUTHENTIK_URL_DOMAIN`) as parameters whose defaults are production's values, pinned by
-`authentik-compose-params.test.sh` (volume names do not move). **Left:** the test stack on 18 (the 2026-10-31
-procedure, [authentik](../infrastructure/authentik.md#database-and-backup)); the release copying that file and
-refusing a named volume that does not exist yet (a new volume is a data migration, never a deploy), an
-owner-held change to `deploy-stack.sh`; then the `.env` line and its interpolation can go; and moving the
-`2027-01-31` dates of `image-drift-known.txt` WITH a reason if the stacks are not done by then.
-**Date moved 2026-12-27 (2026-12-31 to 2027-01-31):** both rows need lead work on the live test and dev stacks (the
-PostgreSQL 18 procedure, the gate deploy) that no repo change can do, and the stacks were not reached before the
-deadline; the warning stays visible, the row stays an exact-image match.
+`authentik-compose-params.test.sh` (volume names do not move). **Left:** the test stack on 18 (the hand step
+below); the release copying that file and refusing a named volume that does not exist yet (a new volume is a
+data migration, never a deploy), an owner-held change to `deploy-stack.sh`; then the `.env` line and its
+interpolation can go.
+
+**Why the two rows of `image-drift-known.txt` are still there (read 2027-01-02):** no repository change can
+remove them. The release writes one file of the stack (`.env`; the runner cannot write the directory), never
+creates a service that is not running (the `gate`) and never recreates a database (PostgreSQL 16). Both go in
+one hand step on the test stack, by the lead or the owner. **Deadline 2027-01-31**, the day the rows turn
+the daily `drift` job red (set 2026-12-27, not moved since).
+
+1. In the test stack's directory, copy `compose.yml` aside. `pg_dump -Fc` the database to a private folder
+   and read it back with `pg_restore --list`; note the row counts
+   ([the cut-over checks](../infrastructure/authentik.md#database-and-backup)).
+2. `docker compose stop server worker`. Copy the repository's `infrastructure/authentik/compose.yml` and
+   `leave-in-app-browser/` there. In `.env`, set `MICONNECT_PROJECT=miconnect-test`,
+   `AUTHENTIK_URL_DOMAIN` to the test domain and `AUTHENTIK_PUBLISH` to the address the stack answers on
+   today; `docker compose config -q` must pass (it names any required variable missing).
+3. `docker compose up -d --no-deps postgresql` (18, on the new empty volume `database_18`; the volume
+   `database` stays untouched, it is the rollback). Wait for three `pg_isready -h 127.0.0.1` in a row,
+   then `pg_restore --exit-on-error` the dump and compare the counts.
+4. `docker compose up -d --no-deps server`, then `server worker gate`
+   ([the gate's order and checks](../frontend/leaving-in-app-browsers.md#miconnect-in-production---the-hand-step)).
+5. `deploy-stack.sh health --project miconnect-test`, one sign-in, then delete the two rows in a pull request.
+   Rollback: the old `compose.yml` back and `docker compose up -d`, after `docker compose rm -sf gate`.
+
 Mechanism: [authentik](../infrastructure/authentik-release-deploy.md).
 
 ### P3 - The dev and test MiConnect stacks run the in-app-browser gate
 
 The gate ([leaving-in-app-browsers](../frontend/leaving-in-app-browsers.md), owner decision of 2026-11-25) is live
-in production. **Left:** the dev and test stacks' `gate absent` rows of `infrastructure/deploy/image-drift-known.txt`
-(until 2027-01-31) leave when those stacks run the gate; the date moves only with a reason written here. Delete this
-entry when the rows are gone.
+in production. **Left:** the test stack's (dev's sign-in) `gate absent` row of
+`infrastructure/deploy/image-drift-known.txt` leaves with the hand step above, which puts the gate in. Delete this
+entry when the row is gone.
 
 ### P3 - MiConnect's unused Docker service connection (BUILT 2026-12-28, one reading owed)
 

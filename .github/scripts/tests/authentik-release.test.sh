@@ -42,15 +42,35 @@ P=ghcr.io/goauthentik/server:2026.8.5
 O=ghcr.io/goauthentik/server:2026.8.0
 
 echo "the pin is read from the repository's compose file, and must be one literal image:"
-eq "the repository pins one literal authentik image" "$(ak_pin_image infrastructure/authentik/compose.yml | grep -cE '^ghcr\.io/goauthentik/server:[0-9]+(\.[0-9]+)+$')" 1
+eq "the repository pins one literal authentik image, by version and digest" "$(ak_pin_image infrastructure/authentik/compose.yml | grep -cE '^ghcr\.io/goauthentik/server:[0-9]+(\.[0-9]+)+@sha256:[0-9a-f]{64}$')" 1
 # shellcheck disable=SC2016 # a compose file's own `${...}` is the fixture, written literally.
 printf 'services:\n  server:\n    image: ${IMG:-x}:${TAG:-1}\n  worker:\n    image: ${IMG:-x}:${TAG:-1}\n' >"$tmp/interp.yml"
 if ak_pin_image "$tmp/interp.yml" >/dev/null 2>&1; then fail "an interpolated pin is accepted"; else pass "an interpolated pin is refused (Dependabot cannot read it)"; fi
 printf 'services:\n  server:\n    image: a:1\n  worker:\n    image: a:2\n' >"$tmp/split.yml"
 if ak_pin_image "$tmp/split.yml" >/dev/null 2>&1; then fail "server and worker on different pins are accepted"; else pass "server and worker on different pins are refused"; fi
-printf 'services:\n  server:\n    image: g/s:2026.8.5@sha256:ab\n  worker:\n    image: g/s:2026.8.5@sha256:ab\n' >"$tmp/digest.yml"
-if ak_pin_image "$tmp/digest.yml" >/dev/null 2>&1; then fail "a digest pin is accepted"; else pass "a digest pin is refused (the host's compose builds the reference from the tag alone)"; fi
-eq "a tag is read through a registry port and a digest" "$(ak_tag_of 'reg:5000/a/b:2026.8.5@sha256:ab')" 2026.8.5
+da="sha256:$(printf '%064d' 1)"
+db="sha256:$(printf '%064d' 2)"
+# pin_of <reference> - ak_pin_image on a compose file naming it for both services.
+pin_of() {
+  printf 'services:\n  server:\n    image: %s\n  worker:\n    image: %s\n' "$1" "$1" >"$tmp/digest.yml"
+  ak_pin_image "$tmp/digest.yml" 2>/dev/null
+}
+eq "a version with its digest is a pin" "$(pin_of "g/s:2026.8.5@$da")" "g/s:2026.8.5@$da"
+for bad in "g/s@$da" "g/s:2026.8.5@sha256:ab" "reg:5000/g/s@$da"; do
+  if pin_of "$bad" >/dev/null; then fail "$bad is accepted as a pin"; else pass "a pin without a version, or with no whole digest, is refused ($bad)"; fi
+done
+eq "what follows the ':' is read through a registry port, digest included" "$(ak_tag_of "reg:5000/a/b:2026.8.5@$da")" "2026.8.5@$da"
+eq "a digest alone is no tag" "$(ak_tag_of "reg:5000/a/b@$da")" ""
+if ak_is_version "2026.8.5@$da" && ! ak_is_version "latest@$da"; then pass "a digest is not part of the version"; else fail "the version is not read apart from the digest"; fi
+if ak_version_gt "2026.8.6@$da" "2026.8.5@$db" && ! ak_version_gt "2026.8.5@$da" "2026.8.5@$db"; then pass "versions are ordered, never digests"; else fail "a digest changes the order"; fi
+D="$P@$da"
+eq "running the version without the digest: upgrade, so the digest is what runs" "$(ak_decide "$D" "$P" "$P" 2026.8.5)" upgrade
+eq "another digest of the same version: upgrade, never a downgrade" "$(ak_decide "$D" "$P@$db" "$P@$db" "2026.8.5@$db")" upgrade
+eq "on the pinned digest, .env agreeing: nothing" "$(ak_decide "$D" "$D" "$D" "2026.8.5@$da")" noop
+eq "on the pinned digest, .env naming the version alone: the line is recorded" "$(ak_decide "$D" "$D" "$D" 2026.8.5)" record
+eq "a newer version with its digest, kept under --newer keep with the digest it runs" "$(ak_decide "$O@$da" "$D" "$D" "2026.8.5@$da" keep)" "keep-newer:2026.8.5@$da"
+eq "the rehearsal compares versions: a digest the test stack alone carries changes nothing" "$(ak_rehearsal_verdict 2026.8.5 "2026.8.5@$da" "2026.8.5@$da")" ok
+if ak_base_url_crosses "2026.8.5@$da" "2026.11.1@$db"; then pass "the 2026.11 crossing is read through digests"; else fail "a digest hides the 2026.11 crossing"; fi
 eq "an untagged reference has no tag" "$(ak_tag_of 'reg:5000/a/b')" ""
 
 echo "what the release does is decided from what RUNS and what .env says:"
@@ -349,7 +369,7 @@ case "$*" in
       n="$(cat "$S/slow")"; echo $((n - 1)) >"$S/slow"
       echo $(($(cat "$S/migrations") + 1)) >"$S/migrations"
       if [ "$n" = 3 ]; then echo starting; else echo unhealthy; fi
-    elif grep -qx "$(sed 's/.*://' "$S/server")" "$S/broken"; then echo unhealthy
+    elif grep -qx "$(sed 's#.*/[^/:]*:##' "$S/server")" "$S/broken"; then echo unhealthy
     else echo healthy; fi
     ;;
   *RestartCount*)
@@ -399,7 +419,7 @@ case "$*" in
     # compose's own words name the stack's files by their host path
     if [ -f "$S/upfail-once" ]; then rm -f "$S/upfail-once"; echo "error while interpolating $S/dir/compose.yml" >&2; exit 1; fi
     rm -f "$S/stopped"
-    old="$(sed 's/.*://' "$S/server")"
+    old="$(sed 's#.*/[^/:]*:##' "$S/server")"
     echo "ghcr.io/goauthentik/server:$tag" >"$S/server"
     echo "ghcr.io/goauthentik/server:$tag" >"$S/worker"
     # the recreated containers run with the .env's cache lines, unless the host's compose does not
@@ -567,6 +587,14 @@ eq "  but the checks still ran" "$(grep -c 'checks passed' "$tmp/out")" 1
 fake_reset "$pin" "$pin_tag"; echo "$pin_tag" >"$S/broken"
 run_deploy; st=$?
 eq "on the pin but unhealthy: exit 1, not a silent success" "$st" 1
+
+# THE FIRST DEPLOY OF A DIGEST PIN: the stack runs the same version by tag alone.
+bare="${pin%@*}"
+fake_reset "$bare" "$(ak_tag_of "$bare")"
+run_deploy; st=$?
+eq "the pinned version running by tag alone: upgraded onto the digest, exit 0" "$st" 0
+eq "  the .env line carries version and digest" "$(ak_env_tag <"$S/dir/.env")" "$pin_tag"
+eq "  server runs the pinned reference" "$(cat "$S/server")" "$pin"
 
 fake_reset "$pin" 2026.1.0
 run_deploy; st=$?
@@ -1018,7 +1046,7 @@ run_deploy; st=$?
 eq "a version upgrade with a gate drift: both converge" "$st/$(outcome)/$(cat "$S/gate")" 0/upgraded/nginx:1.31.11-alpine
 fake_reset "$O" 2026.8.0; echo nginx:1.31.9-alpine >"$S/gate"; touch "$S/gate-up-fail"
 run_deploy; st=$?
-eq "an upgrade whose gate recreate fails: the version stays upgraded, exit 1" "$st/$(outcome)/$(sed 's/.*://' "$S/server")" 1/upgraded/2026.11.1
+eq "an upgrade whose gate recreate fails: the version stays upgraded, exit 1" "$st/$(outcome)/$(cat "$S/server")" "1/upgraded/$pin"
 echo "the step output the stable reads:"
 fake_reset "$pin" "$pin_tag"
 run_deploy; st=$?

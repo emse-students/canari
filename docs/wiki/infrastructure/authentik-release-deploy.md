@@ -8,7 +8,7 @@ morning, and rolled back. It is not the configuration (that is
 
 | Thing | Path |
 | --- | --- |
-| The pin: a LITERAL `image: ghcr.io/goauthentik/server:<version>` on `server` and `worker` | `infrastructure/authentik/compose.yml` (a differing pair or an interpolated tag is refused; Dependabot reads it; `test-miconnect-blueprints` boots it) |
+| The pin: a LITERAL `image: ghcr.io/goauthentik/server:<version>@sha256:<digest>` on `server` and `worker` | `infrastructure/authentik/compose.yml` (a differing pair or an interpolated tag is refused; Dependabot reads it; `test-miconnect-blueprints` boots it) |
 | The deploy | `infrastructure/authentik/deploy-stack.sh`, decisions in `release-lib.sh` |
 | Its proof | `.github/scripts/tests/authentik-release.test.sh` (pure functions plus the script against a fake `docker` and `curl`) |
 | The daily report | job `drift` of `scheduled.yml`; `infrastructure/deploy/image-drift-report.sh`, `image-drift-known.txt` |
@@ -36,7 +36,12 @@ caller's environment override `.env`.
    written after a backup. Anything older: an upgrade. Both on one version newer than the pin:
    `keep-newer` on production (`--newer keep`), refused on the test stack (`--newer refuse`, default).
    A stack not running, a tag that is not a version, or two containers split around the pin is
-   refused. The pin must be a TAG, never a digest. The no-restart outcomes still run the after-checks.
+   refused. The no-restart outcomes still run the after-checks.
+   **The digest travels in `AUTHENTIK_TAG`** (`ak_tag_of`): the host's compose appends the line to the
+   repository after a `:`, so `<version>@sha256:<digest>` renders the pinned reference and neither that
+   file nor `deploy-stack.sh` had to change. Versions are ordered with the digest left out
+   (`ak_is_version`, `ak_version_gt`, `ak_rehearsal_verdict`); the same version under another digest,
+   or by tag alone, is an UPGRADE (dump, recreate, checks), because what runs differs from the pin.
 2. **Everything that can fail without touching the stack** (this is `deploy-stack.sh preflight`, read
    only): `docker compose config --images` with the new tag names the pin; **a dry run asked with the
    tag each container already runs must leave both `Running`**, else the host's compose file or `.env`

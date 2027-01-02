@@ -1,4 +1,4 @@
-## P3 - Server images: pin the login provider image and clear the dated exceptions by the end of January
+## P3 - Server images: a server-only release and two dev readings are left
 
 target: 1.12.6
 
@@ -6,12 +6,17 @@ target: 1.12.6
 
 Goal (owner, 2026-11-16 and 2026-11-19): a vulnerable base image is replaced without a human noticing it first and without shipping the stores for a server-only change. The weekly scan of the deployed images TRIGGERS the server-only release by itself for a digest bump; anything larger opens an issue ([decisions](../decisions/owner-decisions-of-2026-11-19.md)).
 
-Read 2026-12-29 (re-checked again, nothing buildable remains; the dead self-hosted test-runner leftovers went in the same pass, [cicd](../cicd.md#self-hosted-runners-removed-2026-12-24)): every repository-side half is built and asserted. `image-digest-pins.test.mjs` pins every Dockerfile `FROM`, compose image and CI workflow image by digest (the authentik server line is its only `EXEMPT` row), `dependabot.yml` covers every directory that holds one, and `image-user.test.mjs` has an EMPTY `ROOT_ALLOWED`, so no service image runs as root. Dependabot moves the pins. What is left needs an owner-held file or a host, and nothing else in this entry is a repository-only change.
+Every image is pinned by digest and asserted (`image-digest-pins.test.mjs`, the authentik server line
+included: [how its digest is deployed](../infrastructure/authentik-release-deploy.md#what-one-run-does)),
+`dependabot.yml` covers every directory that holds one, no service image runs as root
+(`image-user.test.mjs`), and the server-only release is built
+([cicd](../cicd.md#server-only-releases-vxyz-servern-2026-12-26-redesigned-2026-12-27); its weekly trigger
+stays off until the repository variable `SERVER_RELEASE_AUTO_TRIGGER` is set). Nothing is left to build.
+The two dated rows of `image-drift-known.txt` are tracked in
+[the identity provider entry](authentik-and-identity-provider-operations.md).
 
-Left:
-
-- **The server-only release is built (2026-12-26)** ([cicd](../cicd.md#server-only-releases-vxyz-servern-2026-12-26-redesigned-2026-12-27)): kind `vX.Y.Z-server.N`, a digest bump and nothing larger (a larger change is a stable), a dispatched branch of cherry-picked pin commits of production's compose file (anything else is a stable), gates run from main with a content check against the dev compose file, and a deploy that recreates only the changed third-party services (no build, no render), the `release.yml` arm and the weekly trigger, off until the repository variable `SERVER_RELEASE_AUTO_TRIGGER` is set. No release-level rollback exists: a failed server release is answered by a corrected one.
-- **The authentik server image is the one unpinned digest**: the release gate (`ak_pin_image` / `ak_decide`) reads `infrastructure/authentik/compose.yml` as one literal orderable version. Teaching it a `tag@digest` line is NOT a repository-only change (read 2026-12-22): the host's own compose file builds the reference from `${AUTHENTIK_IMAGE}:${AUTHENTIK_TAG}` alone, `deploy-stack.sh` writes only the tag into the stack's `.env` and checks `compose config --images` against the pin, and the gate's reader sits in `release-preconditions.sh` (owner-held). It closes in this order: (a) the host's compose line takes a digest (a host action, the school IT department's agreement first), (b) `ak_pin_image`, `ak_tag_of` and the `config --images` check in `deploy-stack.sh` accept `tag@digest`, with `authentik-release.test.sh` flipping its "a digest pin is refused" case, (c) the owner (or the lead on his files) lets the gate call the new reader, (d) the `EXEMPT` row of `image-digest-pins.test.mjs` goes.
+The first pre-release carrying the authentik digest recreates the test stack's `server` and `worker` on the
+same version (dump first, sign-in down about a minute), and the first stable does the same on production.
 
 Check: a merged digest bump on `main`, once a pre-release carries it, produces a server-only release with no store build, and a failing health check rolls back (the deploy's own rolling replacement; `prod-released` moves last).
 
