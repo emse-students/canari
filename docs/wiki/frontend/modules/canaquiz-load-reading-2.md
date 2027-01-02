@@ -75,7 +75,40 @@ Not the close: the host's `next` does close the question before it emits, and de
 request in 58 ms. The other 0.9 s was outside it; every guest heard the frame within 3 ms of the others.
 The tool now prints `nextMs`, the host's own round trip, so the next run separates it.
 
+## The fixed tool on dev (09:41 to 09:44 UTC)
+
+Same quiz and host account, dev 1.12.6-alpha.6, `--steps 50` then, 70 s later, `--steps 100`, one run
+each. Times in ms, p50 / p95 / max.
+
+| Tool | 50 players | 100 players |
+| --- | --- | --- |
+| `connect` (not judged) | 2425 / 6291 / 6344 | 4567 / 15554 / 15554 |
+| Answer | 313 / 338 / 339 | 286 / 3403 / 3445 |
+| `nextMs` | 119 | 118 |
+| Fan-out | 109 / 111 / 111 | 98 / 102 / 104 |
+| State read | 95 / 109 / 136 | 239 / 3568 / 3619 |
+| Failed answers, failed state reads | 0, 0 | 0, 0 |
+| Sockets opened and heard | 50 of 50 | 100 of 100 |
+
+- 50: `no limit hit up to 50 players`
+- 100: `FIRST LIMIT at 100 players: answer p95 3402.7739999999976 ms over 2000 ms; state p95 3567.6082999999926 ms over 2000 ms`
+
+Dev's access log for the same window (`rt`, ms, p50 / p95 / max; no error line):
+
+| Route | 50 players | 100 players |
+| --- | --- | --- |
+| `POST .../answer` | 26 / 78 / 95 | 13 / 50 / 197 |
+| `GET .../state` (connect and reveal) | 16 / 32 / 59 | 14 / 36 / 49 |
+| `POST .../next` | 74 | 58 |
+
+**No server limit at 50 or 100 players.** The tool's limit at 100 is still the way to the server: 66 of the
+100 answers reached nginx in the first second and 34 two or three seconds later, each served in under
+200 ms. Why those 34 were late is not established: a connection not reused is the likely kind, and the
+access log does not see what is in front of it (the edge and the host's proxy). The 250 step was not run,
+since 100 hit a limit.
+
 ## Owed
 
-A run of the fixed tool on dev (`load.mjs --steps 50,100`, then 250): `answers`, `connect`, `nextMs`
-and the sockets opened. No limit of the server has been found up to 100 players.
+A load run from more than one machine or network, so the way in is not the thing measured: 100, then 250
+and 500 (the last needs the per-address join bound lifted). Until then, judge a slow step by the access
+log's `rt`.
