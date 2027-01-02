@@ -17,7 +17,7 @@ const iosMm = readFileSync(
 describe('iOS device volume observer (anti-regression)', () => {
   it('registers the KVO only behind its flag, and removes it only behind the same flag', () => {
     expect(iosMm).toMatch(
-      /if \(g_canariVolumeObserving\) \{\s*return;\s*\}\s*\[\[AVAudioSession sharedInstance\] addObserver:g_canariVolumeHandler/
+      /if \(g_canariVolumeObserving\) \{\s*return;\s*\}\s*CanariActivateVolumeSession\(@"observe"\);\s*\[\[AVAudioSession sharedInstance\] addObserver:g_canariVolumeHandler/
     );
     expect(iosMm).toMatch(
       /if \(!g_canariVolumeObserving \|\| g_canariVolumeHandler == nil\) \{\s*return;\s*\}\s*\[\[AVAudioSession sharedInstance\] removeObserver:/
@@ -44,7 +44,30 @@ describe('iOS device volume observer (anti-regression)', () => {
     expect(load.slice(0, load.indexOf('\n@end'))).toContain('CanariObserveDeviceVolume();');
   });
 
-  it('never activates the audio session itself', () => {
-    expect(iosMm).not.toMatch(/AVAudioSession[^\n]*setActive/);
+  /** The body of one C function of the shell, from its signature to its closing brace. */
+  const body = (signature: string) => {
+    const from = iosMm.indexOf(signature);
+    expect(from).toBeGreaterThan(-1);
+    return iosMm.slice(from, iosMm.indexOf('\n}\n', from));
+  };
+
+  it('activates an AMBIENT session before every read - the value is stale over an inactive one', () => {
+    const push = body('static void CanariPushDeviceVolume');
+    expect(push).toMatch(/if \(!CanariActivateVolumeSession\(why\)\) \{\s*return;\s*\}/);
+    expect(push.indexOf('CanariActivateVolumeSession')).toBeLessThan(push.indexOf('outputVolume'));
+    const activate = body('static BOOL CanariActivateVolumeSession');
+    expect(activate).toContain('setCategory:AVAudioSessionCategoryAmbient');
+    expect(activate).toContain('setActive:YES');
+    // Ambient alone: any other category could silence another app or fight a call's.
+    expect(iosMm.match(/setCategory:\w+/g)).toEqual(['setCategory:AVAudioSessionCategoryAmbient']);
+    expect(iosMm).not.toMatch(/setActive:NO|setMode:/);
+  });
+
+  it('sends nothing, and accuses, when the session cannot be activated', () => {
+    const activate = body('static BOOL CanariActivateVolumeSession');
+    expect(activate.match(/NSLog\(@"\[CanariIOS\] ERROR device volume unreadable/g)).toHaveLength(
+      2
+    );
+    expect(activate.match(/return NO;/g)).toHaveLength(2);
   });
 });

@@ -906,10 +906,37 @@ static void CanariObserveTheme(void) {
 /// event Android's `DeviceVolumeWatch` sends). The page also PULLS at attach, through
 /// `webkit.messageHandlers.canariDeviceVolume.postMessage('pull')`, so the order of shell and page
 /// never matters (a cold start at volume 0 would otherwise wait for a key press).
+///
+/// `outputVolume` IS ONLY WORTH READING OVER AN ACTIVE SESSION OF THIS PROCESS. WKWebView plays in
+/// WebKit's own process with its own audio session, so nothing ever activated this one: on the
+/// iPhone the value stayed 0 at a real volume of 0.25 and the KVO never fired (reading of
+/// 2027-01-02). So every read activates it first, as AMBIENT, which by definition mixes with other
+/// audio: it interrupts nothing, takes no route, and this process plays no sound of its own, so
+/// WebKit's playback and capture categories (a call's included) are not touched. Never deactivated:
+/// iOS does it at suspension, and the next read activates again. A refused activation means the
+/// value is unknown: nothing is sent, never a 0.
+static BOOL CanariActivateVolumeSession(NSString *why) {
+  AVAudioSession *session = [AVAudioSession sharedInstance];
+  NSError *error = nil;
+  if (![session.category isEqualToString:AVAudioSessionCategoryAmbient] &&
+      ![session setCategory:AVAudioSessionCategoryAmbient error:&error]) {
+    NSLog(@"[CanariIOS] ERROR device volume unreadable on %@: ambient category refused: %@", why, CanariErrorReason(error));  // log-safe: a fixed caller label and an OS error reason, no content
+    return NO;
+  }
+  if (![session setActive:YES error:&error]) {
+    NSLog(@"[CanariIOS] ERROR device volume unreadable on %@: audio session not activated: %@", why, CanariErrorReason(error));  // log-safe: a fixed caller label and an OS error reason, no content
+    return NO;
+  }
+  return YES;
+}
+
 static void CanariPushDeviceVolume(NSString *why) {
+  if (!CanariActivateVolumeSession(why)) {
+    return;
+  }
   float volume = [AVAudioSession sharedInstance].outputVolume;
   if (!isfinite(volume) || volume < 0.0f || volume > 1.0f) {
-    NSLog(@"[CanariIOS] device volume unreadable (%f) on %@ - not sent", volume, why);  // log-safe: a float in [0,1] read from the audio session and a fixed caller label, no content
+    NSLog(@"[CanariIOS] ERROR device volume unreadable (%f) on %@ - not sent", volume, why);  // log-safe: a float in [0,1] read from the audio session and a fixed caller label, no content
     return;
   }
   WKWebView *webView = CanariFindWebView();
@@ -956,11 +983,10 @@ static void CanariPushDeviceVolume(NSString *why) {
 static CanariDeviceVolumeHandler *g_canariVolumeHandler = nil;
 static BOOL g_canariVolumeObserving = NO;
 
-/// KVO on `outputVolume` is reliably delivered only while the audio session is active, which WebKit
-/// does for playback; this code NEVER calls `setActive` (it would fight the call category). So the
-/// page re-pulls on a video `play`, and `NSKeyValueObservingOptionInitial` pushes the value once at
-/// registration. A video paused with no playback since launch may show a stale glyph: documented in
-/// video-player.md.
+/// KVO on `outputVolume` is delivered only while this process's audio session is active, so it is
+/// activated BEFORE the observer is added (`CanariActivateVolumeSession`);
+/// `NSKeyValueObservingOptionInitial` then pushes the value once at registration. A refusal is logged
+/// there and the observer is added anyway: the page's next pull activates again.
 static void CanariObserveDeviceVolume(void) {
   WKWebView *webView = CanariFindWebView();
   if (webView == nil) {
@@ -975,6 +1001,7 @@ static void CanariObserveDeviceVolume(void) {
   if (g_canariVolumeObserving) {
     return;
   }
+  CanariActivateVolumeSession(@"observe");
   [[AVAudioSession sharedInstance] addObserver:g_canariVolumeHandler
                                     forKeyPath:@"outputVolume"
                                        options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionInitial

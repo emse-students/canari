@@ -2,7 +2,7 @@
 
 target: 1.12.6
 
-_2027-01-01 (owner): the bench iPhone is plugged back in on 2027-01-02; the iOS volume reading (steps 1 to 3) is taken that day on the current 1.12.6 pre-release ([decision](../decisions/2027-01-01/the-owner-answers-of-2027-01-01.md))._
+_2027-01-01 (owner): the bench iPhone is plugged back in on 2027-01-02; the iOS volume reading is taken that day on the current 1.12.6 pre-release ([decision](../decisions/2027-01-01/the-owner-answers-of-2027-01-01.md)). It was taken and failed (below)._
 
 ### P2 - a CanaReel that never loads (owner, Android, 1.6.8, 2026-11-09): the outcome line is built, the cause is owed one reading
 
@@ -16,8 +16,22 @@ Reading that settles it (also count the `[media]` head lines per `[reel-view]` t
 
 Fixed in #3058 ([video-preparation](../frontend/video-preparation.md#constant-frame-rate-and-the-audio-holes-the-decoder-closes)); shipped in `v1.6.6`. Built: the restore's success now writes one info line (`[video-prep] audio holes restored: ... chunks matched packets one for one ... pre-pass decode N ms`, `describeHolesRestored`), so the in-app log of the phone answers both questions below. Reading: on the Mi 9T prepare a holed-audio clip (the `tools/video-av-sync` source) from the gallery, export the in-app log, expect that line (a `NOT restored` line instead names the decoder's counts) and note the pre-pass milliseconds. Owed: the `tools/video-av-sync` rows through the Mi 9T's own encoder and decoder (the iPhone 12 leg is dropped, 2026-12-24: the bench iPhone is not detected) (the restore rests on one decoded chunk per packet, checked by a `console.error` never observed there) and the pre-pass decode timed on a phone; no row is recorded in device-verification. The CI row on a committed AAC source is built (`committed-aac-96`, step of `Test Frontend (Svelte)`, [README](../../../tools/video-av-sync/README.md)).
 
-### P3 - the video speaker follows the device volume: both producers built, owed the phones' readings
+### P3 - the video speaker follows the device volume: Android built; iOS failed once, fixed, owed the next alpha's reading
 
-Built: Android (`DeviceVolumeWatch`, `canariAudio.pullMediaVolume()`, arithmetic by `DeviceVolumeTest`) and iOS (`AVAudioSession.outputVolume` KVO in `canari_ios.mm`, `CanariObserveDeviceVolume`, answering the page's `canariDeviceVolume` pull message with the same `canari-device-volume` event; the page side by `deviceVolumeBridge.pull.test.ts`), see [video-player](../frontend/modules/video-player.md#the-sound-state). The two native halves are compiled only by the app builds, so the readings are the proof.
+Built: Android (`DeviceVolumeWatch`, arithmetic by `DeviceVolumeTest`) and iOS (`canari_ios.mm`, `CanariObserveDeviceVolume`, KVO and page pull), see [video-player](../frontend/modules/video-player.md#the-sound-state). The native halves are compiled only by the app builds, so the readings are the proof.
 
-Reading, Mi 9T and iPhone 12 (procedure, taken the day the alpha is installed; not a `Reading owed - ` entry): open a video in the feed, press volume down to 0, the speaker glyph shows struck; also start the app at volume 0 and reopen it (struck at once, with no key press); press up, it shows the reader's own answer again, and the stored `canari-video-sound` never changes. On the bench iPhone (prose procedure, target 1.12.4): (1) force-quit the app, set the phone volume to 0 with the side buttons, cold-launch, open a feed video WITHOUT playing it, note the glyph; start playback, the glyph must be struck within a second (the `play` re-pull); (2) raise the volume while the video plays, the glyph returns to the reader's own answer; (3) background the app, change the volume, return, the glyph follows (visibility re-pull). A struck glyph only after the first play is the documented limit of a paused video, not a defect. Also read the in-app log for `listening for the device volume` and `device volume ... sent` lines (a value that never arrives names the cause: the handler missing, or `outputVolume` unreadable before the audio session is active; then activate the session in the shell and re-read).
+**Read on the bench iPhone 12, `1.12.6-alpha.6`, 2027-01-02: FAIL.** Cold launch at volume 0, the glyph struck in all six states; syslog showed one `volume changed` at registration, then only `page pull` lines, always 0.000000 at a real volume of about 0.25, and three hardware presses produced none. The app process's audio session was never active; fixed by activating an ambient one before each read.
+
+Reading on the next alpha, bench iPhone 12, syslog filtered on `[CanariIOS]` (not a `Reading owed - ` entry). Start: force-quit, volume 0, silent switch off, cold launch, open a feed video (CanaReels). Six states, then three controls:
+
+1. volume 0, before any tap: glyph struck. Syslog: `listening for the device volume`, `device volume 0.000000 sent (volume changed)`, `... sent (page pull)`;
+2. volume up 4 presses: glyph NOT struck; one `device volume 0.2xxxxx sent (volume changed)` per press, rising (about 0.06 each);
+3. tap the speaker glyph (sound on): not struck, sound heard;
+4. volume down to 0: struck at the last press, `device volume 0.000000 sent (volume changed)`;
+5. volume up: not struck, sound heard again, the choice of step 3 kept;
+6. home, change the volume, return: the glyph follows. `stopped listening`, then `listening` and the new value. A stale value here (an iOS 18 report on developer forums) fails the step;
+7. play music in another app, open Canari: the music keeps playing;
+8. silent switch ON, unmuted reel: it is still heard;
+9. with the second bench device, a voice call: both sides heard, on the usual output, before and after opening a video.
+
+No line `ERROR device volume unreadable` anywhere. Mi 9T: press volume down to 0 on a feed video, the glyph strikes; up, it returns to the reader's answer; also a cold start at volume 0 (struck at once).

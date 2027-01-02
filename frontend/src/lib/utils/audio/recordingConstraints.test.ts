@@ -69,8 +69,9 @@ describe('voiceNoteCapture', () => {
 
 /**
  * The native side sets no call configuration for a recording: the only `MODE_IN_COMMUNICATION`
- * written by Canari's own code is the ongoing-call service's, and no Objective-C sets an
- * `AVAudioSession` category or mode (WebKit owns both). A recording's configuration is therefore
+ * written by Canari's own code is the ongoing-call service's, and the only `AVAudioSession`
+ * category any Objective-C sets is the APP process's ambient one, for the device volume read
+ * (`iosDeviceVolume.test.ts`); a recording's category and mode are WebKit's. A recording's configuration is therefore
  * decided by its constraints alone, which the tests above pin.
  */
 describe('the native call configuration has one owner', () => {
@@ -98,11 +99,14 @@ describe('the native call configuration has one owner', () => {
     expect(setters).toEqual(['fr/emse/canari/CallForegroundService.kt']);
   });
 
-  it('iOS: no native code sets an AVAudioSession category or mode', () => {
+  it('iOS: the only category set natively is ambient (the volume read), and no mode', () => {
     const root = join(tauri, 'apple/Sources');
-    const setters = walk(root, ['.mm', '.m', '.swift'])
-      .filter((f) => /setCategory|setMode\s*:|\.setMode\(/.test(readFileSync(f, 'utf8')))
-      .map((f) => relative(root, f));
-    expect(setters).toEqual([]);
+    const setters = walk(root, ['.mm', '.m', '.swift']).flatMap((f) => {
+      const found = readFileSync(f, 'utf8').match(
+        /setCategory:\w+|setCategory\(|setMode\s*:|\.setMode\(/g
+      );
+      return (found ?? []).map((call) => `${relative(root, f).replaceAll('\\', '/')} ${call}`);
+    });
+    expect(setters).toEqual(['canari/canari_ios.mm setCategory:AVAudioSessionCategoryAmbient']);
   });
 });
