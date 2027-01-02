@@ -353,6 +353,8 @@ describe('a sign-out during a login in progress', () => {
 
     const login = loginImpl(s.ctx, s.cb);
     await a.initReached.promise;
+    // The instant a phone reading lays the unlock lines against, in the in-app log.
+    expect(logs(s.cb)).toMatch(/\[BOOT\] login-start \d+ ms after the page began/);
     // The handshake started beside the state load, as on a device.
     expect(a.state.socketOpen).toBe(true);
 

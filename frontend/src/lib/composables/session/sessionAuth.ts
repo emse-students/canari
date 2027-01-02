@@ -1623,6 +1623,10 @@ export async function loginImpl(
   }
   const loginId = ++loginSeq;
   ctx.setIsLoginInProgress(true);
+  // `markBoot` above only reaches `window.__canariBootBench`, which a release phone cannot be asked
+  // for: this line puts the same instant in the in-app log, where the `[UNLOCK_FACTS]` and
+  // `[TAP #n]` lines it is read against are. Only the login that owns the flow says it.
+  cb.log(`[BOOT] login-start ${Math.round(performance.now())} ms after the page began`);
   // This login's list draws from the local store before its tree reader is bound: keep what it draws.
   openGroupTreeDraws();
   loginFlowOwner = loginId;
