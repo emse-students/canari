@@ -43,6 +43,15 @@ describe('mintSocketTicket', () => {
     expect(JSON.parse(init.body)).toEqual({ deviceId: 'dev-1' });
   });
 
+  it('says how long the round trip took, and never the ticket', async () => {
+    vi.spyOn(performance, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(1342.6);
+
+    await mintSocketTicket('access-1', 'dev-1', answering(200, { ticket: 'tkt-secret' }));
+
+    expect(logged).toContain('[WS] socket ticket minted in 343 ms');
+    expect(logged.join('\n')).not.toContain('tkt-secret');
+  });
+
   it.each([401, 403, 429, 503])(
     'throws a typed status failure with one error line on HTTP %i',
     async (status) => {

@@ -191,6 +191,16 @@ describe('the refresh credential a native runtime carries itself', () => {
     expect(url).toMatch(/[?&]receipt=1(&|$)/);
   });
 
+  it('states that a signed-in user is held, so an empty cookie jar is not read as a visitor', async () => {
+    usesBodyRefreshTransport.mockReturnValue(false);
+    fetchMock.mockResolvedValue(rotation(true));
+
+    await refresh();
+
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toMatch(/[?&]held=1(&|$)/);
+  });
+
   // THE LOST ANSWER (production, 2026-12-02 and 2026-12-05): iOS freezes the app with the rotation in
   // flight and the connection dies, so the server rotated and the answer never arrived. The client's
   // half of the protocol is to KEEP the credential it sent and present it again: the server answers

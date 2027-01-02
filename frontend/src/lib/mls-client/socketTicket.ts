@@ -101,6 +101,11 @@ export async function withinDeadline<T>(
   ]);
 }
 
+/** Whole milliseconds since `startedAt`, for the mint's log lines only. */
+function elapsedMs(startedAt: number): number {
+  return Math.round(performance.now() - startedAt);
+}
+
 /** The mint round trip every socket shares; `tag` only prefixes the log lines. */
 async function requestTicket(
   accessToken: string,
@@ -109,6 +114,7 @@ async function requestTicket(
   fetchImpl: typeof fetch,
   budgetMs?: number
 ): Promise<string> {
+  const startedAt = performance.now();
   let res: Response;
   try {
     res = await fetchImpl(`${coreUrl()}/api/auth/socket-ticket`, {
@@ -122,7 +128,7 @@ async function requestTicket(
   } catch (e) {
     // A transport failure answers nothing about the account: never a sign-out, only a retry.
     console.error(
-      `[${tag}] socket ticket request failed - no socket is opened, the reconnect retries the mint`,
+      `[${tag}] socket ticket request failed after ${elapsedMs(startedAt)} ms - no socket is opened, the reconnect retries the mint`,
       e instanceof Error ? e.name : typeof e
     );
     throw new SocketTicketMintError('transport', tag);
@@ -143,6 +149,9 @@ async function requestTicket(
     console.error(`[${tag}] socket ticket answer carries no ticket - no socket is opened`);
     throw new SocketTicketMintError('no-ticket', tag);
   }
+  // THE ROUND TRIP, one line per socket open, in the stored app log (a `debug` line is not kept):
+  // it is what says whether the extra request is too slow on a weak link.
+  console.log(`[${tag}] socket ticket minted in ${elapsedMs(startedAt)} ms`);
   return body.ticket;
 }
 

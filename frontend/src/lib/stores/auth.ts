@@ -124,6 +124,15 @@ export const REFRESH_RECEIPT_PARAM = 'receipt';
 /** The declaring value - see {@link REFRESH_RECEIPT_PARAM}. */
 export const REFRESH_RECEIPT_VALUE = '1';
 
+/**
+ * Says the caller held a signed-in user when it asked, so a refusal of an EMPTY cookie jar can be told
+ * from an anonymous first visit, which only the client can know. Its twin is `REFRESH_HELD_PARAM` in
+ * `apps/core-service/src/auth/refresh-transport.ts`.
+ */
+export const REFRESH_HELD_PARAM = 'held';
+/** The value - see {@link REFRESH_HELD_PARAM}. */
+export const REFRESH_HELD_VALUE = '1';
+
 const OIDC_STATE_KEY = 'canari_oidc_state';
 const OIDC_RETURN_KEY = 'canari_oidc_return';
 /**
@@ -1673,15 +1682,18 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // lines with the declaration (`protocol=`), so a replay line says which builds it came from
   // (docs/wiki/sessions.md). The declaration and the behaviour ship in one bundle, which is why it is
   // this code that says it and not a version the server compares.
-  const endpoint =
-    `${coreUrl()}/api/auth/refresh` +
-    `?clientVersion=${encodeURIComponent(getClientAppVersion())}` +
-    `&${REFRESH_RECEIPT_PARAM}=${REFRESH_RECEIPT_VALUE}`;
-  alog(`refresh→ ${endpoint}${why ? ` (${why})` : ''}`);
-  const t0 = Date.now();
   // WHO WAS SIGNED IN WHEN THIS ASKED: a sign-in completing while the request is in flight changes
   // the local identity under it, and the answer is then about the PREVIOUS credential, not a split.
   const localAtStart = currentUserId();
+  // A passing computer loses its cookie with the browser by design, so it states nothing.
+  const held = localAtStart !== null && !isVisitorAccount(localAtStart);
+  const endpoint =
+    `${coreUrl()}/api/auth/refresh` +
+    `?clientVersion=${encodeURIComponent(getClientAppVersion())}` +
+    `&${REFRESH_RECEIPT_PARAM}=${REFRESH_RECEIPT_VALUE}` +
+    (held ? `&${REFRESH_HELD_PARAM}=${REFRESH_HELD_VALUE}` : '');
+  alog(`refresh→ ${endpoint}${why ? ` (${why})` : ''}`);
+  const t0 = Date.now();
   // WHICH SIGN-OUT THIS ASKED AFTER - see `_signOutGeneration`.
   const signOutsAtStart = _signOutGeneration;
   /** Drops an answer (or a send) that a sign-out started since has made moot. */

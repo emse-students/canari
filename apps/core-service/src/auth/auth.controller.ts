@@ -53,6 +53,8 @@ import {
   REFRESH_RECEIPT_PARAM,
   isPreGuardNativeRefresh,
   refreshProtocolOf,
+  REFRESH_HELD_PARAM,
+  REFRESH_HELD_VALUE,
   usesBodyRefreshTransport,
 } from './refresh-transport';
 import { ACCESS_TOKEN_TTL_SECONDS } from './token-lifetimes';
@@ -128,6 +130,8 @@ interface RefreshClaims {
   type: string;
   sid?: string;
   jti?: string;
+  /** When the token was signed, in seconds (set by the signer): the age a refusal reports. */
+  iat?: number;
   /**
    * A passing-computer session (`AuthSession.visitor`), signed from the row at the sign-in and
    * carried unchanged by every rotation. Absent on every other token.
@@ -1082,7 +1086,8 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
     @Query('clientVersion') clientVersion?: string,
-    @Query(REFRESH_RECEIPT_PARAM) receipt?: string
+    @Query(REFRESH_RECEIPT_PARAM) receipt?: string,
+    @Query(REFRESH_HELD_PARAM) held?: string
   ): Promise<RefreshedSession> {
     const refresh_token = this.presentedRefreshToken(req);
     if (!refresh_token) {
@@ -1118,6 +1123,7 @@ export class AuthController {
         `${REFRESH_HEADER}=${headerState} ` +
         `client=${clientVersion?.trim() || 'unstated'} origin=${origin} ` +
         `ua=${req.get('user-agent') ?? 'none'}`;
+      const heldUser = held === REFRESH_HELD_VALUE;
       if (TAURI_WEBVIEW_ORIGINS.includes(origin as (typeof TAURI_WEBVIEW_ORIGINS)[number])) {
         // A native shell reaching here is not an anonymous visitor: the app only asks for a
         // refresh once it believes it has a session, so the cookie was expected to be there.
@@ -1131,6 +1137,14 @@ export class AuthController {
         } else {
           this.logger.warn(`Refresh refused for the NATIVE app: ${detail}`);
         }
+      } else if (heldUser) {
+        // The browser believed it was signed in, so this ends in a sign-out. The causes it cannot
+        // separate: the cookie aged out (idle past the session's 30 days), was cleared by the user, or
+        // was not sent by an engine whose profile still holds it (KILL-2, relaunch after a hard kill).
+        this.logger.warn(
+          `Refresh refused for a client that held a signed-in user: ${detail} ` +
+            `ip=${this.clientInfo(req).ip ?? 'unknown'}`
+        );
       } else {
         // Every anonymous first page load asks once and legitimately has nothing. Debug, or the
         // log becomes a census of visitors and stops being read at all.
@@ -1199,7 +1213,10 @@ export class AuthController {
     // label says whether a line came from an old web tab or an old native build.
     const protocol = refreshProtocolOf(receipt);
     this.assertCanSignAccessToken('refresh');
-    const result = await this.authSessions.rotate(sessionId, payload.jti, protocol, client);
+    const result = await this.authSessions.rotate(sessionId, payload.jti, protocol, client, {
+      userId: payload.sub,
+      issuedAt: typeof payload.iat === 'number' ? new Date(payload.iat * 1000) : null,
+    });
     if (result.status === 'device-revoked') {
       // A CODE, NOT A SENTENCE: the device answers this refusal with a full local reset instead of
       // a sign-out that keeps its stores, and it may only branch on a typed field. `statusCode`

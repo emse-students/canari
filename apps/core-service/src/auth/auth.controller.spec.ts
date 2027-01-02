@@ -327,8 +327,36 @@ describe('AuthController sessions', () => {
 
       await controller.refreshToken(req, makeRes().res, undefined, declared);
 
-      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', protocol, expect.anything());
+      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', protocol, expect.anything(), {
+        userId: 'user-1',
+        issuedAt: expect.any(Date),
+      });
     });
+
+    // AN EMPTY COOKIE HEADER (KILL-2, a relaunch after a hard kill): an anonymous first visit or a lost
+    // credential, and only the client knows which. Held, it ends in a sign-out and is a warn.
+    it.each([
+      ['1', 1],
+      [undefined, 0],
+      ['0', 0],
+    ] as const)(
+      'warns about an empty jar only for a client stating held=%s',
+      async (held, lines) => {
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+        const req = makeReq({ cookies: {} });
+
+        await expect(
+          controller.refreshToken(req, makeRes().res, undefined, undefined, held)
+        ).rejects.toThrow(UnauthorizedException);
+
+        const said = warn.mock.calls
+          .map(([line]) => String(line))
+          .filter((l) => l.startsWith('Refresh refused for a client that held a signed-in user'));
+        expect(said).toHaveLength(lines);
+        for (const line of said) expect(line).toContain('cookies=[]');
+        warn.mockRestore();
+      }
+    );
 
     it('rotates the session and hands back a cookie carrying the new jti', async () => {
       const rotated: RotateResult = {
@@ -354,7 +382,13 @@ describe('AuthController sessions', () => {
       await controller.refreshToken(req, out.res);
 
       // No declaration: the 60 s clock every release before the receipt protocol applied.
-      expect(sessions.rotate).toHaveBeenCalledWith('sid-1', 'jti-1', 'clock', expect.anything());
+      expect(sessions.rotate).toHaveBeenCalledWith(
+        'sid-1',
+        'jti-1',
+        'clock',
+        expect.anything(),
+        expect.anything()
+      );
       const cookie = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as {
         sid: string;
         jti: string;
@@ -650,6 +684,7 @@ describe('AuthController sessions', () => {
           'sid-1',
           'jti-1',
           expect.anything(),
+          expect.anything(),
           expect.anything()
         );
         const claims = jwt.verify(out.cookies['canari_refresh'], JWT_SECRET) as {
@@ -717,6 +752,7 @@ describe('AuthController sessions', () => {
         'sid-1',
         'jti-1',
         expect.anything(),
+        expect.anything(),
         expect.anything()
       );
       // Without this the client has nothing to persist, and the next cold start is a fresh login.
@@ -777,6 +813,7 @@ describe('AuthController sessions', () => {
       expect(sessions.rotate).toHaveBeenCalledWith(
         'sid-1',
         'jti-1',
+        expect.anything(),
         expect.anything(),
         expect.anything()
       );
