@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { IDBFactory, forceCloseDatabase as forceClose } from 'fake-indexeddb';
+import { Log } from '$lib/utils/Log';
 import { IdbConnection, IdbConnectionClosedError, idbLogName } from './idbConnection';
+import { idbCommitted, idbRequest } from './outboxBlob';
 
 /** The spec's forced close (the system closing a connection), typed for a DOM `IDBDatabase`. */
 const forceCloseDatabase = (db: IDBDatabase): void => forceClose(db as never);
@@ -120,6 +122,66 @@ describe('IdbConnection', () => {
     expect(thrown).toBe(true);
     expect(open).toHaveBeenCalledTimes(1);
     expect(await get(conn, 'b')).toBe(2);
+  });
+
+  /** Makes `target.error` answer `error`, whatever fake-indexeddb assigns to it. */
+  const failWith = (target: object, error: DOMException): void => {
+    Object.defineProperty(target, 'error', { configurable: true, get: () => error, set: () => {} });
+  };
+  const serverLost = () =>
+    new DOMException('Connection to Indexed Database server lost.', 'UnknownError');
+
+  it.each([
+    ['a request error', 'request'],
+    ['a commit abort', 'abort'],
+  ])('drops the connection when the server is lost on %s, and reopens next', async (_, path) => {
+    const conn = connection();
+    await put(conn, 'a', 1);
+    const first = await conn.open();
+    const warn = vi.spyOn(Log, 'w');
+    const tx = await conn.transaction(STORE, 'readwrite');
+    const done = idbCommitted(tx);
+    const boom = serverLost();
+    if (path === 'request') {
+      // A duplicate key fails the request for real; only the error it carries is replaced.
+      failWith(tx.objectStore(STORE).add(2, 'a'), boom);
+    } else {
+      failWith(tx, boom);
+      tx.abort();
+    }
+
+    const failure = await done.catch((e: unknown) => e);
+
+    expect(failure).toBeInstanceOf(IdbConnectionClosedError);
+    expect((failure as IdbConnectionClosedError).reason).toBe('server-lost');
+    expect((failure as IdbConnectionClosedError).cause).toBe(boom);
+    expect(warn).toHaveBeenCalledWith('idbConnection.serverLost', expect.anything());
+    expect(await conn.open()).not.toBe(first);
+    expect(await get(conn, 'a')).toBe(1);
+  });
+
+  it('negative guard: any other request failure keeps the connection and the raw error', async () => {
+    const conn = connection();
+    await put(conn, 'a', 1);
+    const first = await conn.open();
+    const tx = await conn.transaction(STORE, 'readwrite');
+    const done = idbCommitted(tx);
+    tx.objectStore(STORE).add(2, 'a');
+
+    const failure = await done.catch((e: unknown) => e);
+
+    expect((failure as DOMException).name).toBe('ConstraintError');
+    expect(await conn.open()).toBe(first);
+  });
+
+  it('types a lost server on a single request read through idbRequest', async () => {
+    const conn = connection();
+    await put(conn, 'a', 1);
+    const tx = await conn.transaction(STORE, 'readwrite');
+    const req = tx.objectStore(STORE).add(2, 'a');
+    failWith(req, serverLost());
+
+    await expect(idbRequest(req)).rejects.toBeInstanceOf(IdbConnectionClosedError);
   });
 
   it('does not widen the class: an UnknownError with another text is rethrown untouched', async () => {

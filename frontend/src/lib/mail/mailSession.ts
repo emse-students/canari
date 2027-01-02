@@ -457,6 +457,7 @@ export class MailSession {
 
   /** Runs `op` with the token; on a session-ended answer, renews ONCE and runs it ONCE more. */
   private async withToken<T>(op: (token: string) => Promise<T>): Promise<T> {
+    // A TAIL: whoever started the renewal reads its rejection; this call reads the token it left.
     if (this.renewing) await this.renewing.catch(() => undefined);
     const token = this.token;
     if (!token && this.keyArrivedAfterLockedAsk()) {

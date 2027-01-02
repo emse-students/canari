@@ -8693,7 +8693,7 @@ the media too ([chat](docs/wiki/frontend/modules/chat-composer.md)).
 
 ### Changed - media-service accepts an access token only, with an expiry
 
-A bearer token must carry an expiry and be an access token, the checks chat-gateway makes on a socket ([media-service](docs/wiki/services/media-service.md)). Two questions parked ([open-questions](docs/wiki/open-questions.md)) and one triage filed ([silent catches](docs/wiki/backlog.d/browser-storage-and-frontend-hygiene.md#p3---about-a-hundred-promise-rejections-in-the-frontend-end-in-an-empty-handler-triage-owed-no-fix-yet)).
+A bearer token must carry an expiry and be an access token, the checks chat-gateway makes on a socket ([media-service](docs/wiki/services/media-service.md)). Two questions parked ([open-questions](docs/wiki/open-questions.md)) and one triage filed ([silent catches](docs/wiki/durable-rules-contracts-tests-gates-and-logs.md)).
 
 ### Fixed - the chat's crash line names the error; a mention ended before its search no longer reopens the picker
 

@@ -2669,7 +2669,8 @@ export abstract class BaseMlsService implements IMlsService {
     // exists to prevent on logout. Chaining must not widen that window, so the chain checks.
     const issuedFor = this.userId;
     const sent = (async () => {
-      await previous?.catch(() => {});
+      // `previous` is a `settled` tail below, which never rejects.
+      await previous;
       if (this.userId !== issuedFor) {
         // NOT SILENT. Nothing is lost here - the server still holds these rows and the next pull
         // for the account that owns them lists them again - but a queue drained under one identity
@@ -3575,6 +3576,7 @@ export abstract class BaseMlsService implements IMlsService {
     // DURING THE COLD START'S HOLD, THE SAME RULE AS THE WHOLE-MAILBOX BARRIER: no group is listed
     // before the restore has seeded the rows, so this group's frames come with the boot pull the
     // seeding issues (`fetchPendingMessages`), and its barrier waits for that pull.
+    // TAILS, here and below: a failed pull is reported by whoever issued it; this only waits it out.
     if (this.awaitingRowSeeding) await this.joinBootPull().promise.catch(() => {});
     // THE PULL FIRST, exactly as the whole-mailbox barrier does it: a bucket that is empty because
     // nothing has been FETCHED yet is not a bucket that has nothing left. What this skips is the
@@ -4131,6 +4133,7 @@ export abstract class BaseMlsService implements IMlsService {
       return;
     }
     for (;;) {
+      // A TAIL: the pull's issuer reports its failure; the fence only needs it to be over.
       await this.pendingPullInFlight?.catch(() => {});
       await this.messageScheduler.waitUntilIdle();
       // `isIdle`, not `!draining`: a frame queued between the idle signal and this check (nothing
@@ -4141,6 +4144,7 @@ export abstract class BaseMlsService implements IMlsService {
   }
 
   private async settleMailbox(): Promise<void> {
+    // A TAIL: the pull's issuer reports its failure; the barrier only needs it to be over.
     await this.pendingPullInFlight?.catch(() => {});
     // AN OWED PULL IS PART OF THE MAILBOX this barrier speaks for: something asked for a listing
     // that has not run yet. Never a cycle - it is issued by a fetch or a drain ending, not by this.

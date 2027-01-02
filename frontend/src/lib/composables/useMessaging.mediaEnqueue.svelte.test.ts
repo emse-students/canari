@@ -397,6 +397,26 @@ describe('an attachment the queue cannot take', () => {
     expect(ctx.setSendError).not.toHaveBeenCalledWith(m.chat_media_send_error_generic());
   });
 
+  it('a storage server lost during the write says to try again, not to restart', async () => {
+    const messaging = await freshMessaging();
+    const ctx = makeContext();
+    enqueueMock.mockImplementation(async (entry?: { kind: string }) => {
+      if (entry?.kind !== 'media') return;
+      throw new OutboxEnqueueError(
+        'the durable write failed',
+        new OutboxBlobWriteError(
+          'm1',
+          new IdbConnectionClosedError('canari-outbox', 'server-lost', null)
+        )
+      );
+    });
+    const file = entryOf(async () => new ArrayBuffer(3));
+    await messaging.handleSendChat(ctx, '', { files: [file] });
+    expect(messaging.pendingMediaFilesFor(CONVO)).toEqual([file]);
+    expect(ctx.setSendError).toHaveBeenCalledWith(m.chat_media_send_error_storage_lost());
+    expect(ctx.setSendError).not.toHaveBeenCalledWith(m.chat_media_send_error_storage_closed());
+  });
+
   it('a queued attachment keeps its placeholder', async () => {
     const messaging = await freshMessaging();
     const ctx = makeContext();

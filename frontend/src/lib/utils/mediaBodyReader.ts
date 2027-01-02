@@ -42,6 +42,7 @@ export async function readBodyUnderProgressDeadline(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let fail!: (e: Error) => void;
   const silence = new Promise<never>((_, reject) => (fail = reject));
+  // Raced against every read, which takes the rejection; this only covers a stall no race sees.
   silence.catch(() => {});
   const heard = (): void => {
     clearTimeout(timer);

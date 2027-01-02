@@ -34,13 +34,14 @@ export function installFakeMlsIndexedDb(): FakeMlsIndexedDb {
     let failed = false;
     let finished = false;
     const staged = new Map<string, unknown>();
-    const ends: Record<'complete' | 'abort', Array<() => void>> = { complete: [], abort: [] };
+    type End = 'complete' | 'abort' | 'error';
+    const ends: Record<End, Array<(event: Event) => void>> = { complete: [], abort: [], error: [] };
     const tx: {
       objectStore: () => ReturnType<typeof makeStore>;
       oncomplete: (() => void) | null;
       onerror: (() => void) | null;
       onabort: (() => void) | null;
-      addEventListener: (type: 'complete' | 'abort', listener: () => void) => void;
+      addEventListener: (type: End, listener: (event: Event) => void) => void;
       error: unknown;
     } = {
       objectStore: () => makeStore(),
@@ -55,17 +56,21 @@ export function installFakeMlsIndexedDb(): FakeMlsIndexedDb {
       setTimeout(() => {
         if (finished || pending > 0) return;
         finished = true;
+        const fire = (type: End) => {
+          for (const listener of ends[type]) listener({ type, target: tx } as unknown as Event);
+        };
         if (failed) {
+          fire('error');
           tx.onerror?.();
           // As a real engine: a transaction that failed ends with `abort`.
-          for (const listener of ends.abort) listener();
+          fire('abort');
         } else {
           for (const [k, v] of staged) {
             if (v === undefined) store.delete(k);
             else store.set(k, v);
           }
           tx.oncomplete?.();
-          for (const listener of ends.complete) listener();
+          fire('complete');
         }
         release();
       }, 0);

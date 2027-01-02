@@ -160,6 +160,7 @@ import {
   enqueueOutboxTake,
   isEnqueueQuotaFailure,
   isEnqueueStorageClosedFailure,
+  isEnqueueStorageLostFailure,
   outboxReelSendDeleted,
   outboxReelTakeReachOf,
   settlementHeld,
@@ -305,11 +306,12 @@ interface StoreStepOutcome {
 
 /**
  * What the composer says when the durable queue refused a media send: the cause the member can act on
- * (storage full, a storage connection the browser closed) and the generic line otherwise.
+ * (storage full, a storage connection the browser closed or lost) and the generic line otherwise.
  */
 function enqueueRefusalMessage(error: unknown): string {
   if (isEnqueueQuotaFailure(error)) return m.chat_media_send_error_storage_full();
   if (isEnqueueStorageClosedFailure(error)) return m.chat_media_send_error_storage_closed();
+  if (isEnqueueStorageLostFailure(error)) return m.chat_media_send_error_storage_lost();
   return m.chat_media_send_error_generic();
 }
 
