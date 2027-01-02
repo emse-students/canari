@@ -53,3 +53,45 @@ describe('awayUpload', () => {
     visibility('visible');
   });
 });
+
+describe('awayUpload on iOS', () => {
+  const iosWindow = (postMessage: (body: Record<string, unknown>) => Promise<unknown>) => ({
+    webkit: { messageHandlers: { canariUpload: { postMessage } } },
+  });
+
+  it('posts each call with its method, and keeps a part only on a true answer', async () => {
+    const posted: Record<string, unknown>[] = [];
+    let answer: unknown = true;
+    const win = iosWindow(async (body) => {
+      posted.push(body);
+      return answer;
+    });
+    const away = awayUpload('/api/x', win)!;
+    const url = new URL('/api/x', document.baseURI).href;
+
+    expect(await away.send('id', 2, 'secret', new Uint8Array([1, 2, 3]))).toBe(true);
+    answer = false;
+    expect(await away.send('id', 3, 'secret', new Uint8Array([1]))).toBe(false);
+    away.cancel('id');
+    eraseAwayUploads('signed out', win);
+
+    expect(posted).toEqual([
+      { m: 'part', uploadId: 'id', index: 2, url, ticket: 'secret', base64: 'AQID' },
+      { m: 'part', uploadId: 'id', index: 3, url, ticket: 'secret', base64: 'AQ==' },
+      { m: 'cancel', uploadId: 'id' },
+      { m: 'cancelAll' },
+    ]);
+  });
+
+  it('logs a cancel the phone did not take', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    awayUpload(
+      '/api/x',
+      iosWindow(async () => Promise.reject(new Error('gone')))
+    )!.cancel('id');
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('cancel not taken'))
+    );
+    warn.mockRestore();
+  });
+});

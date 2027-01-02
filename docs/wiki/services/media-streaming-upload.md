@@ -133,7 +133,7 @@ or ticket, so a lost opening answer frees its caps. A phone with no network for 
 and the app reopens when it returns.
 A suspended account's ticket can still add parts to its own open session; it cannot publish them.
 
-## The hand-off to the phone when the app is left (Android; 2027-01-02, reversible)
+## The hand-off to the phone when the app is left (2027-01-02, reversible)
 
 The ticket is what the decided order ([2026-12-29](../decisions/2026-12-29/slow-links-native-send-while-away-android-first.md))
 needed a contract for. The one chosen, in `awayUpload.ts` and `resumableUpload.ts`:
@@ -157,7 +157,22 @@ A sign-out or a device revoke ends every worker and deletes every part (`canariU
 
 What the shell cannot do: `complete`. A video whose parts all left while the app was away is
 published when the app is next opened. Only the file being uploaded is handed off; files queued
-behind it wait for the app. iOS is not built (a background `URLSession` is its shape).
+behind it wait for the app.
+
+### iOS: a background `URLSession`
+
+The page is the same; the shell is `webkit.messageHandlers.canariUpload` (`CanariAwayUpload.mm`), which
+writes each part to `Library/Caches/upload-away/<session>/` and gives it to a background
+`URLSession` as one upload task. The system runs the tasks with the app suspended or ended and wakes it
+through `handleEventsForBackgroundURLSession`; a task names its session, part and failed tries in its
+description. The verdict, ids, address and retry delay are Rust's (`mobile::away_upload`, covered by
+`cargo test`): a `RETRY` is a new task that begins after 30 s, doubled up to one hour, and the upload
+ends on the API's refusal. A background-time request keeps the page running while it hands over. A
+launch deletes the directories no task will send.
+
+Two limits of the platform, neither measured: the system **cancels the tasks when the user swipes the
+app away** (the page resumes on the next open), and it may treat a task created while the app is
+already in the background as discretionary, which can delay it on cellular. The reading tells both.
 
 ## How to verify
 

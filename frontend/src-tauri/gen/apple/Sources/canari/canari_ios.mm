@@ -2,6 +2,7 @@
 #import "canari_push.h"
 #import "canari_rust_bridge.h"
 #import "KeyboardMediaBridge.h"
+#import "CanariAwayUpload.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
@@ -1683,6 +1684,7 @@ static void CanariRegisterCallPageHandlers(NSString *where) {
   CanariObserveCallIdleTimer();
   CanariObservePrivacyScreen();
   CanariObserveDeviceLock();
+  CanariAwayUploadObserve(CanariFindWebView());
   if (!registered) {
     registered = YES;
     NSLog(@"[CanariIOS] call page handlers registered at %@", where);
@@ -2772,6 +2774,8 @@ void canari_ios_bootstrap(void) {
   CanariRegisterBackgroundTasks();
   // The new-mail watcher's refresh (mail lot 4), under the same deadline.
   CanariRegisterMailRefreshTask();
+  // The parts an upload left with the phone when the app was left.
+  CanariAwayUploadStart();
   [nc addObserverForName:UIApplicationDidFinishLaunchingNotification
                   object:nil
                    queue:[NSOperationQueue mainQueue]
