@@ -124,7 +124,6 @@ export class Association {
    * @see paymentDelegationStatus
    */
   @Column({ type: 'uuid', nullable: true })
-  @Index()
   paymentParentAssociationId: string | null;
 
   /**

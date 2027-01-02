@@ -14,12 +14,11 @@ export class RestoreCredential {
   id!: string;
 
   /** The account (`users.id`). Deleted by name at account erasure, and FK ON DELETE CASCADE. */
-  @Index()
   @Column({ type: 'varchar', length: 255 })
   userId!: string;
 
   /** The session that registered the key. UNIQUE, FK ON DELETE CASCADE - the invariant. */
-  @Index({ unique: true })
+  @Index('uq_restore_credentials_session', { unique: true })
   @Column({ type: 'uuid' })
   sessionId!: string;
 
@@ -49,7 +48,6 @@ export class RestoreChallengeSpent {
   @PrimaryColumn({ type: 'text' })
   nonce!: string;
 
-  @Index()
   @Column({ type: 'timestamptz' })
   expiresAt!: Date;
 }

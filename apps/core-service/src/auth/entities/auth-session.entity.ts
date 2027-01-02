@@ -1,4 +1,4 @@
-import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
+import { Column, Entity, PrimaryColumn } from 'typeorm';
 
 /**
  * One row per long-lived login (one browser, one phone, one desktop app).
@@ -30,7 +30,6 @@ export class AuthSession {
   id!: string;
 
   /** Owner (`users.id`, an OIDC sub). Rows die with the account (FK ON DELETE CASCADE). */
-  @Index()
   @Column({ type: 'varchar', length: 255 })
   userId!: string;
 
@@ -79,7 +78,6 @@ export class AuthSession {
   lastUsedAt!: Date;
 
   /** Idle deadline, pushed forward by each rotation. A row past it is dead even if it is still stored. */
-  @Index()
   @Column({ type: 'timestamptz' })
   expiresAt!: Date;
 

@@ -1,4 +1,4 @@
-import { Entity, Column, PrimaryColumn, CreateDateColumn, Index } from 'typeorm';
+import { Entity, Column, PrimaryColumn, CreateDateColumn } from 'typeorm';
 
 /**
  * A file uploaded for a FILE question of a form (migration 085).
@@ -16,7 +16,6 @@ export class FormFile {
   id: string;
 
   @Column({ type: 'uuid' })
-  @Index()
   formId: string;
 
   /** The question it was uploaded for; an answer may cite it under that question only. */
@@ -54,7 +53,6 @@ export class FormFile {
 
   /** Foreign key `form_files_submission_fk` ON DELETE SET NULL: a deleted answer's file is an orphan. */
   @Column({ type: 'uuid', nullable: true })
-  @Index()
   submissionId: string | null;
 
   /** The date of the answer it was sent with: the start of its retention. */

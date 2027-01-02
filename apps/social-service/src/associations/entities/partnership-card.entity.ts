@@ -4,7 +4,6 @@ import {
   PrimaryGeneratedColumn,
   CreateDateColumn,
   UpdateDateColumn,
-  Index,
 } from 'typeorm';
 
 /** How a student obtains proof of eligibility for a partnership. */
@@ -21,7 +20,6 @@ export class PartnershipCard {
   id: string;
 
   @Column({ type: 'uuid' })
-  @Index()
   associationId: string;
 
   @Column({ length: 200 })

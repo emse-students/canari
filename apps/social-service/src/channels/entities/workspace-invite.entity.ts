@@ -7,12 +7,11 @@ export class WorkspaceInvite {
   id: string;
 
   @Column({ type: 'uuid' })
-  @Index()
   workspaceId: string;
 
   /** Opaque random token embedded in the shareable URL. */
-  @Column({ unique: true })
-  @Index()
+  @Column()
+  @Index('idx_workspace_invites_token', { unique: true })
   token: string;
 
   @Column({ type: 'varchar', length: 255 })

@@ -17,16 +17,16 @@ that carried the baselines said so for all 305 (62 chat-delivery, 44 core, 4 med
 (`49012464755`, 2026-12-12). Both estates have deployed many releases since, never back to a build older
 than the baselines, and now log "the baseline itself is recorded".
 
-**Proof 2 was read 2027-01-02 and FAILS**: both estates hold the same 90 real differences from baseline +
-newer files (21 foreign keys and 11 CHECKs a fresh database would lack, among others;
-[list](../infrastructure/migration-baseline.md#proof-2-read-2027-01-02-both-estates-differ-from-the-baselines-in-substance)).
+**Proof 2 was read 2027-01-02**: both estates differed from baseline + newer files in 90 real places; the
+`*_fresh_database_matches_live*` migrations bring that to one, `users_pre_wp3`
+([detail](../infrastructure/migration-baseline.md#proof-2-read-2027-01-02-and-the-repair-migrations)).
 
 **Left, in this order:**
 
-1. New migrations that make baseline + newer files equal the estates (recommended: the live side is right for
-   keys, CHECKs, types and the 5 indexes; drop the redundant `IDX_...` duplicates from the entities; the
-   `users_pre_wp3` table is the owner's), then `compare` exits 0 on both.
-2. Then, and only then, the deletion pull request: the files go, the `canari:replaces` lines stay (they
+1. The three held `..._types` files get their approval lines and a release applies all six.
+2. The lead re-runs `compare` on dumps of both estates: the only difference left is `users_pre_wp3`, whose
+   fate is the owner's.
+3. Then, and only then, the deletion pull request: the files go, the `canari:replaces` lines stay (they
    are what the "past" check reads, from the ledger, never from disk), and `canari:cut` may move.
 
 **What the deletion pull request owes, given the baseline is frozen at its cut tag**

@@ -4,7 +4,6 @@ import {
   PrimaryGeneratedColumn,
   CreateDateColumn,
   UpdateDateColumn,
-  Index,
 } from 'typeorm';
 
 /**
@@ -81,7 +80,6 @@ export class PosterProject {
 
   /** OIDC subject of the creator. */
   @Column({ type: 'varchar', length: 255 })
-  @Index()
   createdBy: string;
 
   @CreateDateColumn()

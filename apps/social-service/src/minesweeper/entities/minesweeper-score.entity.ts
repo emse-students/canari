@@ -1,4 +1,4 @@
-import { Column, Entity, Index, JoinColumn, OneToOne, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, Entity, JoinColumn, OneToOne, PrimaryGeneratedColumn } from 'typeorm';
 import { MinesweeperChallenge } from './minesweeper-challenge.entity';
 
 /**
@@ -11,7 +11,6 @@ export class MinesweeperScore {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  @Index({ unique: true })
   @Column({ type: 'uuid' })
   challengeId!: string;
 
@@ -19,12 +18,10 @@ export class MinesweeperScore {
   @JoinColumn({ name: 'challengeId' })
   challenge?: MinesweeperChallenge;
 
-  @Index()
   @Column({ type: 'varchar', length: 255 })
   userId!: string;
 
   /** Claimed clear time in milliseconds (the verified log's last move). */
-  @Index()
   @Column({ type: 'int' })
   durationMs!: number;
 

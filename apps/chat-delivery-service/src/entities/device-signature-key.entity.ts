@@ -1,4 +1,4 @@
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, Unique, Index } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, Index } from 'typeorm';
 
 /**
  * Every MLS signature key a device has ever PUBLISHED, one row per key, never updated or deleted.
@@ -15,12 +15,11 @@ import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, Unique, Index
  * vouches for nothing more - the trust a BasicCredential already asks of it (section 7).
  */
 @Entity()
-@Unique('UQ_device_signature_key', ['userId', 'deviceId', 'signatureKey'])
+@Index('UQ_device_signature_key', ['userId', 'deviceId', 'signatureKey'], { unique: true })
 export class DeviceSignatureKey {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Index()
   @Column({ type: 'varchar', length: 255 })
   userId: string;
 

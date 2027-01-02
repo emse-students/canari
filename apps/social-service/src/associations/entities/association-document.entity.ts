@@ -38,7 +38,6 @@ export class AssociationDocument {
    * A password-protected document (`[pw:…]` marker) can never be made public.
    */
   @Column({ type: 'varchar', length: 16, default: 'private' })
-  @Index()
   visibility: 'private' | 'public';
 
   /**
