@@ -12,10 +12,67 @@ vi.mock('$lib/utils/users/displayName', async (importOriginal) => ({
 }));
 
 import { canari } from '$lib/proto/canari.js';
-import { sealForHandover } from '$lib/mls-client/frameFromAnyTab';
+import { authorDescriptor } from '$lib/crypto/messageAuthorship';
+import { keySource, newTestAuthor } from '$lib/crypto/messageAuthorship.testKit';
+import { webCryptoEngine } from '$lib/crypto/graineV2.testEngine';
+import { frameHandoverExecutors } from '$lib/mls-client/frameFromAnyTab';
 import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 import { createMlsServiceStub } from '$lib/mls-client/test/fixtures/mlsServiceStub';
 import { sendVisibleNotice, type NoticeWriter } from './visibleNotices';
+
+const GROUP = 'group-joined-later';
+
+/** The leader tab: it holds the group, signs what it sends, and answers as its executor does. */
+async function leader() {
+  const alice = await newTestAuthor('alice:dev-a');
+  const mlsService = createMlsServiceStub();
+  Object.assign(mlsService, keySource({ tree: [alice] }));
+  vi.mocked(mlsService.getDeviceId).mockReturnValue('dev-a');
+  vi.mocked(mlsService.getGroupMemberIdentities).mockResolvedValue([alice.identity]);
+  vi.mocked(mlsService.sendMessage).mockImplementation(async (groupId, bytes) => {
+    const signature = await webCryptoEngine.signWithSessionKey(
+      alice.secret,
+      await authorDescriptor(groupId, alice.identity, bytes as Uint8Array)
+    );
+    const authorProof = canari.AuthorProof.encode(
+      canari.AuthorProof.create({ version: 1, author: alice.identity, signature })
+    ).finish();
+    return { sealed: new Uint8Array(), authorProof, receivedAt: 5 };
+  });
+  return frameHandoverExecutors(() => mlsService)['emit-frame'];
+}
+
+/** A follower whose own copy of the state does not hold the group. */
+function follower() {
+  const mlsService = createMlsServiceStub();
+  vi.mocked(mlsService.getDeviceId).mockReturnValue('dev-a');
+  const memberSignatureKey = vi.fn().mockRejectedValue(new Error('GroupNotFound'));
+  Object.assign(mlsService, { memberSignatureKey });
+  return { mlsService, memberSignatureKey };
+}
+
+/** Renames from the follower tab; `answerFor` is the message id the leader seals its answer for. */
+async function rename(answerFor?: string) {
+  const run = await leader();
+  const { mlsService, memberSignatureKey } = follower();
+  vi.spyOn(mlsGestureHost(), 'runsHere').mockReturnValue(false);
+  vi.spyOn(mlsGestureHost(), 'handOver').mockImplementation(async (op) => {
+    const emit = op as Parameters<typeof run>[0];
+    const value = await run(answerFor ? { ...emit, messageId: answerFor } : emit);
+    return { status: 'done', value } as never;
+  });
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const addMessageToChat = vi.fn<NoticeWriter>(async () => {});
+
+  await sendVisibleNotice(
+    mlsService,
+    GROUP,
+    'groupRenamed',
+    { newName: 'x' },
+    { contactName: 'c', actor: 'alice', addMessageToChat }
+  );
+  return { authorship: addMessageToChat.mock.calls[0][3]?.authorship, error, memberSignatureKey };
+}
 
 /**
  * A FOLLOWER TAB RECORDS THE PROOF THE LEADER VERIFIED, and never re-verifies it: its copy of the MLS
@@ -24,39 +81,17 @@ import { sendVisibleNotice, type NoticeWriter } from './visibleNotices';
  */
 describe('the own notice of a follower tab', () => {
   it('keeps the proof though its own tree does not hold the group', async () => {
-    const mlsService = createMlsServiceStub();
-    vi.mocked(mlsService.getDeviceId).mockReturnValue('dev-a');
-    const memberSignatureKey = vi.fn().mockRejectedValue(new Error('GroupNotFound'));
-    Object.assign(mlsService, { memberSignatureKey });
-    const proof = canari.AuthorProof.encode(
-      canari.AuthorProof.create({
-        version: 1,
-        author: 'alice:dev-a',
-        signature: new Uint8Array(64),
-      })
-    ).finish();
-    vi.spyOn(mlsGestureHost(), 'runsHere').mockReturnValue(false);
-    vi.spyOn(mlsGestureHost(), 'handOver').mockImplementation(
-      async () =>
-        ({
-          status: 'done',
-          value: { receivedAt: 5, authorProof: await sealForHandover(proof) },
-        }) as never
-    );
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const addMessageToChat = vi.fn<NoticeWriter>(async () => {});
-
-    await sendVisibleNotice(
-      mlsService,
-      'group-joined-later',
-      'groupRenamed',
-      { newName: 'x' },
-      { contactName: 'c', actor: 'alice', addMessageToChat }
-    );
-
-    expect(addMessageToChat.mock.calls[0][3]?.authorship).toBeDefined();
+    const { authorship, error, memberSignatureKey } = await rename();
+    expect(authorship).toBeDefined();
     expect(memberSignatureKey).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it('records no proof sealed for another message id', async () => {
+    const { authorship, error } = await rename('another-message');
+    expect(authorship).toBeUndefined();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('does not open for this frame'));
     vi.restoreAllMocks();
   });
 });

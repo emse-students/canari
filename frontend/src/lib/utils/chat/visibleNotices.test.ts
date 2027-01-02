@@ -232,6 +232,7 @@ describe("the acting device's own row carries the frame's proof", () => {
     // This device, and its leaf's key as the tree holds it.
     Object.assign(mlsService, keySource({ tree: [alice] }));
     vi.mocked(mlsService.getDeviceId).mockReturnValue('dev-a');
+    vi.mocked(mlsService.getGroupMemberIdentities).mockResolvedValue([alice.identity]);
     return { alice, mlsService };
   }
 
@@ -282,14 +283,16 @@ describe("the acting device's own row carries the frame's proof", () => {
     await expectNoProofKept(mlsService);
   });
 
-  it('is not kept when it names another device than this one', async () => {
+  it('is not kept when it names another user than the actor', async () => {
     const { mlsService } = await signedSend();
-    vi.mocked(mlsService.getDeviceId).mockReturnValue('dev-b');
-    await expectNoProofKept(mlsService);
+    await expectNoProofKept(mlsService, 'carol');
   });
 
   /** The row is written, without authorship, and the drop is said at error. */
-  async function expectNoProofKept(mlsService: ReturnType<typeof createMlsServiceStub>) {
+  async function expectNoProofKept(
+    mlsService: ReturnType<typeof createMlsServiceStub>,
+    actor = ALICE
+  ) {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const addMessageToChat = vi.fn<NoticeWriter>(async () => {});
@@ -298,7 +301,7 @@ describe("the acting device's own row carries the frame's proof", () => {
       GROUP,
       'memberAdded',
       { newUsers: ['bob'] },
-      { contactName: GROUP, actor: ALICE, addMessageToChat }
+      { contactName: GROUP, actor, addMessageToChat }
     );
     expect(addMessageToChat).toHaveBeenCalledTimes(1);
     expect(addMessageToChat.mock.calls[0][3]?.authorship).toBeUndefined();

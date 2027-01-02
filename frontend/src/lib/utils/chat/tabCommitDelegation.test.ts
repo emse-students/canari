@@ -23,6 +23,13 @@ import { DELIVERY } from '$lib/mls-client/frameDelivery';
 import { toBase64 } from '$lib/utils/hex';
 import { leadHoldsInFlight, resetLeadHoldsForTests } from '$lib/mls-client/leadHolds';
 
+/** A service that reads no signing key: these handovers ask for no author proof. */
+const NO_KEYS = {
+  ...keySource({}),
+  getDeviceId: () => 'dev-a',
+  getGroupMemberIdentities: async (): Promise<string[]> => [],
+};
+
 /**
  * A FOLLOWER TAB'S COMMIT, DONE BY THE LEADER - two tabs simulated in one realm.
  *
@@ -959,7 +966,7 @@ describe('a follower tab hands its MLS frames to the leader tab (2026-11-11)', (
     // deleted once answered, so it is read while it still exists.
     const stored: DelegationRecord[] = [];
     const leaderMls = {
-      ...keySource({}),
+      ...NO_KEYS,
       sendMessage: vi.fn(async () => {
         stored.push(...(await w.databases.storeFor('alice').list()));
         // Only the time is read from a sent frame here.
@@ -996,7 +1003,7 @@ describe('a follower tab hands its MLS frames to the leader tab (2026-11-11)', (
     const w = makeWorld();
     const leader = tab('L', w, { leader: true });
     const leaderMls = {
-      ...keySource({}),
+      ...NO_KEYS,
       sendMessage: vi.fn().mockResolvedValue({ receivedAt: 1 }),
     };
     leader.server.listen();

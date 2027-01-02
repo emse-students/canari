@@ -37,6 +37,12 @@ import { encodeAppMessage, mkVisibleSystem } from '$lib/proto/codec';
 const GROUP = 'group-0123456789';
 const BYTES = new Uint8Array([7, 7, 7]);
 const AUTHOR = 'alice:dev-a';
+/** A service that reads no signing key: these cases send without asking for a proof. */
+const NO_KEYS = {
+  ...keySource({}),
+  getDeviceId: () => 'dev-a',
+  getGroupMemberIdentities: async (): Promise<string[]> => [],
+};
 
 /** A leader's service: it sends `bytes` with a real proof, and holds `tree` as its live state. */
 async function signingService(tree: 'signer' | 'another-key' = 'signer') {
@@ -55,6 +61,8 @@ async function signingService(tree: 'signer' | 'another-key' = 'signer') {
     authorProof,
     svc: {
       ...keySource({ tree: [held] }),
+      getDeviceId: () => 'dev-a',
+      getGroupMemberIdentities: vi.fn(async (): Promise<string[]> => [AUTHOR]),
       sendMessage: vi.fn(async () => ({ sealed: new Uint8Array([1]), authorProof, receivedAt: 5 })),
     },
   };
@@ -72,7 +80,7 @@ describe('sendFrameFromThisTab when the lead leaves during the send (review of #
 
   /** A send that the service refuses after its count because the lead left inside it. */
   const leadLostService = () => ({
-    ...keySource({}),
+    ...NO_KEYS,
     sendMessage: vi.fn(async () => {
       tab.leads = false;
       throw new FollowerTabSendError(GROUP, 'lead-lost');
@@ -152,7 +160,7 @@ describe('sendFrameFromThisTab when the lead leaves during the send (review of #
 
   it('rethrows every other failure of the send unchanged, and hands nothing over', async () => {
     const boom = new Error('network');
-    const svc = { ...keySource({}), sendMessage: vi.fn(async () => Promise.reject(boom)) };
+    const svc = { ...NO_KEYS, sendMessage: vi.fn(async () => Promise.reject(boom)) };
     await expect(sendFrameFromThisTab(svc, GROUP, BYTES)).rejects.toBe(boom);
     expect(delegateCommitToLeader).not.toHaveBeenCalled();
   });
@@ -177,7 +185,7 @@ describe("the leader half when the lead leaves it while it runs a follower's fra
 
   it('answers unsent by value when the send refuses with lead-lost - nothing at error', async () => {
     const svc = {
-      ...keySource({}),
+      ...NO_KEYS,
       sendMessage: vi.fn(async () => {
         tab.leads = false;
         throw new FollowerTabSendError(GROUP, 'lead-lost');
@@ -194,7 +202,7 @@ describe("the leader half when the lead leaves it while it runs a follower's fra
     opened.lose = true;
     // As `BaseMlsService.sendMessage` does at its entry for a document that led and lost the lead.
     const svc = {
-      ...keySource({}),
+      ...NO_KEYS,
       sendMessage: vi.fn(async () => {
         if (!tab.leads) throw new FollowerTabSendError(GROUP, 'lead-lost');
         return { receivedAt: 1, ...FRAME_BYTES };
@@ -209,7 +217,7 @@ describe("the leader half when the lead leaves it while it runs a follower's fra
 
   it('a lead lost during the post is a frame on the wire: answered sent', async () => {
     const svc = {
-      ...keySource({}),
+      ...NO_KEYS,
       sendMessage: vi.fn(async () => {
         tab.leads = false;
         return { receivedAt: 77, ...FRAME_BYTES };
@@ -231,7 +239,7 @@ describe("the leader half when the lead leaves it while it runs a follower's fra
     expect(await run(OP)).not.toHaveProperty('authorProof');
   });
 
-  it('answers no proof that does not verify on its live state, and says so at error', async () => {
+  it('answers no proof that fails against the key it was signed with, and says so at error', async () => {
     const { svc, body } = await signingService('another-key');
     opened.bytes = body;
     const run = frameHandoverExecutors(() => svc)['emit-frame'];
@@ -239,9 +247,39 @@ describe("the leader half when the lead leaves it while it runs a follower's fra
     expect(error).toHaveBeenCalledWith(expect.stringContaining('is not kept'));
   });
 
+  it('keeps the proof of a frame whose group moved after the post, and says nothing', async () => {
+    const { svc, body, authorProof } = await signingService();
+    opened.bytes = body;
+    // A kick or a re-Welcome lands between the post and the check: the tree no longer answers.
+    const send = svc.sendMessage.getMockImplementation()!;
+    svc.sendMessage.mockImplementation(async () => {
+      const sent = await send();
+      svc.memberSignatureKey = async () => {
+        throw new Error('GroupNotFound');
+      };
+      svc.getGroupMemberIdentities.mockRejectedValue(new Error('GroupNotFound'));
+      return sent;
+    });
+    const run = frameHandoverExecutors(() => svc)['emit-frame'];
+    const answer = await run({ ...OP, wantsAuthorProof: true });
+    expect(answer).toHaveProperty('authorProof');
+    expect(authorProof.length).toBeGreaterThan(0);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('answers no proof when no leaf was readable before the send, at debug and no higher', async () => {
+    const { svc, body } = await signingService();
+    opened.bytes = body;
+    svc.getGroupMemberIdentities.mockResolvedValue([]);
+    const run = frameHandoverExecutors(() => svc)['emit-frame'];
+    await expect(run({ ...OP, wantsAuthorProof: true })).resolves.toEqual({ receivedAt: 5 });
+    expect(console.debug).toHaveBeenCalledWith(expect.stringContaining('will not be kept'));
+    expect(error).not.toHaveBeenCalled();
+  });
+
   it('still throws every other failure - a defect stays one', async () => {
     const boom = new Error('network');
-    const svc = { ...keySource({}), sendMessage: vi.fn(async () => Promise.reject(boom)) };
+    const svc = { ...NO_KEYS, sendMessage: vi.fn(async () => Promise.reject(boom)) };
     await expect(frameHandoverExecutors(() => svc)['emit-frame'](OP)).rejects.toBe(boom);
   });
 
@@ -250,7 +288,7 @@ describe("the leader half when the lead leaves it while it runs a follower's fra
     delegateCommitToLeader.mockReset();
     delegateCommitToLeader.mockResolvedValue({ status: 'done', value: { unsent: 'lead-lost' } });
     const refused = await sendFrameFromThisTab(
-      { ...keySource({}), sendMessage: vi.fn() },
+      { ...NO_KEYS, sendMessage: vi.fn() },
       GROUP,
       BYTES
     ).catch((e: unknown) => e);

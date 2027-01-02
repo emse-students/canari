@@ -1597,8 +1597,9 @@ leader's handover answer) and `sendVisibleNotice` records it with the bytes it e
 does for a text. A follower gets it sealed under the device key, and only when it asks. **The proof is
 checked before it is recorded**, because a proof on an acting device's row that fails against an anchored
 pin is refused as forged, and the real notice with it. The tab that SEALED the frame verifies the signature
-on its live state (a follower's copy may not hold the group, or this device's current leaf key, so it never
-re-verifies); the recorder checks only that the proof decodes and names this very device. A proof that
+against the key this device's leaf held just before the send (the encrypt returns no key, and a kick or a
+re-Welcome after the post must not accuse an honest proof); a follower's copy may not hold the group, so it
+never re-verifies, and its sealed answer opens only for the same group and message id. The recorder checks only that the proof decodes and names this very device. A proof that
 fails either, and a leader tab of an older build (none, or a bare string, said once at debug), leave the row
 without one, said by a `[NOTICE] ... no usable author proof` line. Tests: `visibleNotices.test.ts`,
 `restoredAuthorship.test.ts` (the three attacks: a forged system row, a real notice stripped of its proof
