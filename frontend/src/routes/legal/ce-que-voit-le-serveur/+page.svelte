@@ -9,7 +9,7 @@
 <LegalDocument
   title={m.legal_server_sees_title()}
   subtitle={m.legal_server_sees_subtitle()}
-  updated="24/12/2026"
+  updated="02/01/2027"
 >
   <ServerSeesDocument />
 </LegalDocument>
