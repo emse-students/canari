@@ -225,11 +225,15 @@
           l'application renvoie un envoi interrompu. Le pseudo qu'un modérateur donne à un membre
           dans une communauté est connu du serveur, avec qui l'a défini et quand ; il peut être
           signalé, il disparaît quand le membre quitte la communauté ou supprime son compte, et le
-          nom de celui qui l'a défini est effacé à la suppression de son compte. Quand un salon est
-          réglé sur « Mentions », le serveur garde, pour chaque message qui nomme un membre,
-          l'identifiant du message, celui du membre nommé et l'heure, uniquement pour compter ce qui
-          le nomme ; cette ligne est effacée dès que le membre a lu le message, quand le message est
-          supprimé, quand le membre quitte la communauté ou supprime son compte.
+          nom de celui qui l'a défini est effacé à la suppression de son compte. Après l'avoir
+          défini, votre appareil peut en garder une copie le temps d'en envoyer la version chiffrée
+          : le pseudo y est chiffré, mais la communauté et le membre concernés y restent lisibles.
+          Cette copie survit à la déconnexion et est effacée à la suppression de votre compte ou à
+          la réinitialisation de l'appareil. Quand un salon est réglé sur « Mentions », le serveur
+          garde, pour chaque message qui nomme un membre, l'identifiant du message, celui du membre
+          nommé et l'heure, uniquement pour compter ce qui le nomme ; cette ligne est effacée dès
+          que le membre a lu le message, quand le message est supprimé, quand le membre quitte la
+          communauté ou supprime son compte.
         </dd>
       </div>
       <div>

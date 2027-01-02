@@ -20,6 +20,7 @@ import { Workspace } from './entities/workspace.entity';
 import { Channel } from './entities/channel.entity';
 import { ChannelRole } from './entities/channel-role.entity';
 import { ChannelMember } from './entities/channel-member.entity';
+import { SealedNicknameRecord } from './entities/sealed-nickname-record.entity';
 import { ChannelMessage } from './entities/channel-message.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
 import { ContentReport } from '../moderation/entities/content-report.entity';
@@ -85,6 +86,8 @@ maybe('community nicknames against PostgreSQL (migration 149)', () => {
         WorkspaceInvite,
         ContentReport,
         UserModeration,
+        // A nickname write reads it: a version may stand in a sealed record alone.
+        SealedNicknameRecord,
       ],
       synchronize: false,
       uuidExtension: 'pgcrypto',
@@ -690,6 +693,53 @@ maybe('community nicknames against PostgreSQL (migration 149)', () => {
     await service.set(WS, NAMED, NAMED, '');
   });
 
+  it('accepts a report of a version held only by a sealed record, never of a cleared one', async () => {
+    const v = await service.set(WS, MOD, NAMED, 'Version scellee');
+    const [member] = await q(
+      `UPDATE channel_members SET nickname = NULL WHERE "workspaceId" = $1 AND "userId" = $2
+        RETURNING id, "nicknameRev"`,
+      [WS, NAMED]
+    ).then(([rows]) => rows);
+    const file = (reporter: string) =>
+      moderation.createReport({
+        reporterId: reporter,
+        contentType: 'nickname',
+        contentId: v.reportSubject,
+        reason: 'harassment',
+        carriedText: 'Version scellee',
+      });
+    const seal = (isReset: boolean, rev: number) =>
+      q(
+        `INSERT INTO sealed_nickname_records ("workspaceId", "memberId", "counter", "sessionId",
+           "minterUserId", "basedOnPlainRev", "isReset", "nonce", "ciphertext", "signature")
+         VALUES ($1, $2, 1, 's', 'moderator', $3, $4, '\\x00', '\\x00', '\\x00')
+         ON CONFLICT ("memberId", "status")
+         DO UPDATE SET "basedOnPlainRev" = $3, "isReset" = $4`,
+        [WS, member.id, rev, isReset]
+      );
+    const rev = Number(member.nicknameRev);
+    const refused = () =>
+      expect(file(BLOCKER)).rejects.toMatchObject({ response: { code: 'CONTENT_NOT_FOUND' } });
+    // No plaintext and no record: nothing stands.
+    await refused();
+    // A sealed reset, and a record a later plaintext write passed, are cleared versions.
+    // MUTATION: dropping either condition of `nicknameStandsSql` accepts one of these.
+    await seal(true, rev);
+    await refused();
+    await seal(false, rev - 1);
+    await refused();
+    // Nor does one AHEAD of the row: laid there, a later clear would move the revision up to it and
+    // bring the cleared nickname back. MUTATION: `>=` in `nicknameStandsSql` accepts it.
+    await seal(false, rev + 2);
+    await refused();
+    // A current record that names them at the row's revision: the version stands.
+    // MUTATION: `m.nickname IS NOT NULL` alone refuses it with a 404.
+    await seal(false, rev);
+    await expect(file(MEMBER)).resolves.toMatchObject({ contentId: v.reportSubject });
+    await service.set(WS, NAMED, NAMED, '');
+    await q(`DELETE FROM sealed_nickname_records`);
+  });
+
   it('labels whose word a text is, and says when the reporters of one version disagree', async () => {
     const v = await service.set(WS, MOD, NAMED, 'Texte serveur');
     const a = await moderation.createReport({
@@ -700,8 +750,6 @@ maybe('community nicknames against PostgreSQL (migration 149)', () => {
       carriedText: 'Texte A',
     });
     const platformAdmin = { userId: 'platform-admin', isGlobalAdmin: true } as never;
-    // The second reporter files while the version is still shown with its plaintext: a report names a
-    // version, and a nickname report is refused once the plaintext is gone (`assertReportableNickname`).
     const b = await moderation.createReport({
       reporterId: BLOCKER,
       contentType: 'nickname',

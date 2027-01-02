@@ -45,7 +45,11 @@ import {
   LIVE_CHAT_REPORT_TEXT_MAX_BYTES,
 } from '../lives/live.constants';
 import { ContentReport, type ReportContentType } from './entities/content-report.entity';
-import { normalizeNickname, parseNicknameReportSubject } from '../channels/community-nicknames';
+import {
+  nicknameStandsSql,
+  normalizeNickname,
+  parseNicknameReportSubject,
+} from '../channels/community-nicknames';
 import { UserModeration } from './entities/user-moderation.entity';
 import { sanitizeLog } from '../common/log.utils';
 import {
@@ -443,7 +447,7 @@ export class ModerationService {
       `SELECT m."nicknameSetBy" AS "setBy"
          FROM channel_members m
         WHERE m.id = $1
-          AND m.nickname IS NOT NULL
+          AND ${nicknameStandsSql('m')}
           AND floor(extract(epoch FROM m."nicknameSetAt") * 1000) = $2
           AND EXISTS (SELECT 1 FROM channel_members r
                        WHERE r."workspaceId" = m."workspaceId" AND r."userId" = $3)

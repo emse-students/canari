@@ -65,6 +65,7 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
 }));
 
 const { useConversations } = await import('./useConversations.svelte');
+const { notifNav } = await import('$lib/stores/notifNav.svelte');
 
 const SALON = 'channel_7d2f0aa0-0000-4000-8000-000000000001';
 
@@ -425,5 +426,127 @@ describe("a salon's stored page", () => {
     // On screen, first, as always; in the store, absent.
     expect(convs.conversations.get(SALON)?.messages.map((m) => m.isSystem)).toEqual([true, false]);
     expect(storage.saveMessages).toHaveBeenCalledWith([expect.objectContaining({ id: 'a' })], 'k');
+  });
+});
+
+describe('a salon reached before the session draws its stored page', () => {
+  /** The landing's preview of a salon: the row comes from the community list, as the shell gives it. */
+  function land(convs: ReturnType<typeof useConversations>, storage: unknown, sessionUp = false) {
+    notifNav.navigate(SALON, 'tap');
+    return convs.previewLandingTarget({
+      storage: storage as never,
+      deviceKeyB64: 'k',
+      userId: 'u1',
+      messageReactions: new ReactionsByConversation(),
+      isSessionUp: () => sessionUp,
+      log: vi.fn(),
+      drawSalonRow: (id) => {
+        convs.conversations.set(id, salon());
+        return true;
+      },
+    });
+  }
+  const ids = (convs: ReturnType<typeof useConversations>) =>
+    convs.conversations.get(SALON)?.messages.map((m) => m.id);
+
+  beforeEach(() => notifNav.clear());
+
+  it('draws it from the device alone, and the server page then withdraws a deleted message', async () => {
+    // `b` is the NEWEST stored row: only the unconfirmed record can withdraw it.
+    const storage = makeStorage([storedRow('a', 1_000), storedRow('b', 2_000)]);
+    const convs = useConversations();
+
+    await land(convs, storage);
+
+    expect(ids(convs)).toEqual(['a', 'b']);
+    expect(convs.landingPreviewKey).toBe(SALON);
+    expect(listMessages).not.toHaveBeenCalled();
+    expect(storage.calls).toEqual(['read']);
+
+    convs.endLandingPreview();
+    listMessages.mockResolvedValue([{ id: 'a', at: 1_000 }]);
+    await convs.loadHistoryForConversation(SALON, SALON, makeCtx(storage));
+    expect(ids(convs)).toEqual(['a']);
+  });
+
+  it('draws nothing once the session owns the salon', async () => {
+    const storage = makeStorage([storedRow('a', 1_000)]);
+    const convs = useConversations();
+
+    await land(convs, storage, true);
+
+    expect(storage.calls).toEqual([]);
+    expect(convs.conversations.has(SALON)).toBe(false);
+  });
+
+  it('a login that does not finish removes the row and what it drew', async () => {
+    const storage = makeStorage([storedRow('a', 1_000)]);
+    const convs = useConversations();
+    await land(convs, storage);
+    expect(ids(convs)).toEqual(['a']);
+
+    convs.discardLandingPreview('device revoked', new ReactionsByConversation(), vi.fn());
+
+    expect(convs.conversations.has(SALON)).toBe(false);
+  });
+
+  it('refuses the copy when a load of the salon started and ended during the read', async () => {
+    let release!: (rows: StoredMessage[]) => void;
+    // The first read is the preview's and is held; the load's own read finds nothing new.
+    let reads = 0;
+    const storage = makeStorage(() =>
+      reads++ === 0 ? new Promise((resolve) => (release = resolve)) : Promise.resolve([])
+    );
+    const convs = useConversations();
+    const preview = land(convs, storage);
+    await until(() => reads === 1);
+
+    // The salon was emptied on the server: nothing is on screen to show that a load ran.
+    listMessages.mockResolvedValue([]);
+    await convs.loadHistoryForConversation(SALON, SALON, makeCtx(storage));
+    release([storedRow('a', 1_000)]);
+    await preview;
+
+    expect(ids(convs)).toEqual([]);
+  });
+
+  it('refuses the copy at localReady once a load of the salon has completed', async () => {
+    const storage = makeStorage([storedRow('a', 1_000)]);
+    const convs = useConversations();
+    convs.conversations.set(SALON, salon());
+    listMessages.mockResolvedValue([]);
+    await convs.loadHistoryForConversation(SALON, SALON, makeCtx(storage));
+
+    await convs.openConversationThread(SALON, SALON, makeCtx(storage), false);
+
+    expect(ids(convs)).toEqual([]);
+  });
+
+  it('adopts a salon row another path already put in the map', async () => {
+    const storage = makeStorage([storedRow('a', 1_000)]);
+    const convs = useConversations();
+    convs.conversations.set(SALON, salon());
+
+    await land(convs, storage);
+
+    expect(convs.landingPreviewKey).toBe(SALON);
+    convs.previewSelect(SALON);
+    expect(convs.selectedContact).toBe(SALON);
+    convs.discardLandingPreview('login refused', new ReactionsByConversation(), vi.fn());
+    expect(convs.conversations.has(SALON)).toBe(false);
+  });
+
+  it('a salon opened at localReady records its stored rows too', async () => {
+    const storage = makeStorage([storedRow('a', 1_000), storedRow('b', 2_000)]);
+    const convs = useConversations();
+    convs.conversations.set(SALON, salon());
+
+    await convs.openConversationThread(SALON, SALON, makeCtx(storage), false);
+
+    expect(ids(convs)).toEqual(['a', 'b']);
+    expect(listMessages).not.toHaveBeenCalled();
+    listMessages.mockResolvedValue([{ id: 'a', at: 1_000 }]);
+    await convs.loadHistoryForConversation(SALON, SALON, makeCtx(storage));
+    expect(ids(convs)).toEqual(['a']);
   });
 });
