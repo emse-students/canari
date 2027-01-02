@@ -14,6 +14,8 @@ import { setCurrentUserId } from '$lib/stores/userState.svelte';
 import { emptyPostComposerDraft, savePostComposerDraft } from '$lib/posts/postComposerDraft';
 import { cameraOverlayStub } from '../reels/cameraOverlayStub.test-helper';
 import type { Association } from '$lib/associations/api';
+import { loadCameraOverlay } from '$lib/components/shared/lazyOverlays';
+import { overlayDrawn } from '$lib/components/shared/lazyOverlays.test-helper';
 
 const ENTITIES = vi.hoisted(() => [
   { id: 'list-1', name: 'Liste Kraken', slug: 'kraken', type: 'list' },
@@ -142,6 +144,7 @@ describe('CreatePostForm - "Entre étudiants"', () => {
     flushSync();
     target.querySelector<HTMLButtonElement>('button[data-post-camera]')!.click();
     flushSync();
+    await overlayDrawn(loadCameraOverlay);
     expect(cameraOverlayStub.last?.composerStart).toEqual({
       caption: 'la soirée',
       identity: 'list-1',

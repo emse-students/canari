@@ -15,6 +15,8 @@ import { it, expect, afterEach, vi } from 'vitest';
 import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
 import PostComposerBar from './PostComposerBar.svelte';
 import { m } from '$lib/paraglide/messages';
+import { loadCameraOverlay } from '$lib/components/shared/lazyOverlays';
+import { overlayDrawn } from '$lib/components/shared/lazyOverlays.test-helper';
 
 // The camera chip mounts the real capture screen: no server for its cap, no lens to open. Both are
 // answered here, or every run prints a refused connection and a missing `getUserMedia`.
@@ -188,7 +190,7 @@ it.each([
   ['the post EDITOR (no reel): every take is attached', false, 'post-edit'],
 ] as const)(
   'has ONE camera chip, a button opening the in-app overlay - %s',
-  (_, isNew, destination) => {
+  async (_, isNew, destination) => {
     const reel = { caption: '', identity: '', onpublished: vi.fn() };
     const { target } = mountBar(isNew ? { reel } : {});
     expect(target.querySelectorAll('input[capture]')).toHaveLength(0);
@@ -198,6 +200,7 @@ it.each([
 
     chips[0].click();
     flushSync();
+    await overlayDrawn(loadCameraOverlay);
 
     expect(
       document.querySelector('[data-camera-overlay]')?.getAttribute('data-camera-overlay')

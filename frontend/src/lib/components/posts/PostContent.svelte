@@ -6,7 +6,8 @@
   import ReplayCard from './ReplayCard.svelte';
   import { isReplay } from '$lib/live/replayTimeline';
   import { viewerPostOf } from '$lib/reels/fullScreenPost';
-  import ReelViewer from '$lib/components/reels/ReelViewer.svelte';
+  import LazyOverlay from '$lib/components/shared/LazyOverlay.svelte';
+  import { loadReelViewer } from '$lib/components/shared/lazyOverlays';
   import { NO_FURTHER_REELS } from '$lib/reels/allReels';
   import { feedReelsContinue } from '$lib/reels/infiniteReels';
   import { ReelStream } from '$lib/reels/reelStream.svelte';
@@ -399,12 +400,16 @@
 {/snippet}
 
 {#if reelViewerOpen}
-  <ReelViewer
-    startPost={viewerPost!}
-    startMediaIndex={reelStartIndex}
-    {likerId}
-    loadPage={reelContinues && reelStream ? reelStream.loader : NO_FURTHER_REELS}
-    orderChoice={reelContinues && reelStream ? reelStream.choice : undefined}
-    onClose={closeReelViewer}
-  />
+  <LazyOverlay name="reel viewer" load={loadReelViewer} onClose={closeReelViewer}>
+    {#snippet children(Viewer)}
+      <Viewer
+        startPost={viewerPost!}
+        startMediaIndex={reelStartIndex}
+        {likerId}
+        loadPage={reelContinues && reelStream ? reelStream.loader : NO_FURTHER_REELS}
+        orderChoice={reelContinues && reelStream ? reelStream.choice : undefined}
+        onClose={closeReelViewer}
+      />
+    {/snippet}
+  </LazyOverlay>
 {/if}

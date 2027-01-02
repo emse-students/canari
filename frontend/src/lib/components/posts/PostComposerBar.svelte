@@ -13,7 +13,8 @@
     ALargeSmall,
     X,
   } from '@lucide/svelte';
-  import CameraOverlay from '$lib/components/reels/CameraOverlay.svelte';
+  import LazyOverlay from '$lib/components/shared/LazyOverlay.svelte';
+  import { loadCameraOverlay } from '$lib/components/shared/lazyOverlays';
   import type { ComposerReelState } from '$lib/posts/composerReelState';
   import MarkdownComposerToolbar from '$lib/components/shared/MarkdownComposerToolbar.svelte';
   import DateTimeField from '$lib/components/ui/DateTimeField.svelte';
@@ -199,16 +200,20 @@
 </script>
 
 {#if cameraOpen}
-  <CameraOverlay
-    destination={reel ? 'post' : 'post-edit'}
-    oncapture={(file) => {
-      Log.d('POST_COMPOSER', `camera take handed over (${file.type}, ${file.size} bytes)`);
-      onFiles([file]);
-    }}
-    onclose={() => (cameraOpen = false)}
-    composerStart={reel?.start}
-    onpublished={reel?.onpublished}
-  />
+  <LazyOverlay name="camera" load={loadCameraOverlay} onClose={() => (cameraOpen = false)}>
+    {#snippet children(Camera)}
+      <Camera
+        destination={reel ? 'post' : 'post-edit'}
+        oncapture={(file: File) => {
+          Log.d('POST_COMPOSER', `camera take handed over (${file.type}, ${file.size} bytes)`);
+          onFiles([file]);
+        }}
+        onclose={() => (cameraOpen = false)}
+        composerStart={reel?.start}
+        onpublished={reel?.onpublished}
+      />
+    {/snippet}
+  </LazyOverlay>
 {/if}
 
 <div class="flex flex-col gap-2">

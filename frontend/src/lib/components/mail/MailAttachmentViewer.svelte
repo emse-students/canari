@@ -5,7 +5,8 @@
    * `VideoPlayer`), nothing mail-specific drawn here. Its own Download goes through the one reporting
    * path of every download (`downloadDecryptedFile`).
    */
-  import PdfViewerModal from '$lib/components/shared/PdfViewerModal.svelte';
+  import LazyOverlay from '$lib/components/shared/LazyOverlay.svelte';
+  import { loadPdfViewer } from '$lib/components/shared/lazyOverlays';
   import MediaLightbox from '$lib/components/shared/MediaLightbox.svelte';
   import VideoPlayer from '$lib/components/shared/VideoPlayer.svelte';
   import VoiceMessagePlayer from '$lib/components/messages/VoiceMessagePlayer.svelte';
@@ -31,7 +32,11 @@
 </script>
 
 {#if kind === 'pdf'}
-  <PdfViewerModal {url} {fileName} {onClose} onDownload={save} />
+  <LazyOverlay name="PDF reader" load={loadPdfViewer} {onClose}>
+    {#snippet children(PdfViewer)}
+      <PdfViewer {url} {fileName} {onClose} onDownload={save} />
+    {/snippet}
+  </LazyOverlay>
 {:else}
   <MediaLightbox open {onClose} title={fileName} onDownload={save}>
     {#if kind === 'image'}

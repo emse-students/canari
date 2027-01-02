@@ -7,6 +7,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import PostContent from './PostContent.svelte';
+import { loadReelViewer } from '$lib/components/shared/lazyOverlays';
+import { overlayDrawn } from '$lib/components/shared/lazyOverlays.test-helper';
 
 vi.mock('./PostMedia.svelte', async () => ({
   default: (await import('./PostMediaOpenStub.test-helper.svelte')).default,
@@ -133,7 +135,7 @@ describe('PostContent gallery', () => {
     expect(more.getAttribute('aria-label')).toMatch(/1/);
   });
 
-  it('draws nine as a 2x2 whose "+5" opens the viewer at the fourth media, over all nine', () => {
+  it('draws nine as a 2x2 whose "+5" opens the viewer at the fourth media, over all nine', async () => {
     const target = render(images(9));
     expect(cells(target)).toHaveLength(4);
     const more = target.querySelector<HTMLButtonElement>('[data-gallery-more]')!;
@@ -141,17 +143,19 @@ describe('PostContent gallery', () => {
     expect(more.getAttribute('aria-label')).toMatch(/5/);
     more.click();
     flushSync();
+    await overlayDrawn(loadReelViewer);
     expect(openedAt(target)).toEqual({ index: '3', count: '9' });
   });
 
-  it('opens the viewer at the touched cell', () => {
+  it('opens the viewer at the touched cell', async () => {
     const target = render(images(4));
     cells(target)[2].querySelector<HTMLButtonElement>('[data-post-media-open]')!.click();
     flushSync();
+    await overlayDrawn(loadReelViewer);
     expect(openedAt(target)).toEqual({ index: '2', count: '4' });
   });
 
-  it('draws a file as a card under the grid, never as a cell, without renumbering the pictures', () => {
+  it('draws a file as a card under the grid, never as a cell, without renumbering the pictures', async () => {
     const target = render([image(0), file, image(1), image(2)]);
     expect(cells(target).map((cell) => cell.querySelector('button')!.dataset.mediaId)).toEqual([
       'm-0',
@@ -166,6 +170,7 @@ describe('PostContent gallery', () => {
 
     cells(target)[2].querySelector<HTMLButtonElement>('[data-post-media-open]')!.click();
     flushSync();
+    await overlayDrawn(loadReelViewer);
     expect(openedAt(target)).toEqual({ index: '2', count: '3' });
   });
 
@@ -202,17 +207,19 @@ describe('PostContent duplicate media', () => {
 });
 
 describe('PostContent gallery viewer: one viewer for every media', () => {
-  it('a lone picture opens the CanaReels viewer too, never a second viewer', () => {
+  it('a lone picture opens the CanaReels viewer too, never a second viewer', async () => {
     const target = render([image(0)]);
     target.querySelector<HTMLButtonElement>('[data-post-media-open]')!.click();
     flushSync();
+    await overlayDrawn(loadReelViewer);
     expect(openedAt(target)).toEqual({ index: '0', count: '1' });
   });
 
-  it('a post of more than ten pictures opens the viewer over all of them', () => {
+  it('a post of more than ten pictures opens the viewer over all of them', async () => {
     const target = render(images(12));
     target.querySelector<HTMLButtonElement>('[data-gallery-more]')!.click();
     flushSync();
+    await overlayDrawn(loadReelViewer);
     expect(openedAt(target)).toEqual({ index: '3', count: '12' });
   });
 });

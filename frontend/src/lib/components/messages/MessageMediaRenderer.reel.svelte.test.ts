@@ -13,6 +13,8 @@ import MessageMediaRenderer from './MessageMediaRenderer.svelte';
 import type { MediaRef } from '$lib/media';
 import { m } from '$lib/paraglide/messages';
 import { resetGoneReelCopiesForTest } from '$lib/reels/chatReelCache';
+import { loadReelViewer } from '$lib/components/shared/lazyOverlays';
+import { overlayDrawn } from '$lib/components/shared/lazyOverlays.test-helper';
 
 vi.mock('$lib/components/reels/ReelViewer.svelte', async () => ({
   default: (await import('../reels/ReelViewerStub.test-helper.svelte')).default,
@@ -90,11 +92,8 @@ describe('MessageMediaRenderer - a reel message', () => {
   it('opens the viewer on the tap, handing it the message as a post with its key', async () => {
     render(video({ intent: 'reel-message', durationMs: 42_000 }), { textContent: 'la legende' });
     tile()!.click();
-    for (let i = 0; i < 4; i++) {
-      await Promise.resolve();
-      await tick();
-    }
     flushSync();
+    await overlayDrawn(loadReelViewer);
     const stub = document.querySelector<HTMLElement>('[data-reel-viewer-stub]')!;
     expect(stub).not.toBeNull();
     expect(stub.dataset.postId).toBe('msg-1');
@@ -137,6 +136,7 @@ describe('MessageMediaRenderer - a reel whose file is gone before its hint (RC-6
       await Promise.resolve();
       await tick();
     }
+    await overlayDrawn(loadReelViewer);
     flushSync();
   }
 
