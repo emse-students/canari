@@ -285,9 +285,9 @@ export class UploadSessionService {
       ...(shape.headerHex ? { headerHex: shape.headerHex } : { encoding: SINGLE_BLOCK_ENCODING }),
       createdAt: now,
       expiresAt: now + this.ttlMs,
-      // A ticketed session is held for its whole window: its first part may leave long after this
-      // answer (a phone with no network), and only this account could reopen a lapsed one.
-      touched: minted !== null,
+      // A ticket buys no longer window: every Android session carries one, and one whose opening
+      // answer was lost must free its caps after the short window. The first part touches it.
+      touched: false,
       ...(minted ? { ticketHash: minted.ticketHash } : {}),
       completingBoot: null,
       // Counted against its opener only until the budget below has been reserved.

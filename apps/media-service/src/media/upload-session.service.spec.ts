@@ -1902,11 +1902,22 @@ describe('the upload ticket: what a phone sends parts with once the app is left'
     expect(r.stored.find((o) => o.id === mediaId)!.bytes.equals(blob)).toBe(true);
   });
 
-  it('holds its session for the whole window before the first part', async () => {
+  it('frees a ticketed session that received nothing after the short window', async () => {
     const r = rig();
-    const ticketed = await open(r);
-    const plain = await open(r, 'alice', false);
-    expect(ticketed.expiresAt - plain.expiresAt).toBeGreaterThan(23 * 60 * 60 * 1000);
+    const { ticket, uploadId, expiresAt } = await open(r);
+    const row = (await r.meta.sessions.get(uploadId))!.session;
+    expect(expiresAt).toBe(row.createdAt + 15 * 60 * 1000);
+    const now = jest.spyOn(Date, 'now').mockReturnValue(expiresAt);
+    await expect(r.svc.statusByTicket(ticket, uploadId)).rejects.toThrow(NotFoundException);
+    now.mockRestore();
+  });
+
+  it('holds it for its whole window once a first part arrived by ticket', async () => {
+    const r = rig();
+    const { ticket, uploadId, blob } = await open(r);
+    await put(r, ticket, uploadId, blob, 0);
+    const row = (await r.meta.sessions.get(uploadId))!.session;
+    expect((await r.svc.statusByTicket(ticket, uploadId)).expiresAt).toBe(row.expiresAt);
   });
 
   it('opens no other session, and nothing without it', async () => {

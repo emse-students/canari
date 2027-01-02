@@ -15,7 +15,7 @@
  * - `canariAudio.pullMediaVolume()` asks the shell to dispatch the `canari-device-volume` event
  *   (the pull iOS already uses); it replaces the synchronous `mediaVolume()`.
  * - `canariCall.isDndRegrantOwed()`, `canariDeviceLock.unlockedAndActive()` and `canariDeepLink.claim(url)` return a Promise<boolean>,
- *   `canariWakes.begin()` a Promise<number> (the session, -1 for none), `canariWakes.proven(begun)` a Promise<boolean>, and `canariProcessExit.take()` a Promise<string>, answered by the shell through
+ *   `canariUpload.part(...)` a Promise<boolean> (the part is on disk), `canariWakes.begin()` a Promise<number> (the session, -1 for none), `canariWakes.proven(begun)` a Promise<boolean>, and `canariProcessExit.take()` a Promise<string>, answered by the shell through
  *   `window.__canariBridgeAnswer(id, nonce, value)`; a request still pending when the document hides is REJECTED with an error whose `pageHidden` is true, never left hanging.
  *
  * A missing port is a defect, said once at error level, and the call is dropped: there is no
@@ -36,7 +36,7 @@ var CANARI_BRIDGE_SPEC = {
   canariDeepLink: { fire: ['acknowledge'], ask: ['claim'] },
   canariProcessExit: { fire: ['acknowledge'], ask: ['take'] },
   canariWakes: { ask: ['begin', 'proven'] },
-  canariUpload: { fire: ['part', 'cancel'] },
+  canariUpload: { fire: ['cancel', 'cancelAll'], ask: ['part'] },
   canariCall: {
     fire: [
       'start',

@@ -17,8 +17,36 @@ import { toBase64 } from '$lib/utils/hex';
 
 /** The Android shell's uploader, as the page bridge exposes it. */
 export interface AwayUploadShell {
-  part(uploadId: string, index: number, baseUrl: string, ticket: string, base64: string): void;
+  /** Resolves `true` once the part is on disk; the page seals no other before it. */
+  part(
+    uploadId: string,
+    index: number,
+    baseUrl: string,
+    ticket: string,
+    base64: string
+  ): Promise<boolean>;
   cancel(uploadId: string): void;
+  /** Ends every upload the phone holds and deletes its parts. */
+  cancelAll(): void;
+}
+
+/** Bumped by {@link eraseAwayUploads}: an upload begun before it hands nothing more to the phone. */
+let erasures = 0;
+
+/**
+ * Ends every upload the phone holds, and deletes the parts: a sign-out or a device revoke must leave
+ * no file of the account behind, nor a worker still sending it. Nothing where there is no shell.
+ */
+export function eraseAwayUploads(
+  why: string,
+  win: { canariUpload?: AwayUploadShell } | undefined = typeof window === 'undefined'
+    ? undefined
+    : (window as { canariUpload?: AwayUploadShell })
+): void {
+  erasures++;
+  if (!win?.canariUpload) return;
+  console.log(`[UPLOAD-AWAY] ${why}: the phone's uploads are ended and their parts deleted`);
+  win.canariUpload.cancelAll();
 }
 
 /** What `uploadResumable` needs of the phone. */
@@ -27,8 +55,8 @@ export interface AwayUpload {
   isAway(): boolean;
   /** Calls `left` when the app leaves the screen and `back` when it returns; returns the stop. */
   watch(on: { left: () => void; back: () => void }): () => void;
-  /** Gives one sealed part to the shell. */
-  send(uploadId: string, index: number, ticket: string, bytes: Uint8Array): void;
+  /** Gives one sealed part to the shell; resolves `false` when the shell did not keep it. */
+  send(uploadId: string, index: number, ticket: string, bytes: Uint8Array): Promise<boolean>;
   /** Ends the shell's work for a session and deletes what it was given. */
   cancel(uploadId: string): void;
 }
@@ -50,6 +78,7 @@ export function awayUpload(
   if (!shell || !doc) return undefined;
   const isAway = () => doc.visibilityState === 'hidden';
   const absolute = () => new URL(ticketBaseUrl, doc.baseURI).href;
+  const born = erasures;
   return {
     isAway,
     watch({ left, back }) {
@@ -57,8 +86,8 @@ export function awayUpload(
       doc.addEventListener('visibilitychange', onChange);
       return () => doc.removeEventListener('visibilitychange', onChange);
     },
-    send: (uploadId, index, ticket, bytes) =>
-      shell.part(uploadId, index, absolute(), ticket, toBase64(bytes)),
+    send: async (uploadId, index, ticket, bytes) =>
+      born === erasures && shell.part(uploadId, index, absolute(), ticket, toBase64(bytes)),
     cancel: (uploadId) => shell.cancel(uploadId),
   };
 }

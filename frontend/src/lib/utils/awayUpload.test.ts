@@ -1,21 +1,40 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
-import { awayUpload, type AwayUploadShell } from './awayUpload';
+import { awayUpload, eraseAwayUploads, type AwayUploadShell } from './awayUpload';
 
 function visibility(state: 'hidden' | 'visible') {
   Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
   document.dispatchEvent(new Event('visibilitychange'));
 }
 
+const fakeShell = (): AwayUploadShell => ({
+  part: vi.fn(async () => true),
+  cancel: vi.fn(),
+  cancelAll: vi.fn(),
+});
+
 describe('awayUpload', () => {
+  it('ends every upload of the phone, and hands it nothing more from one begun before', async () => {
+    const shell = fakeShell();
+    const win = { canariUpload: shell };
+    const before = awayUpload('/api/x', win)!;
+    eraseAwayUploads('signed out', win);
+    expect(shell.cancelAll).toHaveBeenCalledTimes(1);
+    expect(await before.send('id', 0, 'secret', new Uint8Array([1]))).toBe(false);
+    expect(shell.part).not.toHaveBeenCalled();
+    expect(await awayUpload('/api/x', win)!.send('id', 0, 'secret', new Uint8Array([1]))).toBe(
+      true
+    );
+  });
+
   it('is absent where no shell can carry an upload', () => {
     expect(awayUpload('/api/x', {})).toBeUndefined();
   });
 
-  it('hands the shell base64 bytes and an absolute address, and follows the visibility', () => {
-    const shell: AwayUploadShell = { part: vi.fn(), cancel: vi.fn() };
+  it('hands the shell base64 bytes and an absolute address, and follows the visibility', async () => {
+    const shell = fakeShell();
     const away = awayUpload('/api/media/upload/ticket/session', { canariUpload: shell })!;
-    away.send('id', 2, 'secret', new Uint8Array([1, 2, 3]));
+    await away.send('id', 2, 'secret', new Uint8Array([1, 2, 3]));
     const url = new URL('/api/media/upload/ticket/session', document.baseURI).href;
     expect(shell.part).toHaveBeenCalledWith('id', 2, url, 'secret', 'AQID');
     away.cancel('id');

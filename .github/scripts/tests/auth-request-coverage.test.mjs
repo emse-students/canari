@@ -93,11 +93,11 @@ const PUBLIC_BY_INTENT = [
   },
   {
     route: "PUT /media/upload/ticket/session/:id/parts/:index",
-    why: "served by its own nginx location with no auth_request (`/api/media/upload/ticket/`), for a phone whose app was left: the handler refuses a caller without the upload ticket of that one session (upload-ticket.ts, 401), pinned by upload-session.service.spec.ts",
+    why: "listed here because this parser cannot see a `^~` block: it is served by `^~ /api/media/upload/ticket/`, which has no auth_request (held by upload-ticket-route.test.mjs), for a phone whose app was left: the handler refuses a caller without the upload ticket of that one session (upload-ticket.ts, 401), pinned by upload-session.service.spec.ts",
   },
   {
     route: "GET /media/upload/ticket/session/:id",
-    why: "served by its own nginx location with no auth_request (`/api/media/upload/ticket/`), for a phone whose app was left: the handler refuses a caller without the upload ticket of that one session (upload-ticket.ts, 401), pinned by upload-session.service.spec.ts",
+    why: "listed here because this parser cannot see a `^~` block: it is served by `^~ /api/media/upload/ticket/`, which has no auth_request (held by upload-ticket-route.test.mjs), for a phone whose app was left: the handler refuses a caller without the upload ticket of that one session (upload-ticket.ts, 401), pinned by upload-session.service.spec.ts",
   },
   {
     route: "GET /media/limits",

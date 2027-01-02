@@ -1035,14 +1035,18 @@ function phone(server: FakeSessionServer) {
         on = listeners;
         return () => {};
       },
-      send(uploadId: string, index: number, ticket: string, bytes: Uint8Array) {
+      async send(uploadId: string, index: number, ticket: string, bytes: Uint8Array) {
         given.push(index);
         tickets.push(ticket);
         const s = server.sessions.get(uploadId)!;
         s.data.set(bytes, index * s.partBytes);
         s.received.add(index);
         waiting.splice(0).forEach((r) => r());
+        await this.gate;
+        return true;
       },
+      /** What an acknowledgement waits on. */
+      gate: Promise.resolve(),
       cancel: (id: string) => void cancelled.push(id),
     },
   };
@@ -1090,6 +1094,49 @@ describe('the hand-off to the phone when the app is left', () => {
     expect(server.sent.filter((r) => r.method === 'PUT')).toEqual([]);
     // What the phone was given is the blob itself.
     await decrypts(server, mediaId, keyHex, ivHex, plaintext);
+  });
+
+  it('hands one part at a time, and none once the app has returned', async () => {
+    const server = new FakeSessionServer();
+    const p = phone(server);
+    let acknowledge!: () => void;
+    p.away.gate = new Promise<void>((r) => (acknowledge = r));
+    p.leave();
+    const done = up({
+      plaintext,
+      retentionClass: 'chat-reel',
+      port: server.port(),
+      persist: rowStore().persist,
+      away: p.away,
+    });
+    await p.received(1);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(p.given).toHaveLength(1);
+    p.come();
+    acknowledge();
+    await done;
+    expect(p.given).toHaveLength(1);
+  });
+
+  it('does not hand over a part whose sealing outlived the absence', async () => {
+    const server = new FakeSessionServer();
+    const p = phone(server);
+    p.leave();
+    // The app is back after the loop's own check, while the part is being sealed.
+    const real = crypto.subtle.encrypt.bind(crypto.subtle);
+    const seal = vi.spyOn(crypto.subtle, 'encrypt').mockImplementation((...args) => {
+      p.come();
+      return real(...args);
+    });
+    await up({
+      plaintext,
+      retentionClass: 'chat-reel',
+      port: server.port(),
+      persist: rowStore().persist,
+      away: p.away,
+    });
+    seal.mockRestore();
+    expect(p.given).toEqual([]);
   });
 
   it('ends the wait on a cancel, and leaves the phone its work', async () => {

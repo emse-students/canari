@@ -1312,6 +1312,7 @@ server {\n\
     # which opens nothing but "add a part" and "which parts are held". No auth_request, and no identity\n\
     # header a client could forge. A part is at most 8 MiB.\n\
     location ^~ /api/media/upload/ticket/ {\n\
+    limit_except GET PUT { deny all; }\n\
     client_max_body_size 10m;\n\
     client_body_buffer_size 10m;\n\
     proxy_set_header X-User-Id "";\n\

@@ -126,10 +126,11 @@ of which only the SHA-256 is kept, on the session row (migration 005; no new sec
 | Never opens | `init`, `complete`, `DELETE`: publishing stays with the account's token |
 | Lifetime | the session's window, capped at 24 h from its opening; the ticket goes with the row |
 | Refusals | 401 missing, wrong or lapsed ticket; 404 session gone |
-| Edge | nginx `^~ /api/media/upload/ticket/`: no `auth_request`, identity headers cleared, 10m body |
+| Edge | nginx `^~ /api/media/upload/ticket/`: no `auth_request`, GET and PUT only, identity headers cleared, 10m body |
 
-A ticketed session is held for its whole window before its first part (an untouched one lapses after
-15 min): the phone may have no network when the app is left, and it cannot open a session itself.
+A ticket buys no longer window: a session that never received a part lapses after 15 min, by token
+or ticket, so a lost opening answer frees its caps. A phone with no network for that long is refused
+and the app reopens when it returns.
 A suspended account's ticket can still add parts to its own open session; it cannot publish them.
 
 ## The hand-off to the phone when the app is left (Android; 2027-01-02, reversible)
@@ -140,13 +141,15 @@ needed a contract for. The one chosen, in `awayUpload.ts` and `resumableUpload.t
 1. The page asks for a ticket only where the shell can take over (`window.canariUpload`, a
    [page bridge](../frontend/mobile.md)), and keeps it in the row that already holds the CEK.
 2. When the app leaves the screen it seals every part the server does not hold, parts in flight
-   included (the page may be killed before they land), and gives each to the shell with the ticket.
-   It starts no new part while away.
+   included (the page may be killed before they land), and gives them to the shell with the ticket, one at
+   a time, each acknowledged once on disk. It starts no new part while away.
 3. The shell writes the ciphertext to `cacheDir/upload-away/<session>/` and runs
    `AwayUploadWorker` (connected network, expedited from Android 12; no notification). A part file is
    deleted once the API says it is held; a refusal from the API deletes them all.
 4. On return the page cancels that work, then reads the session: the server is the only authority on
    what is held. A part in flight on both sides is the same bytes and replaces itself.
+
+A sign-out or a device revoke ends every worker and deletes every part (`canariUpload.cancelAll`).
 
 What the shell cannot do: `complete`. A video whose parts all left while the app was away is
 published when the app is next opened. Only the file being uploaded is handed off; files queued

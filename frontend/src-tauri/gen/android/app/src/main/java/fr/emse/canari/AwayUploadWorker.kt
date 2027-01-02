@@ -49,7 +49,7 @@ class AwayUploadWorker(context: Context, params: WorkerParameters) : Worker(cont
             Log.w(TAG, "doWork: session $id has parts still owed, asked again later") // log-safe: a random session id
             return Result.retry()
         }
-        dir.delete() // Only once empty: parts written since the listing have their own request.
+        deleteIfEmpty(dir)
         return Result.success()
     }
 
@@ -81,6 +81,7 @@ class AwayUploadWorker(context: Context, params: WorkerParameters) : Worker(cont
 
     companion object {
         private const val TAG = "CanariAwayUpload"
+        private const val WORK_TAG = "away_upload"
         private const val KEY_ID = "uploadId"
         private const val KEY_URL = "url"
         private const val KEY_TICKET = "ticket"
@@ -93,10 +94,17 @@ class AwayUploadWorker(context: Context, params: WorkerParameters) : Worker(cont
 
         private fun workName(id: String) = "away_upload_$id"
 
+        /** On the writes' thread: a delete between their `mkdirs` and their write would lose a part. */
+        private fun deleteIfEmpty(dir: File) {
+            // `delete` refuses a directory that holds a part, which then has its own request.
+            files.execute { dir.delete() }
+        }
+
         /** Writes one sealed part and asks for a run over its session (`canariUpload.part`). */
-        fun part(context: Context, id: String, index: Int, url: String, ticket: String, base64: String) {
+        fun part(context: Context, id: String, index: Int, url: String, ticket: String, base64: String, done: (Boolean) -> Unit) {
             if (!isUploadId(id) || index < 0 || !awayUrlAccepted(url, BuildConfig.DEBUG)) {
                 Log.e(TAG, "part: refused, not a session id, a part index and an https address")
+                done(false)
                 return
             }
             files.execute {
@@ -107,10 +115,13 @@ class AwayUploadWorker(context: Context, params: WorkerParameters) : Worker(cont
                     partial.writeBytes(Base64.decode(base64, Base64.DEFAULT))
                     if (!partial.renameTo(File(dir, partFileName(index)))) throw IOException("rename refused")
                     enqueue(context, id, url, ticket)
+                    done(true)
                 } catch (e: IOException) {
                     Log.e(TAG, "part: not written, the app sends it on return: ${e.javaClass.simpleName}") // log-safe: class name only
+                    done(false)
                 } catch (e: IllegalArgumentException) {
                     Log.e(TAG, "part: not base64, not written")
+                    done(false)
                 }
             }
         }
@@ -130,6 +141,17 @@ class AwayUploadWorker(context: Context, params: WorkerParameters) : Worker(cont
             }
         }
 
+        /** A sign-out or a revoke: every upload ends and every part goes (`canariUpload.cancelAll`). */
+        fun cancelAll(context: Context) {
+            files.execute {
+                WorkManager.getInstance(context).cancelAllWorkByTag(WORK_TAG)
+                val root = File(context.cacheDir, "upload-away")
+                if (root.exists() && !root.deleteRecursively()) {
+                    Log.w(TAG, "cancelAll: parts left in the cache")
+                }
+            }
+        }
+
         private fun enqueue(context: Context, id: String, url: String, ticket: String) {
             val request = OneTimeWorkRequestBuilder<AwayUploadWorker>()
                 .setInputData(
@@ -137,6 +159,7 @@ class AwayUploadWorker(context: Context, params: WorkerParameters) : Worker(cont
                 )
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .addTag(WORK_TAG)
             // Expedited only where it needs no foreground notification (Android 12 on).
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 request.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)

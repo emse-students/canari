@@ -5,8 +5,9 @@
   "shellBridgesDoc": "Bridges whose calls are posted by the scripts MainActivity runs in the page (turnSizeScript, the document-start turn script), never defined by the shim. 'number' is any finite JSON number.",
   "bridges": {
     "canariUpload": {
-      "part": { "args": ["string", "int", "string", "string", "string"] },
-      "cancel": { "args": ["string"] }
+      "part": { "args": ["string", "int", "string", "string", "string"], "ask": true },
+      "cancel": { "args": ["string"] },
+      "cancelAll": { "args": [] }
     },
     "canariTheme": {
       "set": { "args": ["string"] },

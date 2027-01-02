@@ -471,7 +471,15 @@ export async function uploadResumable(
         for (const i of missing) {
           if (!opts.away!.isAway()) return;
           const bytes = await sealRange(i * partBytes, Math.min(totalBytes, (i + 1) * partBytes));
-          opts.away!.send(uploadId, i, ticket, bytes);
+          // The app may have returned while it was sealed: its work is cancelled by then.
+          if (!opts.away!.isAway()) return;
+          // One at a time, each acknowledged: a low-memory phone never holds the file in base64.
+          if (!(await opts.away!.send(uploadId, i, ticket, bytes))) {
+            log(
+              `[UPLOAD-AWAY] session ${uploadId}: part ${i} not kept, the rest waits for the app`
+            );
+            return;
+          }
         }
       };
       if (opts.away?.isAway()) {
