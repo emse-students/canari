@@ -61,7 +61,7 @@ path parameter is declared `opaque` for `route-params.coverage.spec.ts` (the gua
 | POST | `/api/media/chat-reel/:id/hold`, DELETE `/api/media/chat-reel/:id` | JWT | place / release the sender's chat hold on a reel ([holds](media-retention.md#reel-files-and-holds)) |
 | DELETE | `/api/media/:id` | secret | delete one blob, server-to-server only |
 | DELETE | `/api/media/internal/users/:userId` | secret | account erasure ([erased owner](media-reclaim-and-erasure.md#an-erased-owner-registers-nothing-2026-11-24)) |
-| GET | `/api/media/internal/:id`, `internal/form-file/:id` | secret | internal read (never a form file on the first); the form-file read serves nothing else |
+| GET | `/api/media/internal/:id`, `internal/form-file/:id` | secret | internal read, streamed (never buffered: callers refuse on `Content-Length`); never a form file on the first; the form-file read serves nothing else (buffered, bounded at upload) |
 | POST | `internal/retention-class`, `retention-changed`, GET `internal/retention` | secret | class changes and the retention durations ([retention-settings](../retention-settings.md#media-service-holds-the-durations-it-stamps)) |
 | POST/GET | `internal/reel-claim`, `reel-purge`, `chat-reel-purge`, `own-archive-delete` | secret | reel and archive lifecycle ([retention](media-retention.md)) |
 | POST/GET | `internal/poster-claim`, `poster-release`, `poster-list`, `calendar-sheet-claim`, `calendar-sheet-release`, `calendar-sheet-list` | secret | the two claim families |
