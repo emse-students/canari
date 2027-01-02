@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AdminPageHeader from '$lib/components/admin/AdminPageHeader.svelte';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
@@ -26,15 +27,11 @@
 </script>
 
 <div class="space-y-6">
-  <header class="flex items-start gap-3">
-    <span class="bg-accent/15 text-cn-dark flex h-10 w-10 items-center justify-center rounded-xl">
-      <Wrench size={20} />
-    </span>
-    <div>
-      <h2 class="text-text-main text-lg font-bold">{m.admin_platform_label()}</h2>
-      <p class="text-text-muted mt-0.5 text-sm">{m.admin_platform_subtitle()}</p>
-    </div>
-  </header>
+  <AdminPageHeader
+    icon={Wrench}
+    title={m.admin_platform_label()}
+    description={m.admin_platform_subtitle()}
+  />
 
   {#each groups as group (group.key)}
     <section class="space-y-2" aria-labelledby="platform-group-{group.key}">

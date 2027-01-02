@@ -198,11 +198,13 @@
       <div class="border-cn-border space-y-3 rounded-2xl border bg-(--cn-surface) p-5">
         <div class="flex items-center gap-2.5">
           <span
-            class="bg-accent/10 text-cn-dark flex h-9 w-9 items-center justify-center rounded-xl"
+            class="bg-accent/10 text-cn-dark flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
           >
             <HardDrive size={18} />
           </span>
-          <h2 class="text-text-main font-bold">{m.admin_storage_disk_label()}</h2>
+          <h2 class="text-text-main min-w-0 font-bold break-words hyphens-auto">
+            {m.admin_storage_disk_label()}
+          </h2>
         </div>
         {#if usage.diskTotalBytes !== null && usage.diskUsedBytes !== null}
           <div class="bg-cn-border h-2 overflow-hidden rounded-full">
@@ -223,11 +225,13 @@
       <div class="border-cn-border space-y-3 rounded-2xl border bg-(--cn-surface) p-5">
         <div class="flex items-center gap-2.5">
           <span
-            class="bg-accent/10 text-cn-dark flex h-9 w-9 items-center justify-center rounded-xl"
+            class="bg-accent/10 text-cn-dark flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
           >
             <Database size={18} />
           </span>
-          <h2 class="text-text-main font-bold">{m.admin_storage_postgres_label()}</h2>
+          <h2 class="text-text-main min-w-0 font-bold break-words hyphens-auto">
+            {m.admin_storage_postgres_label()}
+          </h2>
         </div>
         {#if usage.postgresBytes !== null}
           <p class="text-text-main text-2xl font-bold">
@@ -241,11 +245,13 @@
       <div class="border-cn-border space-y-3 rounded-2xl border bg-(--cn-surface) p-5">
         <div class="flex items-center gap-2.5">
           <span
-            class="bg-accent/10 text-cn-dark flex h-9 w-9 items-center justify-center rounded-xl"
+            class="bg-accent/10 text-cn-dark flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
           >
             <HardDrive size={18} />
           </span>
-          <h2 class="text-text-main font-bold">{m.admin_storage_redis_label()}</h2>
+          <h2 class="text-text-main min-w-0 font-bold break-words hyphens-auto">
+            {m.admin_storage_redis_label()}
+          </h2>
         </div>
         {#if usage.redisBytes !== null}
           <p class="text-text-main text-2xl font-bold">
@@ -264,11 +270,13 @@
       >
         <div class="flex items-center gap-2.5">
           <span
-            class="bg-accent/10 text-cn-dark flex h-9 w-9 items-center justify-center rounded-xl"
+            class="bg-accent/10 text-cn-dark flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
           >
             <Server size={18} />
           </span>
-          <h2 class="text-text-main font-bold">{m.admin_storage_garage_label()}</h2>
+          <h2 class="text-text-main min-w-0 font-bold break-words hyphens-auto">
+            {m.admin_storage_garage_label()}
+          </h2>
         </div>
         {#if media}
           <div>
@@ -462,11 +470,13 @@
       >
         <div class="flex items-center gap-2.5">
           <span
-            class="bg-accent/10 text-cn-dark flex h-9 w-9 items-center justify-center rounded-xl"
+            class="bg-accent/10 text-cn-dark flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
           >
             <Server size={18} />
           </span>
-          <h2 class="text-text-main font-bold">{m.admin_storage_infra_title()}</h2>
+          <h2 class="text-text-main min-w-0 font-bold break-words hyphens-auto">
+            {m.admin_storage_infra_title()}
+          </h2>
         </div>
         <!--
           The reel worker's verdict on itself. Shown even at zero overdue: a counter that only
@@ -504,11 +514,13 @@
       >
         <div class="flex items-center gap-2.5">
           <span
-            class="bg-accent/10 text-cn-dark flex h-9 w-9 items-center justify-center rounded-xl"
+            class="bg-accent/10 text-cn-dark flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
           >
             <Database size={18} />
           </span>
-          <h2 class="text-text-main font-bold">{m.admin_storage_mls_title()}</h2>
+          <h2 class="text-text-main min-w-0 font-bold break-words hyphens-auto">
+            {m.admin_storage_mls_title()}
+          </h2>
         </div>
         <p class="text-text-muted text-sm">{m.admin_storage_mls_desc()}</p>
 

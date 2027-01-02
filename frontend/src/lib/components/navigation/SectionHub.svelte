@@ -71,12 +71,12 @@
     {const Icon = $derived(row.icon)}
     <Icon size={20} />
   {/if}
-  <!-- A label WRAPS and a summary keeps two lines: at 200 % text a 390 px row cut a person's name
-       to "Ada Lov..." when both were `truncate` (2026-10-16). -->
+  <!-- Label and summary both WRAP, never cut: at 200 % text a 390 px row cut a person's name to
+       "Ada Lov..." (2026-10-16), then a two-line clamp cut the row descriptions (2027-01-02). -->
   <span class="min-w-0 flex-1">
-    <span class="block text-sm font-bold hyphens-auto">{row.label}</span>
+    <span class="block text-sm font-bold break-words hyphens-auto">{row.label}</span>
     {#if row.summary}
-      <span class="text-text-muted line-clamp-2 text-xs">{row.summary}</span>
+      <span class="text-text-muted block text-xs break-words hyphens-auto">{row.summary}</span>
     {/if}
   </span>
   {#if row.badge && row.badge > 0}
