@@ -1,7 +1,9 @@
 /// <reference types="jest" />
 
 /**
- * THE KEY-GROUP PUSH ROUTES ARE RATE-LIMITED PER USER, AFTER THE GUARD THAT PROVES THE USER.
+ * THE KEY-GROUP PUSH ROUTES ARE RATE-LIMITED PER USER, AFTER THE GUARD THAT PROVES THE USER; AND THE
+ * ADMISSION-REFUSAL REPORT HAS ITS OWN LIMIT, SIZED ON A BURST OF GROUPS (the module default of 10
+ * answered 429 to most of a stranded newcomer's burst, and a lost report is not retried).
  *
  * Every other commit path counts per account; a shut phone's external commit into a key group
  * (channel-encryption section 26) must too. Pinned: both routes carry `PushSecretGuard` then
@@ -18,7 +20,11 @@ import { ThrottlerModule } from '@nestjs/throttler';
 import { PushToken } from '../entities/push-token.entity';
 import { PushSecretGuard } from '../guards/push-secret.guard';
 import { PushSecretThrottlerGuard } from '../guards/push-secret-throttler.guard';
-import { KEY_GROUP_PUSH_LIMIT_PER_MINUTE, PushController } from './push.controller';
+import {
+  ADMISSION_REFUSED_LIMIT_PER_MINUTE,
+  KEY_GROUP_PUSH_LIMIT_PER_MINUTE,
+  PushController,
+} from './push.controller';
 
 const route = (name: string) =>
   Object.getOwnPropertyDescriptor(PushController.prototype, name)?.value as (
@@ -76,6 +82,22 @@ describe('key-group push routes rate limit', () => {
       ]);
     }
   );
+
+  it('lets a whole burst of admission refusals through, and answers the one past the limit 429', async () => {
+    const handler = route('reportAdmissionRefusedPush');
+    expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([
+      PushSecretGuard,
+      PushSecretThrottlerGuard,
+    ]);
+    // The burst measured on a new device: 42 groups, one report each.
+    expect(ADMISSION_REFUSED_LIMIT_PER_MINUTE).toBeGreaterThanOrEqual(42);
+    for (let i = 0; i < ADMISSION_REFUSED_LIMIT_PER_MINUTE; i++) {
+      await expect(pass(context(handler, 'user-a'))).resolves.toBe(true);
+    }
+    const refused = await pass(context(handler, 'user-a')).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(HttpException);
+    expect((refused as HttpException).getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
+  });
 
   it('accepts exactly the limit in one window, and answers the next join 429', async () => {
     const handler = route('submitKeyGroupJoinPush');

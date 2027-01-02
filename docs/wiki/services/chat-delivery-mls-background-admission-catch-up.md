@@ -117,6 +117,11 @@ stale phone's app (charter principle 2).
   so a later report at the same epoch may wake again, bounded by the throttler.
   The report is best effort and not retried: a lost one leaves the request to the phone's app, as before; the
   phone repeats it only when the ask is replayed, and the claim makes that at most one wake per epoch.
+- **The report's rate limit is sized on a burst (2027-01-02).** `mls/push/admission-refused` takes
+  `ADMISSION_REFUSED_LIMIT_PER_MINUTE` (64 per user). Until then it ran on the module default of 10, so a
+  newcomer waiting in 42 groups had most of its reports answered `429`, never retried: for a prepare
+  refusal that report is the only wake. Read from the code, not observed on a phone. Pinned by
+  `push.controller.key-group-throttle.spec.ts`.
 - **Left out, deliberately.** (b), draining the stale phone's queue from the background, stays refused (a
   second reader of the queue).
 
