@@ -112,6 +112,7 @@ describe('the cards of the entities a link can name', () => {
     expect(await fetchCanariLinkPreview(fresh('/games/replay/ID'))).toMatchObject({
       kind: 'game',
       title: 'Alex',
+      avatarUserId: 'u1',
     });
     mines.fetchMinesweeperReplay.mockRejectedValueOnce(
       new ApiRefusalError(403, null, 'admin only')
@@ -181,6 +182,8 @@ describe('the cards of the entities a link can name', () => {
       kind: 'live',
       title: 'Gala',
       subtitle: 'Sam',
+      // No association logo: the thumbnail is the broadcaster's photo.
+      avatarUserId: 'u1',
     });
     expect(await fetchCanariLinkPreview(fresh('/lives/ID'))).toMatchObject({
       kind: 'route',

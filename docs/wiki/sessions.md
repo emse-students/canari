@@ -1222,7 +1222,9 @@ URL, as `?t=<avatar token>`, decided owner 2026-11-02.
   edge entry would outlive the session behind its URL, and the URL carries one viewer's token, so
   sharing it saves nothing. A service's answer stays `public` (the anonymous public roster forwards it).
   Unset, nothing changes. A link card builds its photo URL at the draw and rebuilds it at a token
-  adoption. The carte poster, the trombinoscope print, the mail notification icon and the
+  adoption. Accepted: a card drawn before the token costs one extra signed request at the adoption.
+  Accepted: that wait is one-shot, so on a skewed clock, where the adopted token already reads as too
+  old to send, the card keeps its unsigned URL until it is drawn again. The carte poster, the trombinoscope print, the mail notification icon and the
   `Avatar.svelte` fallback have no retry on a `403`, and rely on a token being held by then.
 - **Its cost is a cold face once a day, from phase 1 on.** The token is a pure function of (session,
   UTC day) - every refresh of the day answers the same one - but it differs per viewer and per day,
