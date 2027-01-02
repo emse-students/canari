@@ -62,12 +62,17 @@ export async function encryptData(
 export async function openSealedBytes(
   cipherText: Uint8Array,
   iv: Uint8Array,
-  deviceKeyB64: string
+  deviceKeyB64: string,
+  additionalData?: Uint8Array
 ): Promise<Uint8Array | null> {
   const key = await importDeviceKey(deviceKeyB64);
   try {
     const plainBuf = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: new Uint8Array(iv) },
+      {
+        name: 'AES-GCM',
+        iv: new Uint8Array(iv),
+        ...(additionalData ? { additionalData: new Uint8Array(additionalData) } : {}),
+      },
       key,
       new Uint8Array(cipherText)
     );
@@ -77,15 +82,24 @@ export async function openSealedBytes(
   }
 }
 
-/** Seal plaintext bytes under `deviceKeyB64` with a fresh IV - the inverse of {@link openSealedBytes}. */
+/**
+ * Seal plaintext bytes under `deviceKeyB64` with a fresh IV - the inverse of {@link openSealedBytes}.
+ * `additionalData` is authenticated and not stored: the open must name the same bytes, which ties a
+ * sealed value to what it was sealed for.
+ */
 export async function sealBytes(
   plaintext: Uint8Array,
-  deviceKeyB64: string
+  deviceKeyB64: string,
+  additionalData?: Uint8Array
 ): Promise<{ iv: Uint8Array; cipherText: Uint8Array }> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await importDeviceKey(deviceKeyB64);
   const cipherBuf = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv },
+    {
+      name: 'AES-GCM',
+      iv,
+      ...(additionalData ? { additionalData: new Uint8Array(additionalData) } : {}),
+    },
     key,
     new Uint8Array(plaintext)
   );

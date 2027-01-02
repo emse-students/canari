@@ -153,6 +153,7 @@ export const MLS_HOST_MEMBERS: MlsHostMemberKinds = {
   ensureDistributionGroup: 'async',
   routeDistributionFrame: 'async',
   getDeviceId: 'sync',
+  getUserId: 'sync',
   resolveDeviceId: 'async',
   fetchPendingMessages: 'async',
   waitForMessageQueueIdle: 'async',

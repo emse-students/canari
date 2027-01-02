@@ -5749,6 +5749,10 @@ export abstract class BaseMlsService implements IMlsService {
     return this.deviceId;
   }
 
+  getUserId(): string {
+    return this.userId;
+  }
+
   /**
    * Whether this device's id pre-existed this boot, and so whether an MLS state SHOULD be found
    * beside it.

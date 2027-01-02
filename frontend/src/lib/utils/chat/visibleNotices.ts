@@ -17,6 +17,9 @@
  * @see docs/wiki/protocols/history-reconciliation.md#the-acting-device-writes-its-own-notice
  */
 import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
+import { recordOwnAuthorship, type RecordedAuthorship } from '$lib/crypto/messageAuthorship';
+import { canari } from '$lib/proto/canari.js';
+import { sameDeviceIdentity } from '$lib/mls-client/leafIdentity';
 import type { IMlsService } from '$lib/mlsService';
 import { encodeAppMessage, mkVisibleSystem } from '$lib/proto/codec';
 import { mkNoticeEnvelope, parseEnvelope, serializeEnvelope, type NoticeSpec } from '$lib/envelope';
@@ -190,6 +193,36 @@ export function receivedNoticeTime(
 export type SentNotice = { receivedAt: number | null; sentAt: number; messageId: string };
 
 /**
+ * The proof to keep beside the acting device's own row, or `undefined`: it must decode and name this
+ * very device. The SIGNATURE was verified by the tab that sealed the frame, on its live state
+ * (`sendFrameFromThisTab`) - never here, where a follower's copy of the state may not hold the group.
+ * Never throws: the frame is already delivered.
+ */
+function ownRecordedProof(
+  deviceId: string,
+  actor: string,
+  groupId: string,
+  body: Uint8Array,
+  proof: Uint8Array
+): RecordedAuthorship | undefined {
+  const drop = (why: string): undefined => {
+    console.error(
+      `[NOTICE] the author proof of this device's own notice in ${groupId.slice(0, 8)}… is not kept: ${why}`
+    );
+    return undefined;
+  };
+  try {
+    const { author } = canari.AuthorProof.decode(proof);
+    if (!sameDeviceIdentity(author, `${actor}:${deviceId}`)) {
+      return drop('it names another device than this one');
+    }
+    return recordOwnAuthorship(body, proof, groupId);
+  } catch (e) {
+    return drop(`it does not decode: ${String(e).slice(0, 120)}`);
+  }
+}
+
+/**
  * Sends a visible notice frame and, once the delivery service has ACCEPTED it, writes the acting
  * device's own row under the id the frame carries.
  *
@@ -234,8 +267,10 @@ export async function sendVisibleNotice(
   // From whichever tab acts: a follower's gesture hands its notice to the leader (`frameFromAnyTab`).
   // The frame's own id rides the send (and the hand-over to the leader tab): the server keeps a
   // receipt of it, which is what dates a group picture statement made next to this frame.
-  const sent = await sendFrameFromThisTab(mlsService, groupId, encodeAppMessage(frame), {
+  const bytes = encodeAppMessage(frame);
+  const sent = await sendFrameFromThisTab(mlsService, groupId, bytes, {
     messageId: frame.messageId,
+    wantsAuthorProof: !noOwnRow,
   });
   if (noOwnRow)
     return { receivedAt: sent.receivedAt, sentAt: frame.sentAt, messageId: frame.messageId };
@@ -254,9 +289,22 @@ export async function sendVisibleNotice(
       `[NOTICE] ${event} sent in ${groupId.slice(0, 8)}… but the server answered no receive time - this device's own row ${frame.messageId.slice(0, 8)} is ordered by its sentAt alone, unlike every member's copy`
     );
   }
+  // THE FRAME'S OWN SIGNATURE STAYS WITH THE ACTING DEVICE'S ROW TOO, as on every member's
+  // (`writeNotice`): a bundle relays it, and a device restoring the row verifies the signed event
+  // instead of marking the notice unverified. The row id is the signed frame's id, and every event
+  // that reaches here is redrawable (`isRedrawableNoticeEvent`).
+  const authorship = sent.authorProof
+    ? ownRecordedProof(mlsService.getDeviceId(), own.actor, groupId, bytes, sent.authorProof)
+    : undefined;
+  if (!authorship) {
+    console.warn(
+      `[NOTICE] ${event} in ${groupId.slice(0, 8)}… has no usable author proof - this device's own row is written without one, and a device restoring it from this device marks it unverified`
+    );
+  }
   try {
     await own.addMessageToChat(SYSTEM_SENDER_ID, text, own.contactName, {
       isSystem: true,
+      ...(authorship ? { authorship } : {}),
       messageId: frame.messageId,
       timestamp: new Date(frame.sentAt),
       ...(sent.receivedAt !== null ? { serverTimestamp: sent.receivedAt } : {}),

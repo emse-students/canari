@@ -328,6 +328,17 @@ else
   fail "MAIL_RELAY_ENABLED renders prod='$relay_prod' dev='$relay_dev' - both must be true"
 fi
 
+# THE KEY-GROUP SHARED-PAYLOAD WRITER: dev on, production after the GAP-4 row passes with the writer
+# on (docs/wiki/services/chat-delivery-mls-key-group-frames.md). Turning production on is a
+# deliberate edit of this expectation.
+shared_prod="$(port_of "$TMP/ports-prod.env" QUEUED_PAYLOAD_SHARED_WRITES)"
+shared_dev="$(port_of "$TMP/ports-dev.env" QUEUED_PAYLOAD_SHARED_WRITES)"
+if [ "$shared_prod" = "false" ] && [ "$shared_dev" = "true" ]; then
+  pass "QUEUED_PAYLOAD_SHARED_WRITES renders false on production and true on dev"
+else
+  fail "QUEUED_PAYLOAD_SHARED_WRITES renders prod='$shared_prod' dev='$shared_dev' - must be false and true"
+fi
+
 # AND NEITHER ESTATE MAY ASK FOR A PORT THE SHARED HOST HAS ALREADY GIVEN AWAY. The loop above
 # asserts that prod and dev do not collide with EACH OTHER, which is what the 2026-09-01 defect was
 # - and it is not what the 2026-09-25 outage was. Production asked for 8080, another local service
@@ -485,14 +496,6 @@ else
     pass "CALL_E2E_ENCRYPTION is the literal false, as production has always had"
   else
     fail "CALL_E2E_ENCRYPTION is not false"
-  fi
-
-  # The key-group shared-payload WRITER ships OFF, behind its readers (chat-delivery.md, migration
-  # 034): turning it on is a deliberate edit of this expectation in a LATER release, never a default.
-  if grep -q '^QUEUED_PAYLOAD_SHARED_WRITES=false$' "$out"; then
-    pass "QUEUED_PAYLOAD_SHARED_WRITES is the literal false - the readers ship before the writer"
-  else
-    fail "QUEUED_PAYLOAD_SHARED_WRITES is not false"
   fi
 
   # DEPLOY_BUILD must never be written in production: /api/version reports `build`, and production's
