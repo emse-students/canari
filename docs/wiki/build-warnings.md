@@ -68,8 +68,11 @@ measured size, rounded up): the warning returns the day the shared chunk grows p
 the signal to split again. Re-measure and move the number with a reason here, never to a round
 figure. The measurement is `bun tools/chunk-composition/composition.mjs <built client dir>
 [--top N] [--limit kB]` on a build made with sourcemaps: it prints the biggest chunks' composition
-by source size and, with `--limit`, exits 1 over it (deterministic, nothing timed). The split that removes the raise:
-[backlog entry](backlog.d/boot-render-and-load-performance.md#p3---split-the-shared-12-mb-app-chunk-then-drop-the-raised-chunk-size-limit).
+by source size and, with `--limit`, exits 1 over it (deterministic, nothing timed).
+
+**The limit stays at this size (owner, 2027-01-02): no split is planned.** The one large separable member,
+`CallService`, would leave the chunk near 850 kB if loaded lazily and would put a dynamic import on the
+ring's path.
 
 ## Why every line printed twice
 

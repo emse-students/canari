@@ -173,7 +173,7 @@ export default defineConfig(async () => ({
     // had already returned), the next is the lazy mediabunny encoder at 769.91 kB. The limit is that
     // measured size rounded up, so the warning returns the day the shared chunk grows; it is not a
     // blanket raise (docs/wiki/build-warnings.md, with the chunk's composition).
-    // The split that removes the raise is planned: docs/wiki/backlog.d/boot-render-and-load-performance.md.
+    // No split is planned (owner, 2027-01-02): the reason is on that page.
     chunkSizeWarningLimit: 1180,
   },
   define: {
