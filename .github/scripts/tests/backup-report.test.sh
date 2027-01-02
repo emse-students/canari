@@ -424,7 +424,7 @@ fi
 expect "a restore test dated in the future proves nothing" "in the future" 'cercle_rt_state=ok' "cercle_rt_epoch=$((NOW + 3600))"
 expect "a relative SKY_BACKUP_DIR is a finding" "not an absolute path" 'sky_configured=relative'
 case "$(text_of "$(facts_for 'sky_configured=no')")" in
-  *"set SKY_BACKUP_DIR=<Sky's backup directory> on this report's cron line"*) pass "the unset SKY_BACKUP_DIR notice says what to do" ;;
+  *"add a SKY_BACKUP_DIR=<Sky's backup directory> line to this account's crontab"*) pass "the unset SKY_BACKUP_DIR notice says what to do" ;;
   *) fail "the unset notice is not an action" ;;
 esac
 
@@ -479,6 +479,143 @@ cor_out="$(cor unreachable 255 321)"
 if [ "$cor_out" = "unreachable " ] && [ "$(grep -c . "$TMP/ssh.log")" = 1 ]; then
   pass "an unreachable host skips the .gpg lookup (one ssh call only)"
 else fail "unreachable: '$cor_out' $(cat "$TMP/ssh.log")"; fi
+
+printf '\nSky, whose places are values: its newest archive and its encrypted offsite copy\n'
+# -----------------------------------------------------------------------------
+SKY_OK=(sky_dir_state=read sky_archive=sky-backup-20261203-044501.tar.gz "sky_archive_epoch=$((NOW - 24 * 3600))"
+  sky_archive_size=1000 'sky_members=MANIFEST.txt sky.db.gz' sky_offsite_size=1200)
+if [ "$(verdict "$(facts_for "${SKY_OK[@]}")")" = "0" ]; then
+  pass "a Sky archive a day old, whole, with a larger .gpg offsite, is healthy"
+else
+  fail "a healthy Sky backup was a finding: $(text_of "$(facts_for "${SKY_OK[@]}")")"
+fi
+expect "Sky's missed night (about 28 h at the report)" "no Sky archive in 26 h" "${SKY_OK[@]}" "sky_archive_epoch=$((NOW - 28 * 3600))"
+expect "no Sky archive at all" "no sky-backup-*.tar.gz at all" "${SKY_OK[@]}" 'sky_archive='
+expect "a Sky archive without its database" "has no sky.db.gz" "${SKY_OK[@]}" 'sky_members=MANIFEST.txt'
+expect "a Sky offsite copy cut short" "Sky's only whole copy" "${SKY_OK[@]}" 'sky_offsite_size=999'
+expect "a Sky offsite copy absent" "Sky's only whole copy" "${SKY_OK[@]}" 'sky_offsite_size=absent'
+expect "a Sky offsite host unreachable" "cannot be reached" "${SKY_OK[@]}" 'sky_offsite_size=unreachable'
+expect "a Sky offsite path with no host" "no offsite host" "${SKY_OK[@]}" 'sky_offsite_size=no-host'
+expect "a Sky directory this account cannot read" "missing or unreadable" 'sky_configured=yes' 'sky_dir_state=unreadable'
+UNCHECKED="$(facts_for "${SKY_OK[@]}" sky_offsite_size=unchecked)"
+if [ "$(verdict "$UNCHECKED")" = "0" ] && [[ "$(text_of "$UNCHECKED")" == *"Sky's offsite copy is NOT checked"* ]]; then
+  pass "an unset Sky offsite path is a NOTICE, never silent and never red"
+else
+  fail "an unset Sky offsite path was silent or red"
+fi
+
+# The gather half, on a real directory and the logging fake ssh above.
+SKYD="$TMP/sky"
+mkdir -p "$SKYD/stage"
+printf 'x' >"$SKYD/stage/sky.db.gz"
+tar czf "$SKYD/sky-backup-20260101-044500.tar.gz" -C "$SKYD/stage" .
+tar czf "$SKYD/sky-backup-20260102-044500.tar.gz" -C "$SKYD/stage" .
+sky_gather() { # DIR PATH HOST SSH_ANSWER -> the facts
+  : >"$TMP/ssh.log"
+  printf '%s\n' "$4" >"$TMP/ssh.out"
+  # shellcheck disable=SC2030,SC2031 # the fakes are scoped to this subshell on purpose
+  ( export PATH="$TMP/bin:$PATH" FAKE_SSH_OUT="$TMP/ssh.out" FAKE_SSH_RC=0 FAKE_GPG_ANSWER="$4" FAKE_SSH_LOG="$TMP/ssh.log"
+    SKY_BACKUP_DIR="$1" SKY_BACKUP_SSH_PATH="$2" SKY_BACKUP_SSH_HOST='' BACKUP_SSH_HOST="$3" sky_archive_facts )
+}
+G="$(sky_gather "$SKYD" /off/sky u@h 4321)"
+if [ "$(fact "$G" sky_dir_state)" = read ] && [ "$(fact "$G" sky_archive)" = sky-backup-20260102-044500.tar.gz ] &&
+  [ "$(fact "$G" sky_archive_epoch)" = "$(date -d '20260102 04:45:00' +%s)" ] &&
+  [ "$(fact "$G" sky_offsite_size)" = 4321 ] && [[ "$(fact "$G" sky_members)" == *sky.db.gz* ]] &&
+  grep -q 'u@h stat -c %s /off/sky/sky-backup-20260102-044500.tar.gz.gpg' "$TMP/ssh.log"; then
+  pass "the newest Sky archive is read, timed by its name, and its .gpg name statted on BACKUP_SSH_HOST"
+else
+  fail "sky gather: $G $(cat "$TMP/ssh.log")"
+fi
+G="$(sky_gather "$SKYD" '' u@h 1)"
+if [ "$(fact "$G" sky_offsite_size)" = unchecked ] && [ ! -s "$TMP/ssh.log" ]; then
+  pass "no Sky offsite path: unchecked, and no ssh at all"
+else
+  fail "sky gather without a path: $G"
+fi
+G="$(sky_gather "$SKYD" /off/sky '' 1)"
+if [ "$(fact "$G" sky_offsite_size)" = no-host ]; then pass "a path with no host anywhere is no-host"; else fail "no-host: $G"; fi
+for case_ in "|skipped" "rel/dir|relative" "$TMP/nowhere|unreadable"; do
+  G="$(sky_gather "${case_%|*}" /off/sky u@h 1)"
+  if [ "$(fact "$G" sky_dir_state)" = "${case_#*|}" ]; then
+    pass "a SKY_BACKUP_DIR of '${case_%|*}' is ${case_#*|}"
+  else
+    fail "SKY_BACKUP_DIR '${case_%|*}': $G"
+  fi
+done
+
+printf '\nthe crontab, read as cron reads it, and gather wired end to end\n'
+# -----------------------------------------------------------------------------
+ENVTAB='SKY_BACKUP_DIR="/srv/q"
+  SKY_BACKUP_SSH_PATH = '"'"'/srv/off sky'"'"'  
+NAME = /x
+EMPTY=""
+BOTH="'"'"'y'"'"'"
+# C=1
+15 4 * * * D=1 /srv/x.sh'
+want='SKY_BACKUP_DIR=/srv/q
+SKY_BACKUP_SSH_PATH=/srv/off sky
+NAME=/x
+EMPTY=
+BOTH='"'"'y'"'"
+if [ "$(cron_env "$ENVTAB")" = "$want" ]; then
+  pass "crontab-wide lines: one pair of quotes stripped, blanks around = allowed, schedules ignored"
+else
+  fail "cron_env read: $(cron_env "$ENVTAB")"
+fi
+if [ "$(cron_var 'BACKUP_SSH_HOST = "u@h"
+15 4 * * * /srv/le-cercle-backups/backup.sh' le-cercle-backups/backup.sh BACKUP_SSH_HOST)" = "u@h" ]; then
+  pass "cron_var reads a spaced crontab-wide line too"
+else
+  fail "cron_var missed a spaced crontab-wide line"
+fi
+
+# `gather` itself, against a fake crontab: nothing else calls it, so a dropped call would pass.
+cat >"$TMP/bin/crontab" <<'FAKE'
+#!/bin/sh
+cat "$FAKE_CRONTAB"
+FAKE
+printf '#!/bin/sh\nexit 1\n' >"$TMP/bin/docker"
+chmod +x "$TMP/bin/crontab" "$TMP/bin/docker"
+mkdir -p "$TMP/canari"
+cat >"$TMP/crontab" <<TAB
+BACKUP_DIR=$TMP/canari
+BACKUP_SSH_HOST=
+RESTIC_PASSWORD_FILE=$TMP/no-password
+SKY_BACKUP_DIR = "$SKYD"
+SKY_BACKUP_SSH_PATH='/off/sky'
+SKY_BACKUP_SSH_HOST="u@h"
+TAB
+: >"$TMP/ssh.log"
+printf '4321\n' >"$TMP/ssh.out"
+# shellcheck disable=SC2030,SC2031 # the fakes are scoped to this subshell on purpose
+(
+  unset SKY_BACKUP_DIR SKY_BACKUP_SSH_PATH SKY_BACKUP_SSH_HOST HYPERVISOR_MIRROR_DIR
+  export PATH="$TMP/bin:$PATH" FAKE_CRONTAB="$TMP/crontab" FAKE_SSH_OUT="$TMP/ssh.out" FAKE_SSH_RC=0
+  export FAKE_GPG_ANSWER=4321 FAKE_SSH_LOG="$TMP/ssh.log"
+  gather "$TMP/gathered"
+)
+G="$(cat "$TMP/gathered")"
+if [ "$(fact "$G" sky_configured)" = yes ] && [ "$(fact "$G" sky_dir_state)" = read ] &&
+  [ "$(fact "$G" sky_archive)" = sky-backup-20260102-044500.tar.gz ] && [ "$(fact "$G" sky_offsite_size)" = 4321 ] &&
+  grep -q 'u@h stat -c %s /off/sky/sky-backup-20260102-044500.tar.gz.gpg' "$TMP/ssh.log"; then
+  pass "gather exports the quoted, spaced SKY_* crontab lines and reads Sky's archive and offsite copy"
+else
+  fail "gather did not carry Sky: $(grep '^sky' "$TMP/gathered") / $(cat "$TMP/ssh.log")"
+fi
+case "$(text_of "$TMP/gathered")" in
+  *"sky         : sky-backup-20260102-044500.tar.gz"*"no Sky archive in 26 h"*) pass "the gathered Sky facts are judged" ;;
+  *) fail "the gathered facts did not judge Sky's archive" ;;
+esac
+
+# A verdict that is there and cannot be read is not a test that never ran. A directory at the path is
+# the shape every OS can make; the permission one is added where the account cannot read past it.
+mkdir -p "$VF/dir.result"
+vf_is "verdict_facts calls a result path it cannot read unreadable" "$VF/dir.result" "unreadable|0||"
+printf 'status=ok\n' >"$VF/locked"
+chmod 000 "$VF/locked"
+if [ ! -r "$VF/locked" ]; then
+  vf_is "verdict_facts calls a file without read permission unreadable" "$VF/locked" "unreadable|0||"
+fi
 
 printf '\n'
 if [ "$FAIL" -ne 0 ]; then

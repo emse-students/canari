@@ -32,6 +32,8 @@
 #   | restore test failed, or last ran over 36 h ago   | the newest archive does not restore      |
 #   | restore test never ran                           | a NOTICE: nothing proves a restore works |
 #   | Le Cercle's or Sky's restore test, same rows     | the same four readings, per service      |
+#   | Sky: no archive in 26 h, or no sky.db.gz         | its nightly backup stopped, or is empty  |
+#   | Sky: offsite copy absent or smaller              | one disk holds its only copy             |
 #
 # LE CERCLE SHARES THIS CRONTAB (its 04:15 line runs its own deployed `backup.sh`), so it shares
 # this report: its offsite copy failed 36 nights in a row (2026-10-30 to 2026-12-03) because its line
@@ -42,10 +44,15 @@
 # LE CERCLE'S OFFSITE COPY IS ENCRYPTED SINCE ITS !59 (cercle-backup-<stamp>.tar.gz.gpg): the check
 # accepts the plain name at the plain size (before !59 lands) OR a `.gpg` name of a non-zero size
 # other than the plain one (after), so the report is right on both sides of the deploy.
-# SKY'S RESTORE TEST (Sky #241, `sky-restore-test.result` in Sky's backup directory) is read like
-# Canari's. Sky is not in this crontab's scripts, so its directory comes from the cron line's
-# environment: SKY_BACKUP_DIR; unset, the report prints a NOTICE and skips it. Sky's archive and its
-# NAS copy are NOT read yet (the next slice: they need Sky's schedule and the NAS path as values).
+# SKY'S ARCHIVE, ITS OFFSITE COPY AND ITS RESTORE TEST (`sky-restore-test.result`, Sky #241). Sky's
+# script is not one this report can be sure of finding by name, so its places are values: crontab-wide
+# `VAR=value` lines of this account, which `gather` exports like BACKUP_SSH_HOST (host facts stay on
+# the host, never in this public repository or its logs):
+#   SKY_BACKUP_DIR       the local archives; unset, all of Sky is skipped with a NOTICE
+#   SKY_BACKUP_SSH_PATH  the offsite directory; unset, the offsite copy is skipped with a NOTICE
+#   SKY_BACKUP_SSH_HOST  the offsite host; unset, BACKUP_SSH_HOST
+# With no schedule to read, an archive is due when the newest is older than SKY_ARCHIVE_WINDOW_H: a
+# healthy daily run is never over 24 h old, and a missed 04:45 one is about 28 h old at the report.
 #
 # WHEN "LAST NIGHT" IS, is read from the crontab that schedules the scripts, never written here: a
 # schedule moved there cannot leave this report judging the old hour.
@@ -59,9 +66,30 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# The oldest Sky's newest archive may be: a daily run plus two hours (see the header).
+SKY_ARCHIVE_WINDOW_H=26
+
 # -------------------------------------------------------------------------------------------------
 # GATHER - reads the host, writes facts, judges nothing.
 # -------------------------------------------------------------------------------------------------
+
+# `newest_archive DIR PREFIX` prints the name of the newest `PREFIX-<stamp>.tar.gz` in DIR, if any.
+newest_archive() {
+  find "$1" -maxdepth 1 -name "$2-*.tar.gz" -type f -printf '%f\n' 2>/dev/null | sort | tail -1
+}
+
+# `stamp_epoch NAME PREFIX` prints when the run named by `PREFIX-YYYYMMDD-HHMMSS.tar.gz` started, 0
+# when unreadable: the name is when the run started, the mtime is whatever last touched the file.
+stamp_epoch() {
+  local stamp="${1#"$2"-}"
+  stamp="${stamp%.tar.gz}"
+  date -d "${stamp:0:8} ${stamp:9:2}:${stamp:11:2}:${stamp:13:2}" +%s 2>/dev/null || echo 0
+}
+
+# `members_of ARCHIVE` prints the archive's member names on one line.
+members_of() {
+  tar -tzf "$1" 2>/dev/null | sed 's|^\./||' | grep -v '^$' | sort | paste -sd' '
+}
 
 # `cron_of TAB SCRIPT` prints "MIN HOUR DAILY CHECKOUT" for the first active line running SCRIPT.
 cron_of() {
@@ -85,6 +113,24 @@ last_fire() {
   printf '%s' "$t"
 }
 
+# `cron_env TAB` prints "NAME=VALUE" for each crontab-wide assignment, read as cron reads it: blanks
+# allowed before the name and around `=`, and one pair of matching quotes around the value removed.
+cron_env() {
+  printf '%s\n' "$1" | awk -v q="'" '
+    /^[[:space:]]*[A-Z_][A-Z0-9_]*[[:space:]]*=/ {
+      eq = index($0, "=")
+      name = substr($0, 1, eq - 1)
+      val = substr($0, eq + 1)
+      gsub(/[[:space:]]/, "", name)
+      sub(/^[[:space:]]+/, "", val)
+      sub(/[[:space:]]+$/, "", val)
+      f = substr(val, 1, 1)
+      if (length(val) >= 2 && (f == "\"" || f == q) && substr(val, length(val), 1) == f)
+        val = substr(val, 2, length(val) - 2)
+      print name "=" val
+    }'
+}
+
 # `cron_var TAB SCRIPT VAR` prints the value cron hands VAR on the first active line running SCRIPT:
 # the line's own prefix wins over a crontab-wide `VAR=value` (indented or not) written above it;
 # prints `<unset>` when neither sets it. The prefix is read through any `cd DIR &&` and `env`
@@ -102,7 +148,11 @@ cron_var() {
     !found {
       line = $0
       sub(/^[[:space:]]+/, "", line)
-      if (index(line, v "=") == 1) { val = unquote(substr(line, length(v) + 2)); has = 1; next }
+      if (match(line, "^" v "[[:space:]]*=[[:space:]]*")) {
+        val = substr(line, RLENGTH + 1)
+        sub(/[[:space:]]+$/, "", val)
+        val = unquote(val); has = 1; next
+      }
     }
     !found && index($0, s) && $1 !~ /=/ {
       for (i = 6; i <= NF; i++) {
@@ -117,11 +167,12 @@ cron_var() {
 }
 
 # `verdict_facts PREFIX FILE` prints the facts of a restore-test verdict file (key=value: epoch,
-# archive, status, detail): state is absent (no file), ok, failed or unreadable (any other status).
+# archive, status, detail): state is absent (no file), ok, failed or unreadable (any other status, or
+# a file that is there and cannot be read: that is not a test that never ran).
 # Shared by Canari's, Le Cercle's and Sky's, which write the same format.
 verdict_facts() {
   local pre="$1" f="$2" st="absent" ep=0 ar="" de=""
-  if [ -r "$f" ]; then
+  if [ -f "$f" ] && [ -r "$f" ]; then
     # ONLY THE FIRST line of each key, control characters dropped: a duplicated key or a planted
     # `::error::` line in a value cannot reach the report.
     st="$(sed -n '/^status=/{s///p;q}' "$f" | tr -d '\000-\037')"
@@ -130,6 +181,8 @@ verdict_facts() {
     de="$(sed -n '/^detail=/{s///p;q}' "$f" | tr -d '\000-\037')"
     case "$st" in ok | failed) : ;; *) st="unreadable" ;; esac
     case "$ep" in '' | *[!0-9]*) ep=0 ;; esac
+  elif [ -e "$f" ] || { [ -d "${f%/*}" ] && [ ! -x "${f%/*}" ]; }; then
+    st="unreadable"
   fi
   printf '%s_state=%q\n' "$pre" "$st"
   printf '%s_epoch=%q\n' "$pre" "$ep"
@@ -156,6 +209,43 @@ remote() {
   out="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "${2:-$BACKUP_SSH_HOST}" "$1" 2>/dev/null)"
   rc=$?
   if [ "$rc" -eq 255 ]; then printf 'unreachable'; else printf '%s' "$out"; fi
+}
+
+# `sky_archive_facts` prints the facts of Sky's newest archive and of its offsite copy (see the
+# header for the variables). sky_dir_state is skipped (SKY_BACKUP_DIR unset), relative, unreadable
+# (missing, or not this account's to read) or read; sky_offsite_size is unchecked (no
+# SKY_BACKUP_SSH_PATH), no-host, unreachable, absent or a size.
+sky_archive_facts() {
+  local dir="${SKY_BACKUP_DIR-}" state="read" archive="" epoch=0 size=0 members="" offsite="unchecked"
+  local path="${SKY_BACKUP_SSH_PATH-}" host="${SKY_BACKUP_SSH_HOST:-${BACKUP_SSH_HOST-}}"
+  if [ -z "$dir" ]; then
+    state="skipped"
+  elif [[ "$dir" != /* ]]; then
+    state="relative"
+  elif [ ! -d "$dir" ] || [ ! -r "$dir" ] || [ ! -x "$dir" ]; then
+    state="unreadable"
+  else
+    archive="$(newest_archive "$dir" sky-backup)"
+    if [ -n "$archive" ]; then
+      epoch="$(stamp_epoch "$archive" sky-backup)"
+      size="$(stat -c %s "$dir/$archive")"
+      members="$(members_of "$dir/$archive")"
+      if [ -z "$path" ]; then
+        offsite="unchecked"
+      elif [ -z "$host" ]; then
+        offsite="no-host"
+      else
+        # ENCRYPTED ONLY (Sky #241): the mirror receives `.tar.gz.gpg` and never the plain archive.
+        offsite="$(remote "stat -c %s $(printf '%q' "$path/$archive.gpg") 2>/dev/null || echo absent" "$host")"
+      fi
+    fi
+  fi
+  printf 'sky_dir_state=%q\n' "$state"
+  printf 'sky_archive=%q\n' "$archive"
+  printf 'sky_archive_epoch=%q\n' "$epoch"
+  printf 'sky_archive_size=%q\n' "$size"
+  printf 'sky_members=%q\n' "$members"
+  printf 'sky_offsite_size=%q\n' "$offsite"
 }
 
 # `hypervisor_mirror_facts` prints the facts of the hypervisor's dump mirror, listed on the offsite host
@@ -218,7 +308,7 @@ gather() {
   local line
   while IFS= read -r line; do
     [ -n "$line" ] && export "${line?}"
-  done <<<"$(printf '%s\n' "$tab" | grep -E '^[A-Z_][A-Z0-9_]*=')"
+  done <<<"$(cron_env "$tab")"
   # shellcheck source=backup-config.sh
   . "$SCRIPT_DIR/backup-config.sh"
 
@@ -236,16 +326,13 @@ gather() {
   [ "$b_daily" = "yes" ] && backup_expected="$(last_fire "$b_min" "$b_hour" "$now")"
   [ "$o_daily" = "yes" ] && objects_expected="$(last_fire "$o_min" "$o_hour" "$now")"
 
-  # THE NEWEST ARCHIVE, and its time from its NAME: the name is when the run started, the mtime is
-  # whatever last touched the file.
+  # THE NEWEST ARCHIVE, and its time from its NAME (`stamp_epoch`).
   local archive="" archive_epoch=0 archive_size=0 members="" incomplete=""
-  archive="$(find "$BACKUP_DIR" -maxdepth 1 -name 'canari-backup-*.tar.gz' -type f -printf '%f\n' 2>/dev/null | sort | tail -1)"
+  archive="$(newest_archive "$BACKUP_DIR" canari-backup)"
   if [ -n "$archive" ]; then
-    local stamp="${archive#canari-backup-}"
-    stamp="${stamp%.tar.gz}"
-    archive_epoch="$(date -d "${stamp:0:8} ${stamp:9:2}:${stamp:11:2}:${stamp:13:2}" +%s 2>/dev/null || echo 0)"
+    archive_epoch="$(stamp_epoch "$archive" canari-backup)"
     archive_size="$(stat -c %s "$BACKUP_DIR/$archive")"
-    members="$(tar -tzf "$BACKUP_DIR/$archive" 2>/dev/null | sed 's|^\./||' | grep -v '^$' | sort | paste -sd' ')"
+    members="$(members_of "$BACKUP_DIR/$archive")"
     local m
     for m in $members; do
       case "$m" in
@@ -297,13 +384,11 @@ gather() {
   c_path="$(cron_var "$tab" "$c_script" BACKUP_SSH_PATH)"
   [ "$c_path" != "<unset>" ] || c_path=""
   local c_archive="" c_epoch=0 c_size=0 c_members="" c_offsite="disabled" c_offsite_gpg=""
-  c_archive="$(find "$c_dir" -maxdepth 1 -name 'cercle-backup-*.tar.gz' -type f -printf '%f\n' 2>/dev/null | sort | tail -1)"
+  c_archive="$(newest_archive "$c_dir" cercle-backup)"
   if [ -n "$c_archive" ]; then
-    local c_stamp="${c_archive#cercle-backup-}"
-    c_stamp="${c_stamp%.tar.gz}"
-    c_epoch="$(date -d "${c_stamp:0:8} ${c_stamp:9:2}:${c_stamp:11:2}:${c_stamp:13:2}" +%s 2>/dev/null || echo 0)"
+    c_epoch="$(stamp_epoch "$c_archive" cercle-backup)"
     c_size="$(stat -c %s "$c_dir/$c_archive")"
-    c_members="$(tar -tzf "$c_dir/$c_archive" 2>/dev/null | sed 's|^\./||' | grep -v '^$' | sort | paste -sd' ')"
+    c_members="$(members_of "$c_dir/$c_archive")"
     if [ -n "$c_host" ] && [ -z "$c_path" ]; then
       c_offsite="no-path"
     elif [ -n "$c_host" ]; then
@@ -313,7 +398,7 @@ gather() {
 
   # THE NIGHTLY RESTORE TESTS' verdicts (each restore-test.sh writes one beside its archives): when
   # the newest archive last restored into a scratch database, and whether it did. Absent = never run.
-  # Sky's directory is a value of the cron environment (SKY_BACKUP_DIR), never written here.
+  # Sky's directory is a value of the environment (SKY_BACKUP_DIR), never written here.
   local sky_dir="${SKY_BACKUP_DIR-}" sky_file=""
   [ -z "$sky_dir" ] || sky_file="$sky_dir/sky-restore-test.result"
 
@@ -356,6 +441,7 @@ gather() {
     verdict_facts cercle_rt "$c_dir/restore-test.result"
     printf 'sky_configured=%q\n' "$(if [ -z "$sky_dir" ]; then echo no; elif [[ "$sky_dir" != /* ]]; then echo relative; else echo yes; fi)"
     verdict_facts sky_rt "$sky_file"
+    sky_archive_facts
     hypervisor_mirror_facts
   } >>"$out"
 }
@@ -387,6 +473,12 @@ judge() {
   sky_rt_archive="${sky_rt_archive:-}"
   sky_rt_detail="${sky_rt_detail:-}"
   cercle_offsite_gpg_size="${cercle_offsite_gpg_size:-}"
+  sky_dir_state="${sky_dir_state:-skipped}"
+  sky_archive="${sky_archive:-}"
+  sky_archive_epoch="${sky_archive_epoch:-0}"
+  sky_archive_size="${sky_archive_size:-0}"
+  sky_members="${sky_members:-}"
+  sky_offsite_size="${sky_offsite_size:-unchecked}"
 
   at() { if [ "$1" -gt 0 ]; then date -d "@$1" '+%Y-%m-%d %H:%M %Z'; else printf 'never'; fi; }
   finding() { printf '::error::%s\n' "$1"; findings=$((findings + 1)); }
@@ -496,6 +588,37 @@ judge() {
     esac
   fi
 
+  # --- Sky's archive (its own backup.sh, its places handed over as values) ---
+  case "$sky_dir_state" in
+    skipped | relative) : ;; # said once below, with Sky's restore test
+    unreadable) finding "Sky's backup directory is missing or unreadable for this account on ${host} - its archive cannot be checked" ;;
+    *)
+      printf '    sky         : %s (%s bytes, started %s; offsite %s)\n' \
+        "${sky_archive:-NONE}" "$sky_archive_size" "$(at "$sky_archive_epoch")" "$sky_offsite_size"
+      if [ -z "$sky_archive" ]; then
+        finding "no sky-backup-*.tar.gz at all in Sky's backup directory on ${host}"
+      else
+        [ $((now_epoch - sky_archive_epoch)) -le $((SKY_ARCHIVE_WINDOW_H * 3600)) ] ||
+          finding "no Sky archive in ${SKY_ARCHIVE_WINDOW_H} h on ${host} - the newest is ${sky_archive}; read Sky's backup.log"
+        case " $sky_members " in
+          *" sky.db.gz "*) : ;;
+          *) finding "${sky_archive} has no sky.db.gz - a restore from it would come back empty" ;;
+        esac
+        case "$sky_offsite_size" in
+          unchecked) printf "NOTICE: Sky's offsite copy is NOT checked: add a SKY_BACKUP_SSH_PATH= line to this account's crontab (see docs/wiki/infrastructure/backup.md).\n" ;;
+          no-host) finding "SKY_BACKUP_SSH_PATH is set but there is no offsite host on ${host} - Sky's offsite copy cannot be read" ;;
+          unreachable) finding "the offsite host cannot be reached from ${host} - ${sky_archive} may be the only copy" ;;
+          '' | *[!0-9]*) finding "${sky_archive}.gpg offsite is '${sky_offsite_size}' against ${sky_archive_size} bytes here - one disk holds Sky's only whole copy" ;;
+          *)
+            # gpg does not compress (`--compress-algo none`), so a whole copy is never smaller.
+            [ "$sky_offsite_size" -ge "$sky_archive_size" ] ||
+              finding "${sky_archive}.gpg offsite is '${sky_offsite_size}' against ${sky_archive_size} bytes here - one disk holds Sky's only whole copy"
+            ;;
+        esac
+      fi
+      ;;
+  esac
+
   # --- the nightly restore tests (restore-test.sh): the newest archive restored into a scratch database ---
   # Each has its own cron line after the archive's; 36 h tolerates one missed night before a finding.
   # `restore_verdict WHO STATE EPOCH ARCHIVE DETAIL FILE` judges one verdict, the same words for all.
@@ -523,7 +646,7 @@ judge() {
   elif [ "$sky_configured" = "relative" ]; then
     finding "SKY_BACKUP_DIR is not an absolute path - Sky's restore test cannot be read"
   else
-    printf "NOTICE: Sky's restore test is NOT checked: set SKY_BACKUP_DIR=<Sky's backup directory> on this report's cron line (see docs/wiki/infrastructure/backup.md).\n"
+    printf "NOTICE: Sky's backups are NOT checked: add a SKY_BACKUP_DIR=<Sky's backup directory> line to this account's crontab (see docs/wiki/infrastructure/backup.md).\n"
   fi
 
   # --- the hypervisor's dump mirror (a root script there, 04:30, into the offsite host) ---
