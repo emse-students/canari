@@ -1549,6 +1549,12 @@ export interface IMlsService {
    * exclusive without holding the lock across their network preamble.
    */
   runUnderMlsLock<T>(fn: () => Promise<T>): Promise<T>;
+
+  /**
+   * Gives back a commit's loan the inbound frame being applied holds, before applying it
+   * (`MlsPerGroupScheduler.returnBorrowedMlsLock`). Only the live inbound handler calls it.
+   */
+  returnBorrowedMlsLock(why: string): void;
   /**
    * Holds the global MLS mutex for `groupId` through `fn`, request included: a READ of the group's
    * local state and a server request decided by it run as ONE hold, so nothing exclusive of the

@@ -18,12 +18,16 @@ const seen = vi.hoisted(() => ({
   owedCount: (): number => -1,
   /** The context the last system event was dispatched with - its row writers, read by a test. */
   systemCtx: null as null | Record<string, unknown>,
+  /** Whether the loan was already given back when the system event was dispatched. */
+  returnedBeforeDispatch: false,
 }));
 vi.mock('./systemMessageHandler', async (original) => ({
   ...(await original<typeof import('./systemMessageHandler')>()),
   handleSystemEvent: vi.fn(async (_event: string, _data: unknown, ctx: Record<string, unknown>) => {
     seen.owedAtSystemDispatch = seen.owedCount();
     seen.systemCtx = ctx;
+    const service = ctx.mlsService as { returnBorrowedMlsLock: { mock: { calls: unknown[] } } };
+    seen.returnedBeforeDispatch = service.returnBorrowedMlsLock.mock.calls.length > 0;
   }),
 }));
 
@@ -221,6 +225,18 @@ describe('an application frame owes its row from its decrypt to its write', () =
       groupId,
       expect.objectContaining({ frameId: 'q1' })
     );
+  });
+
+  it('a history_bundle gives a borrowed loan back BEFORE it is applied; another event does not', async () => {
+    const bundle = deps(ledger, app(mkSystem('history_bundle', '{}')));
+    await deliver(bundle.d);
+    const back = vi.mocked(bundle.d.mlsService.returnBorrowedMlsLock);
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(seen.returnedBeforeDispatch).toBe(true);
+
+    const other = deps(ledger, app(mkSystem('memberAdded', '{}')));
+    await deliver(other.d);
+    expect(other.d.mlsService.returnBorrowedMlsLock).not.toHaveBeenCalled();
   });
 
   it.each(['some_event', 'memberRemoved', 'groupDeleted', 'memberAdded', 'history_bundle'])(

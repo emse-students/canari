@@ -123,6 +123,7 @@ import type { GroupMeta, IMlsService, InvitationReportOutcome } from '../IMlsSer
 import type { RowOwed } from '../rowsOwed';
 import { channelScope, workspaceScope } from '../distributionScope';
 import { workspaceForChannel } from '$lib/utils/graine/runtime';
+import { convergeAfterWelcomeInstall } from '$lib/utils/graine/distributionGroup';
 import { noteServerTime } from '$lib/utils/chat/serverClock';
 import { recordRekey } from '$lib/utils/chat/endedConversations';
 import { recordConversationMove } from '$lib/utils/chat/conversationMoves';
@@ -654,6 +655,10 @@ async function handleDistributionWelcome(args: {
 
   log(
     `[WELCOME] key group ${short}... installed at epoch ${mlsService.getEpoch(groupId)} - seeds on it now open here`
+  );
+  // Not awaited: it may commit and it waits for the drain, which is running this frame.
+  void convergeAfterWelcomeInstall(mlsService, groupId, log).catch((e: unknown) =>
+    log(`[WELCOME] key group ${short}... convergence after the install failed: ${String(e)}`)
   );
   return promote();
 }
@@ -1863,6 +1868,12 @@ async function handleKnownGroup({
               `[MLS] ${convoKey.slice(0, 8)}… placeholder marker cleared by the member notice '${event}'`
             );
           }
+        }
+        // A BUNDLE'S APPLICATION IS STORE AND CHECK WORK, NOT MLS STATE: it outlasted a commit's
+        // round trip and held its merge (DEV-6). The frame is decrypted and its row mark settled, so
+        // a borrowed loan goes back now.
+        if (event === 'history_bundle') {
+          mlsService.returnBorrowedMlsLock(`history_bundle in ${convoKey.slice(0, 8)}…`);
         }
         try {
           await handleSystemEvent(event, data, {

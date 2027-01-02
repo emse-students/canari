@@ -4183,6 +4183,11 @@ export abstract class BaseMlsService implements IMlsService {
   }
 
   /** @inheritdoc */
+  returnBorrowedMlsLock(why: string): void {
+    this.messageScheduler.returnBorrowedMlsLock(why);
+  }
+
+  /** @inheritdoc */
   runUnderGroupHold<T>(
     groupId: string,
     fn: (lend: <R>(request: () => Promise<R>) => Promise<R>) => Promise<T>

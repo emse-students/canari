@@ -1006,6 +1006,21 @@ maybe('an Add enrols its invitee with the accepted commit (PostgreSQL)', () => {
       expect(await queuedWelcomes()).toBe(1);
     });
 
+    it('a stored ask answered right after the commit is refused admit_redundant: seat and Welcome exist together', async () => {
+      await addWithWelcome(1);
+
+      // A member draining the ask at the next epoch, before the device reported anything.
+      await expect(commitAt(2)).resolves.toMatchObject({
+        accepted: false,
+        reason: 'admit_redundant',
+        devices: [{ ...INVITEE, cause: 'welcome_queued' }],
+      });
+
+      expect(await epoch()).toBe(2);
+      expect(await queuedWelcomes()).toBe(1);
+      expect(await enrolment()).toEqual({ seats: 1, openIntervals: 1, devices: 1 });
+    });
+
     it('a resubmission of the accepted commit is answered as a duplicate even when its target was revoked since', async () => {
       await addWithWelcome(1);
       // The device was revoked after the accept: no key package answers for it any more.

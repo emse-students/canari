@@ -97,6 +97,7 @@ export const MLS_HOST_MEMBERS: MlsHostMemberKinds = {
   processIncomingMessagesBatch: 'async',
   createDecryptSession: 'async',
   runUnderMlsLock: 'async',
+  returnBorrowedMlsLock: 'sync',
   runUnderGroupHold: 'async',
   exportSecret: 'async',
   exportSecretAtEpoch: 'async',

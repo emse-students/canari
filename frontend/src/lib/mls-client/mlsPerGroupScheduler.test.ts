@@ -876,6 +876,54 @@ describe('MlsPerGroupScheduler', () => {
       expect(order).toEqual(['stage group-a', 'frame group-b', 'merge group-a']);
     });
 
+    it('a frame that gives its loan back never delays the merge, however long it then takes (DEV-6)', async () => {
+      const scheduler = new MlsPerGroupScheduler('web');
+      const order: string[] = [];
+      const answer = gate();
+      const commit = commitOf(scheduler, 'group-a', order, answer.promise);
+      await commit.lent;
+
+      const frameMayEnd = gate();
+      scheduler.enqueue(msg('group-b', 'b'));
+      const drained = scheduler.drain(async () => {
+        scheduler.returnBorrowedMlsLock('a history_bundle');
+        order.push('bundle applying');
+        await frameMayEnd.promise;
+        order.push('bundle applied');
+      });
+      await flushMacrotask();
+
+      answer.open();
+      await commit.done;
+      // The commit merged while the bundle is still being applied.
+      expect(order).toEqual(['stage group-a', 'bundle applying', 'merge group-a']);
+
+      frameMayEnd.open();
+      await drained;
+      expect(order.at(-1)).toBe('bundle applied');
+    });
+
+    it('giving back when the frame holds the mutex itself changes nothing', async () => {
+      const scheduler = new MlsPerGroupScheduler('web');
+      const order: string[] = [];
+      const frameMayEnd = gate();
+      scheduler.enqueue(msg('group-b', 'b'));
+      const drained = scheduler.drain(async () => {
+        scheduler.returnBorrowedMlsLock('a history_bundle');
+        await frameMayEnd.promise;
+        order.push('frame end');
+      });
+      await flushMacrotask();
+      const other = scheduler.runUnderMlsLock(async () => {
+        order.push('other holder');
+      });
+      await flushMacrotask();
+      expect(order).toEqual([]);
+      frameMayEnd.open();
+      await Promise.all([drained, other]);
+      expect(order).toEqual(['frame end', 'other holder']);
+    });
+
     it('takes the mutex back only once the frame being applied under the loan has finished', async () => {
       const scheduler = new MlsPerGroupScheduler('web');
       const order: string[] = [];

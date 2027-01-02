@@ -1,4 +1,5 @@
 import {
+  convergeAfterWelcomeInstall,
   distributionGapListener,
   ensureCommunityDistributionGroup,
   ensureDistributionGroupFor,
@@ -1559,5 +1560,27 @@ describe('ensureCommunityDistributionGroup - a converged pass on an unchanged ke
 
     await runOn(mls, channels, version('v1'));
     expect(channels.getDistributionGroup).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('convergeAfterWelcomeInstall - a Welcome that landed after a pass found it owed', () => {
+  it('reconciles the scope the install belongs to', async () => {
+    const mls = makeMls({
+      distributionScopes: vi.fn().mockReturnValue([workspaceScope('ws-1')]),
+      distributionGroupFor: vi.fn().mockReturnValue('g-1'),
+    });
+
+    await convergeAfterWelcomeInstall(mls as never, 'g-1', () => {});
+
+    expect(reconcile).toHaveBeenCalledTimes(1);
+  });
+
+  it('owes nothing for a group no loaded scope names, and says so', async () => {
+    const log = vi.fn();
+
+    await convergeAfterWelcomeInstall(makeMls() as never, 'g-1', log);
+
+    expect(reconcile).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('no loaded scope names it'));
   });
 });
