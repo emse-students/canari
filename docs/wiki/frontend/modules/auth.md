@@ -77,8 +77,17 @@ A verified `https` address can only be received by this app, which a custom sche
    registers `https://canari.emse.fr/auth/mobile-callback`. No build claims the dev host: an Android
    older than 12 drops every App Link when one claimed host fails to verify.
 
-**Who asks for it:** dev builds only (`VITE_DEPLOY_ENVIRONMENT`), Android and iOS 17.4+, once the
-switch is on. Production builds and providers are unchanged.
+**Who asks for it**, once the switch is on, Android and iOS 17.4+, and only a build that is both:
+
+- signed with a key the association files list: `VITE_APP_LINK_VERIFIED_BUILD=true`, written by
+  `.github/scripts/native-frontend-env.sh` for pre-releases only;
+- signing in with the `miconnect-canari-dev` client id, the one provider that registers the URI
+  (never `miconnect-canari-local`). Production builds and providers are unchanged.
+
+The rig's `--debug` dev APK (`tools/cross-client-harness/a1plan.mjs`) keeps the custom scheme: it
+does not set the variable, and its debug-key certificate is not in `assetlinks.json` (read
+2027-01-02: production and dev list one fingerprint, not the debug one), so its App Link would not
+verify. Set the variable by hand only after adding the certificate to `VITE_ANDROID_APP_LINK_SHA256`.
 
 | Platform | How the code comes back |
 | --- | --- |

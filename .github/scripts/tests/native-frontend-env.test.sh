@@ -25,12 +25,13 @@ run() {
 
 run true https://dev.canari-emse.fr https://idp.example.org client1
 if [ "$RC" = 0 ] && grep -q '^VITE_GATEWAY_URL=https://dev.canari-emse.fr$' "$TMP/env" \
-  && grep -q '^VITE_DEPLOY_ENVIRONMENT=development$' "$TMP/env"; then
+  && grep -q '^VITE_DEPLOY_ENVIRONMENT=development$' "$TMP/env" \
+  && grep -q '^VITE_APP_LINK_VERIFIED_BUILD=true$' "$TMP/env"; then
   pass 'an alpha on the dev origin is written, with the dev banner'
 else fail 'an alpha on the dev origin was refused or mis-written'; fi
 
 run false https://canari.emse.fr https://idp.example.org client1
-if [ "$RC" = 0 ] && ! grep -q 'VITE_DEPLOY_ENVIRONMENT' "$TMP/env" \
+if [ "$RC" = 0 ] && ! grep -q 'VITE_DEPLOY_ENVIRONMENT\|VITE_APP_LINK_VERIFIED_BUILD' "$TMP/env" \
   && grep -q '^VITE_AUTHENTIK_CLIENT_ID=client1$' "$TMP/env"; then
   pass 'a stable on the production origin is written, with no dev banner'
 else fail 'a stable on the production origin was refused or mis-written'; fi

@@ -53,5 +53,9 @@ echo "${NATIVE_CLIENT:-Native} build targets ${VERDICT} (${APP_URL})"
   echo "VITE_AUTHENTIK_CLIENT_ID=${IDP_CLIENT}"
   # The banner the dev web estate and the alpha phones carry: an unset value reads as production.
   if [ "$KIND" = "pre-release" ]; then echo "VITE_DEPLOY_ENVIRONMENT=development"; fi
+  # Signed by the release key the association files list, so the phone sign-in may ask for its
+  # verified https return (frontend/src/lib/mobile/signInCallback.ts). A local or --debug build
+  # never runs this script and keeps the custom scheme.
+  if [ "$KIND" = "pre-release" ]; then echo "VITE_APP_LINK_VERIFIED_BUILD=true"; fi
 } > "$OUT"
 echo "native-frontend-env: wrote $(wc -l < "$OUT") lines"

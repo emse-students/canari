@@ -251,6 +251,10 @@ if (routeMap && tokenMap && refererMap) {
       ['/auth/callback?code=SECRET&state=S', '/auth/callback?query-redacted'],
       ['/auth/callback/?code=SECRET&state=S', '/auth/callback/?query-redacted'],
       ['/auth/callbacks?code=keep', '/auth/callbacks?code=keep'],
+      // The phone apps' https return carries the same code (2027-01-02).
+      ['/auth/mobile-callback?code=SECRET&state=S', '/auth/mobile-callback?query-redacted'],
+      ['/auth/mobile-callback/?code=SECRET&state=S', '/auth/mobile-callback/?query-redacted'],
+      ['/auth/mobile-callbacks?code=keep', '/auth/mobile-callbacks?code=keep'],
       ['/auth/callback//?code=keep', '/auth/callback//?code=keep'],
       ['/auth/login?code=keep', '/auth/login?code=keep'],
       // "Voir en tant que" leaves NO trace (owner, 2026-12-19): the member it reads as is in the query.
@@ -335,6 +339,10 @@ if (routeMap && tokenMap && refererMap) {
     ['https://canari.emse.fr/f/abc/receipt?receipt=SECRET', 'https://canari.emse.fr/redacted'],
     ['https://canari.emse.fr/auth/callback?code=SECRET', 'https://canari.emse.fr/redacted'],
     ['https://canari.emse.fr/auth/callback/?code=SECRET', 'https://canari.emse.fr/redacted'],
+    [
+      'https://canari.emse.fr/auth/mobile-callback?code=SECRET&state=S',
+      'https://canari.emse.fr/redacted',
+    ],
     ['https://canari.emse.fr/api/users/u-1/avatar?t=SECRET', 'https://canari.emse.fr/redacted'],
     ['/api/users/u-1/avatar?t=SECRET', '/redacted'],
     [
