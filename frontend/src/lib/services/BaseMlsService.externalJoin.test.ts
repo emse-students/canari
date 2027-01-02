@@ -390,6 +390,9 @@ describe('BaseMlsService.externalJoin', () => {
       order.push('checkpoint');
       return true;
     });
+    ctx.environment.groupTreeChanged.mockImplementation(() => {
+      order.push('tree');
+    });
     ctx.delivery.fetchGroupInfo.mockResolvedValue({
       groupInfo: 'AA==',
       baseEpoch: 5,
@@ -400,7 +403,7 @@ describe('BaseMlsService.externalJoin', () => {
     expect(await externalJoin(ctx, 'g')).toEqual({ joined: true });
     // MERGE FIRST, THEN WRITE. Checkpointing an unmerged external commit would persist a pending
     // state that breaks every later operation on the group - the opposite fault, and a worse one.
-    expect(order).toEqual(['merge', 'checkpoint']);
+    expect(order).toEqual(['merge', 'checkpoint', 'tree']);
   });
 
   // SECOND REVIEW OF #4053: the owner's own case. A leader wakes, its watchdog starts a rejoin, the

@@ -5,7 +5,7 @@
  * stayed the generic word until some unrelated write redrew them - or a reload. The binding itself
  * now reads every group drawn before it.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 
 vi.mock('$lib/utils/users/displayName', () => ({
@@ -14,8 +14,9 @@ vi.mock('$lib/utils/users/displayName', () => ({
   getUserFirstNameSync: (_id: string, fallback: string) => fallback,
 }));
 
-import { bindGroupTreeReader, unnamedGroupLabelOf } from './groupTreeMembers';
+import { bindGroupTreeReader, openGroupTreeDraws, unnamedGroupLabelOf } from './groupTreeMembers';
 
+beforeEach(() => openGroupTreeDraws());
 afterEach(() => bindGroupTreeReader(null));
 
 const settle = async () => {
@@ -51,12 +52,16 @@ describe('a label drawn before the session bound its reader', () => {
     drawn.stop();
   });
 
-  it('forgets what was drawn when the session signs out before binding', async () => {
+  it('forgets what was drawn for the account that signs out, before and after it did', async () => {
     drawTitle('g-gone').stop();
     bindGroupTreeReader(null);
+    // Still on screen after the sign-out: it belongs to the account that left.
+    drawTitle('g-left-over').stop();
+    openGroupTreeDraws();
+    drawTitle('g-next').stop();
     const read = vi.fn(async () => ['me:d1']);
     bindGroupTreeReader({ holds: () => true, read });
     await settle();
-    expect(read).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledExactlyOnceWith('g-next');
   });
 });

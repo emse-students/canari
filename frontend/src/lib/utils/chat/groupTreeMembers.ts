@@ -70,8 +70,18 @@ const askedWhileUnheld = new Set<string>();
  * A plain set, not a reactive one: it is written from inside `$derived` readers.
  */
 const askedBeforeReader = new Set<string>();
+/**
+ * Whether such a draw is kept. False from a sign-out until the next login starts: what is still on
+ * screen then belongs to the account that left, and must not be read for the next one.
+ */
+let keepsEarlyDraws = true;
 let readSeq = 0;
 let reader: GroupTreeReader | null = null;
+
+/** A login has started: groups drawn from now on are read when its reader is bound. */
+export function openGroupTreeDraws(): void {
+  keepsEarlyDraws = true;
+}
 
 /**
  * Binds the session's tree reader, or unbinds it at sign-out. Either way every read so far is
@@ -85,7 +95,11 @@ export function bindGroupTreeReader(next: GroupTreeReader | null): void {
   askedWhileUnheld.clear();
   const drawnEarly = [...askedBeforeReader];
   askedBeforeReader.clear();
-  if (!next || drawnEarly.length === 0) return;
+  if (!next) {
+    keepsEarlyDraws = false;
+    return;
+  }
+  if (drawnEarly.length === 0) return;
   console.debug(
     `[GROUP_LABEL] reader bound - reading the ${drawnEarly.length} group(s) drawn before it`
   );
@@ -152,7 +166,7 @@ export async function refreshGroupTreeMembers(groupId: string, why: string): Pro
 /** Reads `groupId`'s tree once, when no read was ever asked for it - a group drawn before any commit. */
 export function ensureGroupTreeMembers(groupId: string): void {
   if (!reader) {
-    askedBeforeReader.add(groupId);
+    if (keepsEarlyDraws) askedBeforeReader.add(groupId);
     return;
   }
   if (latestRead.has(groupId)) {

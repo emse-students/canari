@@ -8,7 +8,7 @@
 import { swallowed } from '$lib/utils/swallowed';
 import { invoke } from '@tauri-apps/api/core';
 import { releaseAppLockHold } from '$lib/stores/callAnswerUnlock.svelte';
-import { bindGroupTreeReader } from '$lib/utils/chat/groupTreeMembers';
+import { bindGroupTreeReader, openGroupTreeDraws } from '$lib/utils/chat/groupTreeMembers';
 import { forgetConversationNicknames } from '$lib/utils/users/conversationNicknames.svelte';
 import { forgetGroupNameMirror } from '$lib/utils/chat/groupNameMirror';
 import { forgetChannelNameMirror } from '$lib/utils/chat/channelNameMirror';
@@ -1623,6 +1623,8 @@ export async function loginImpl(
   }
   const loginId = ++loginSeq;
   ctx.setIsLoginInProgress(true);
+  // This login's list draws from the local store before its tree reader is bound: keep what it draws.
+  openGroupTreeDraws();
   loginFlowOwner = loginId;
   let settleLogin: () => void = () => {};
   const thisLoginSettled = new Promise<void>((done) => (settleLogin = done));

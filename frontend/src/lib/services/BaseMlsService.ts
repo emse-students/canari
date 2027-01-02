@@ -11904,9 +11904,6 @@ export abstract class BaseMlsService implements IMlsService {
 
           if (validation.accepted) {
             await this.runUnderMlsLock(() => this.mergePendingCommit(joined.groupId));
-            // This device is in the tree now: a title drawn from it before the join is read again.
-            // This merge does not go through `mergeAccepted`, so it owes the note itself.
-            this.environment.groupTreeChanged(joined.groupId, 'an external join');
             // The external commit's path IS this device's new leaf, so the group's periodic refresh is
             // dated from here - not from a ledger entry of an earlier incarnation (`leafRefresh.ts`).
             await this.noteOwnLeafReplaced(joined.groupId, gi.baseEpoch + 1);
@@ -11953,6 +11950,10 @@ export abstract class BaseMlsService implements IMlsService {
                   ` so this membership does not survive a reload and the next load will rejoin`
               );
             }
+            // This device is in the tree now: a title drawn from it before the join is read again. After
+            // the checkpoint, so the note follows the durable write. This merge does not go through
+            // `mergeAccepted`, so it owes the note itself.
+            this.environment.groupTreeChanged(joined.groupId, 'an external join');
             // NO FOLLOW-UP REFRESH HERE, AND ITS ABSENCE IS THE FIX. The base for the epoch this join
             // created was written in the same transaction as the epoch itself, so there is nothing left
             // to mint and nothing left to lose - which is what a reload used to take with it.

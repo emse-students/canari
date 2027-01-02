@@ -41,6 +41,10 @@ Goal: on a slow link no screen waits for the network to draw; every screen rende
 
 The 200 ms on every row is several weeks of work, not one pull request.
 
+### Reading owed - iPhone: the first drawn Discussions list names its groups
+
+On the bench iPhone, signed in: cold start, then screenshot the Discussions list at about 1 s and at about 3 s. PASS if no named group shows "Group" or "GR" in the first drawn list. On `1.12.6-alpha.4` named groups read "Group" with "GR" in that first draw and had their names minutes later: the list draws from the local store before the MLS tree reader is bound, and the binding now reads every group drawn before it ([naming](../frontend/modules/chat-new-conversations.md#unnamed-groups-no-name-stored-members-first-names-drawn)).
+
 ### P2 - the app is slow everywhere on a weak link (owner, 2026-11-10): five serial chains cut, the rest designed
 
 The weak-network audit ([weak-network-audit-2026-11-10](../frontend/weak-network-audit-2026-11-10.md)) found the boot holding the link for 15 serial levels (~12 s) and profiles, association pages, Pour toi and bookings chaining reads that need nothing from each other. Built across three PRs: status reads batched, C1-C3, C8, C2's follow statuses, the restore stopping on a known-down link, `push/register` and `mls/*` reports off the shared rate-limit bucket, `revoked-leaves` as a `GET` (dated shim in [legacy-compatibility](../legacy-compatibility.md)); C3's association page as ONE read, `GET associations/slug/:slug/page` (2026-12-27, [audit 3.9](../frontend/weak-network-audit-2026-11-10.md#39-built-2026-12-27---c3-the-association-page-is-one-read)).
