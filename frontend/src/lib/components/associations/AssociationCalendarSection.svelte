@@ -123,7 +123,6 @@
         to,
         includePending: true,
         includeRejected: canEdit,
-        occurrences: true,
       }),
   });
 

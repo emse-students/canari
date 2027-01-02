@@ -17,23 +17,22 @@ Decision and charter: [recurring-calendar-events](../../decisions/2026-12-24/rec
 
 ## What a read serves
 
-`calendar-series-read.ts`, one place for every route. `?occurrences=1` on `GET calendar/feed` and `GET :id/events` is the opt-in of a client that keys its lists by `eventKey(row)` (`occurrenceKey ? id~key : id`):
+`calendar-series-read.ts`, one place for every route. A client keys its lists by `eventKey(row)` (`occurrenceKey ? id~key : id`):
 
 | Mode | Who | What |
 | --- | --- | --- |
-| `expand` | the agenda and the association page of this build | one row per live session in the window, all with the series `id`, each with `occurrenceKey`, `originalStartsAt`, `occurrenceChanged` and `series` (the stored first session and text, which an editor seeds its form from) |
-| `next` | every older build, and every route that did not opt in | the FIRST live session in the window as an ordinary event row of that id, so a keyed list never meets a duplicate id |
+| `expand` | every JSON route | one row per live session in the window, all with the series `id`, each with `occurrenceKey`, `originalStartsAt`, `occurrenceChanged` and `series` (the stored first session and text, which an editor seeds its form from) |
 | `raw` | the `.ics` export | the series row with its changes attached |
 
-The promo cutoff cuts sessions one by one. The window query keeps a series that began before `from` (`recurrenceUntil >= from`). The other readers: the month sheets (`GET calendar-months/editor/events?occurrences=1`, this build's editor) draw EVERY session, deduped by id plus key; `GET calendar/events/:eventId` takes `?occurrence=t<ms>` (a notification names its session) and, without it, answers the next session even when the first one was cancelled; the search and the post picker deliberately serve `next` (one entry per event, its next session: a search result or a post link names the SERIES, whose id is the link).
+The promo cutoff cuts sessions one by one. The window query keeps a series that began before `from` (`recurrenceUntil >= from`). The other readers: the month sheets (`GET calendar-months/editor/events`) draw EVERY session, deduped by id plus key; `GET calendar/events/:eventId` takes `?occurrence=t<ms>` (a notification names its session) and, without it, answers the next session even when the first one was cancelled; the search and the post picker show one entry per event, its next session (`nextSessionPerEvent` / `onePerEvent`): a search result or a post link names the SERIES, whose id is the link.
 
 ## The iCal export
 
 `.ics` (subscription, one-event link) writes ONE VEVENT with `DTSTART;TZID=Europe/Paris`, `RRULE:FREQ=WEEKLY;INTERVAL=n;BYDAY=..;UNTIL=..` (UNTIL in UTC, the last minute of the last day in Paris), an `EXDATE` per cancelled session, and one VEVENT with the same UID and a `RECURRENCE-ID` per moved or reworded session (a "following" patch is written session by session), plus the VTIMEZONE block. The rest of the feed stays UTC. The calendar app expands the rule itself. **The export is raw and does not apply the reader's promo cutoff** (decision, 2026-12-24): a series that began before the cutoff is exported whole; no new information leaks, since the reader sees the series itself and its later sessions anyway, and an RRULE cannot be cut per reader. A session whose wall time falls in the spring gap is refused at creation (`RECURRENCE_TIME_IN_DST_GAP`), so DTSTART, EXDATE and RECURRENCE-ID always agree; a repeated October time takes its FIRST reading (the earlier instant).
 
-## Old clients
+## A write that carries no rule
 
-An older build never asks for `occurrences`, so it reads a series as its next session: an ordinary event, no duplicate id, no new field it must understand ([legacy-compatibility](../../legacy-compatibility.md#2026-12-24---a-recurring-event-is-served-as-its-next-session-to-a-client-that-did-not-ask-for-sessions)). It cannot create a series (no "Repeat" block). **Editing one from it leaves the dates and the rule alone**: it resubmits every field it read, with the NEXT session as `startsAt`, so a PATCH on a stored series that carries no `recurrence` applies the text only (logged). A new client always sends `recurrence` on a stored series, from the organiser side.
+A PATCH on a stored series that carries no `recurrence` applies the text only: its dates and the rule are left alone, and it is logged (`applyCalendarEventUpdate`). The form always sends `recurrence` on a stored series. The guard stays because a session shown as the next one is not the series start.
 
 ## Typed refusals
 

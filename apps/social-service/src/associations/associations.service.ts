@@ -3635,7 +3635,7 @@ export class AssociationsService {
       includePending?: boolean;
       includeRejected?: boolean;
       viewer?: CalendarViewer;
-      /** How a recurring event is served (`calendar-series-read.ts`); `next` is what an older build reads. */
+      /** How a recurring event is served (`calendar-series-read.ts`): every session, unless `raw`. */
       occurrences?: SeriesReadMode;
     }
   ) {
@@ -3713,7 +3713,7 @@ export class AssociationsService {
         to: toIso?.trim() ? new Date(toIso) : null,
         notBefore: promoCutoff ? new Date(promoCutoff) : null,
       },
-      opts?.occurrences ?? 'next',
+      opts?.occurrences ?? 'expand',
       opts?.includePending === true
     );
     // THIS association's own agenda: a neutral event of it is not listed to a non-steward at all.
@@ -5073,7 +5073,7 @@ export class AssociationsService {
       spaceReader?: boolean;
       /** Keep only this event: `findCalendarEventForViewer`'s one-row read through the agenda's rules. */
       eventId?: string;
-      /** How a recurring event is served (`calendar-series-read.ts`); `next` is what an older build reads. */
+      /** How a recurring event is served (`calendar-series-read.ts`): every session, unless `raw`. */
       occurrences?: SeriesReadMode;
     }
   ) {
@@ -5234,7 +5234,7 @@ export class AssociationsService {
     const sessions = await this.serveSeries(
       serialized,
       { from, to, notBefore: promoCutoff ? new Date(promoCutoff) : null },
-      opts?.occurrences ?? 'next',
+      opts?.occurrences ?? 'expand',
       opts?.includePending === true
     );
     // The anonymous `.ics` passes no viewer and so reads every neutral event masked; a filter on one
@@ -5281,8 +5281,9 @@ export class AssociationsService {
         new Date(from).toISOString(),
         new Date(to).toISOString(),
         undefined,
-        { ...opts, eventId, occurrences: original ? 'expand' : 'next' }
+        { ...opts, eventId }
       );
+      // Sessions come back ordered by start: with no session named, the first is the next live one.
       const hit =
         sessions.find(
           (e) =>

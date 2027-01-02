@@ -71,15 +71,6 @@ describe('the agenda export offers a PNG next to the PDF', { timeout: 30_000 }, 
     expect(png?.parentElement).toBe(pdf?.parentElement);
   });
 
-  it('reads the month feed as SESSIONS, naming its mode', async () => {
-    profile.value = {};
-    await render();
-    expect(feed).toHaveBeenCalled();
-    expect(
-      feed.mock.calls.every(([o]) => (o as { occurrences?: boolean }).occurrences === true)
-    ).toBe(true);
-  });
-
   it('calls the one export with the same month and options, the format alone differing', async () => {
     await render();
     document.querySelector<HTMLButtonElement>('[data-testid="calendar-export-png"]')!.click();

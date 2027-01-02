@@ -5,11 +5,8 @@
  * rows into what the reader's route promised, in the SAME place for every route:
  *
  * - `expand`: one entry per live session in the window, each carrying the series `id` (every route
- *   takes the event's id) and its own `occurrenceKey`. Only a client that asked for it
- *   (`?occurrences=1`) gets this: its keyed lists use `occurrenceKey ?? id`.
- * - `next`: the FIRST live session in the window, as an ordinary event row. This is what every older
- *   build reads, so it never meets two rows of one id (a keyed list refuses duplicates) and still
- *   sees a recurring event as an event.
+ *   takes the event's id) and its own `occurrenceKey`: a client keys its lists by
+ *   `occurrenceKey ?? id`. This is what every JSON route serves.
  * - `raw`: the series row untouched, with its changes attached, for the iCal export (RRULE, EXDATE,
  *   RECURRENCE-ID are written from the rule, never from an expansion).
  */
@@ -22,15 +19,7 @@ import {
   type SeriesOccurrence,
 } from './calendar-recurrence';
 
-export type SeriesReadMode = 'expand' | 'next' | 'raw';
-
-/**
- * The mode a JSON route serves a series in: `?occurrences=1` (or `true`) is the opt-in of a client
- * that keys its lists by `occurrenceKey ?? id`; anything else is the older client's `next`.
- */
-export function seriesModeOf(raw: string | undefined): SeriesReadMode {
-  return raw === '1' || raw === 'true' ? 'expand' : 'next';
-}
+export type SeriesReadMode = 'expand' | 'raw';
 
 /** The minimum a row needs to be a series member: what the serialisers of both queries share. */
 export interface SeriesReadable {
@@ -125,7 +114,7 @@ export function applySeries<T extends SeriesReadable>(
       continue;
     }
     const sessions = liveSessions(row, exceptions, window, showPendingMoves);
-    for (const s of mode === 'next' ? sessions.slice(0, 1) : sessions) {
+    for (const s of sessions) {
       out.push({
         ...row,
         recurrence: rule,

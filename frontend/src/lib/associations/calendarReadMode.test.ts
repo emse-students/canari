@@ -1,9 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * EVERY AGENDA READ NAMES ITS MODE (1.12.5): the server's default (`next`, one row per series) is
- * going away at the next floor, so a caller that leaned on it would silently change what it draws.
- * These pin the request each caller sends.
+ * EVERY AGENDA READ STILL SENDS `occurrences=1`: a server before 1.12.6 serves one row per series
+ * without it (legacy-compatibility.md), and a build can meet one before production deploys.
  */
 
 const request = vi.fn();
@@ -30,14 +29,21 @@ function answer(body: unknown) {
 
 const lastUrl = () => new URL(String(request.mock.calls.at(-1)?.[0]), 'http://x');
 
-describe('agenda reads name their mode', () => {
+describe('agenda reads ask for sessions', () => {
   beforeEach(() => request.mockReset());
 
-  it('listAggregatedCalendarFeed sends occurrences=1 when asked for sessions', async () => {
-    answer([]);
-    const { listAggregatedCalendarFeed } = await import('./api');
-    await listAggregatedCalendarFeed({ from: 'a', to: 'b', occurrences: true });
-    expect(lastUrl().searchParams.get('occurrences')).toBe('1');
+  it('the feed, the association agenda and the month sheet all send occurrences=1', async () => {
+    const api = await import('./api');
+    const reads = [
+      () => api.listAggregatedCalendarFeed({ from: 'a', to: 'b' }),
+      () => api.listAssociationCalendarEvents('asso-1', { from: 'a', to: 'b' }),
+      () => api.listMonthSheetEvents(['s1'], { from: 'a', to: 'b' }),
+    ];
+    for (const read of reads) {
+      answer([]);
+      await read();
+      expect(lastUrl().searchParams.get('occurrences')).toBe('1');
+    }
   });
 
   it('the picker keeps the NEXT session of a series started months ago, not its first', async () => {

@@ -1,7 +1,7 @@
 /**
  * THE KEY OF A ROW IN A LIST OF AGENDA EVENTS.
  *
- * A recurring event is one event with one id, but a read that asks for `occurrences` returns one row
+ * A recurring event is one event with one id, but a read of the agenda returns one row
  * per SESSION, all carrying that id. A keyed `{#each}` over them by `id` alone throws
  * `each_key_duplicate` and takes the page down (the failure `agendaMonth.svelte.ts` documents), so
  * every list of agenda rows keys by this. A single event keeps its bare id, so nothing that was keyed
@@ -29,7 +29,7 @@ export function onePerEvent<T extends { id: string }>(events: readonly T[]): T[]
 
 /**
  * One row per event, the one a reader means by "this event": the NEXT session starting at or after
- * `nowMs`, or the latest past one when none is upcoming (what the server's `next` mode served). For
+ * `nowMs`, or the latest past one when none is upcoming. For
  * a list read per session over a wide window, where {@link onePerEvent} would keep the oldest.
  */
 export function nextSessionPerEvent<T extends { id: string; startsAt: string }>(
