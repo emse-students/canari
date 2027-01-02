@@ -12,10 +12,10 @@ payments or recovery need).
    change ([reaction notification](../../protocols/content-free-push-2026-12.md#the-server-no-longer-reads-a-reactions-emoji-2026-12-30)).
 2. **Link safety by partial hash prefixes.** An opened link is checked against Safe Browsing by sending
    only short hash prefixes of its canonical forms (the Update API's model), so neither this server nor
-   Google receives the address. Built 2026-12-30 ([privacy](../../services/chat-delivery-link-privacy.md)); its one live check is [the link-safety entry](../../backlog.d/link-safety-partial-hash-dev-check.md).
+   Google receives the address. Built 2026-12-30 ([privacy](../../services/chat-delivery-link-privacy.md)); its live check passed on 2027-01-02 ([reading](../../services/chat-delivery-link-privacy.md#the-live-check-on-dev-2027-01-02)).
 3. **Link previews are fetched once, by the sender,** through the server relay, and travel inside the
    encrypted message (Signal's model). A reader fetches nothing, so the server no longer learns who saw
-   which link. Built 2026-12-30 ([privacy](../../services/chat-delivery-link-privacy.md)); checked by [the same entry](../../backlog.d/link-safety-partial-hash-dev-check.md).
+   which link. Built 2026-12-30 ([privacy](../../services/chat-delivery-link-privacy.md)); checked by [the same reading](../../services/chat-delivery-link-privacy.md#the-live-check-on-dev-2027-01-02).
 4. **Group pictures are encrypted like attachments, then community photos** once the sealed names E3 and
    E4 have shipped. **Community photos (owner, 2026-12-30: "Chiffree, plus une miniature si listee"):**
    the photo is always sealed for members; a small thumbnail readable by the server exists only for a
