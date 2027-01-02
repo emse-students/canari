@@ -963,6 +963,16 @@ again before its first transaction is a store the system refuses, and the typed
 (`[idbConnection.reopen]`, with the database name), the system close too
 (`[idbConnection.closedBySystem]`): both are signals that the primary path met a dead handle.
 
+**`close()` resolves once the connection is really closed (2027-01-02).** `IDBDatabase.close()`
+only marks it close-pending until its running transactions end, and a `deleteDatabase` asked
+meanwhile fires `blocked`, even in the same document (measured in Chrome 159 with this class:
+blocked before the change, not after). The in-app log's own write could be running when the device
+wipe closed it, which yields `[CanariDBLog] is still open elsewhere - delete deferred` (2026-12-04
+web readings). `IdbConnection` tracks the transactions it began and `close()` awaits their
+`complete` or `abort`; `discardAppLog()` returns that promise and the wipe awaits it.
+`fake-indexeddb` fires no `blocked` for a close-pending connection, so the test asserts the order
+of commit and close.
+
 **Two closes that are not the system's, and never reopen.** A close by the OWNER (`close()`: a
 wipe, a sign-out, `discardAppLog`, `closeMlsDb`) is told apart from the system's by a generation
 counter read when the transaction began: a transaction that raced it is refused

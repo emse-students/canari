@@ -265,3 +265,25 @@ describe('IdbConnection', () => {
     expect(await conn.open()).not.toBe(first);
   });
 });
+
+describe('close() and a transaction still running', () => {
+  it('resolves only once the transaction has committed, even asked a second time', async () => {
+    const connection = new IdbConnection({
+      name: 'CanariDB_close-waits',
+      version: 1,
+      upgrade: (db) => void db.createObjectStore('s', { autoIncrement: true }),
+    });
+    const tx = await connection.transaction('s', 'readwrite');
+    const ended: string[] = [];
+    let writes = 0;
+    const step = () => {
+      if (++writes < 20) tx.objectStore('s').add(writes).onsuccess = step;
+    };
+    step();
+    tx.addEventListener('complete', () => ended.push('committed'));
+    const first = connection.close().then(() => ended.push('closed'));
+    const second = connection.close().then(() => ended.push('closed again'));
+    await Promise.all([first, second]);
+    expect(ended).toEqual(['committed', 'closed', 'closed again']);
+  });
+});

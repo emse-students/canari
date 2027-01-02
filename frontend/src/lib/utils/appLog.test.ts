@@ -117,6 +117,25 @@ const nextTask = (): Promise<void> => new Promise((resolve) => setTimeout(resolv
 
 const ON_SCREEN_KEY = 'canari_applog_on_screen';
 
+/**
+ * The first write hangs until the test rejects it; every later one aborts at once. Faked on the
+ * connection (same module registry as the log under test), not on the database: a pending promise is
+ * not an IDBTransaction.
+ */
+async function stallFirstTransaction(
+  reached: () => void,
+  takeReject: (reject: (e: unknown) => void) => void
+): Promise<void> {
+  const { IdbConnection } = await import('$lib/db/idbConnection');
+  let first = true;
+  vi.spyOn(IdbConnection.prototype, 'transaction').mockImplementation(() => {
+    if (!first) return Promise.reject(new DOMException('Transaction aborted', 'AbortError'));
+    first = false;
+    reached();
+    return new Promise<IDBTransaction>((_resolve, reject) => takeReject(reject));
+  });
+}
+
 type AppLog = typeof import('./appLog');
 
 let appLog: AppLog;
@@ -1525,17 +1544,7 @@ describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alp
     const inFlight = new Promise<void>((resolve) => {
       reached = resolve;
     });
-    let first = true;
-    vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation((() => {
-      if (first) {
-        first = false;
-        reached();
-        return new Promise((_resolve, reject) => {
-          abort = reject;
-        });
-      }
-      throw new DOMException('Transaction aborted', 'AbortError');
-    }) as never);
+    await stallFirstTransaction(reached, (reject) => (abort = reject));
     screen.change(false);
     await inFlight; // the write has opened its transaction and is waiting on it
     // While it is in flight, more than the memory bound arrives: its own front is dropped.
@@ -1597,17 +1606,7 @@ describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alp
     const inFlight = new Promise<void>((resolve) => {
       reached = resolve;
     });
-    let first = true;
-    vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation((() => {
-      if (first) {
-        first = false;
-        reached();
-        return new Promise((_resolve, reject) => {
-          abort = reject;
-        });
-      }
-      throw new DOMException('Transaction aborted', 'AbortError');
-    }) as never);
+    await stallFirstTransaction(reached, (reject) => (abort = reject));
     screen.change(false);
     await inFlight;
     spill.available = true;

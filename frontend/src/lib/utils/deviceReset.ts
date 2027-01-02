@@ -231,10 +231,9 @@ export async function wipeDeviceToFactory(): Promise<string[]> {
 
   // The in-app log (`CanariDBLog`) goes with the rest: emptied, its connection closed so the
   // prefix delete below does not block, and no longer written for the rest of this process so a
-  // flush cannot re-create it before the survey looks.
-  await step('the in-app log', async () => {
-    discardAppLog();
-  });
+  // flush cannot re-create it before the survey looks. Awaited: a write still running holds the
+  // connection open.
+  await step('the in-app log', discardAppLog);
 
   // READ BEFORE ANYTHING IS CLEARED: the aliases live in the very store this wipe empties.
   const aliases = recordedKeystoreAliases();

@@ -38,7 +38,7 @@ const closeStoresMock = vi.fn(async () => 2);
 vi.mock('$lib/db', () => ({ closeOpenIndexedDbStores: () => closeStoresMock() }));
 
 /** The in-app log: its connection would block the prefix delete, and a later flush re-create it. */
-const discardAppLogMock = vi.fn(() => {});
+const discardAppLogMock = vi.fn(async () => {});
 vi.mock('$lib/utils/appLog', () => ({ discardAppLog: () => discardAppLogMock() }));
 
 /** The avatar mirror's memory of what it wrote, which `clear_app_data` makes false. */
@@ -116,7 +116,9 @@ describe('wipeDeviceToFactory', () => {
 
   it('discards the in-app log BEFORE deleting anything, so its database goes with the rest', async () => {
     const order: string[] = [];
-    discardAppLogMock.mockImplementationOnce(() => {
+    // Settles a task later: a wipe that did not wait for the log to close would delete first.
+    discardAppLogMock.mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve));
       order.push('discard');
     });
     vi.stubGlobal('indexedDB', {

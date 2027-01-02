@@ -206,7 +206,7 @@ const withoutComments = (sql: string): string => sql.replace(/--[^\n]*/g, '');
  * a, b [CASCADE|RESTRICT]` with optional schema and quotes; it THROWS on any `DROP TABLE` it cannot
  * parse, so a drop can never silently leave a table "live".
  */
-export function tablesAfterMigrations(sqlFiles: string[] = migrationSql()): Set<string> {
+function tablesAfterMigrations(sqlFiles: string[] = migrationSql()): Set<string> {
   const created = new Set<string>();
   for (const raw of sqlFiles) {
     const sql = withoutComments(raw);
@@ -242,7 +242,7 @@ export function tablesAfterMigrations(sqlFiles: string[] = migrationSql()): Set<
  * The statements that name a table gone from the schema (dropped by a migration, no entity):
  * production would refuse them and abort the whole erasure transaction.
  */
-export function staleStatements(
+function staleStatements(
   statements: readonly ErasureStatement[],
   live: Set<string>,
   entityTables: Set<string>

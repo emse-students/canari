@@ -3520,6 +3520,13 @@ export abstract class BaseMlsService implements IMlsService {
       !(this.mailboxEmptiedByAPull && this.isWsOpen()) &&
       this.userId !== UNRESOLVED_USER_ID
     ) {
+      // A DESTROYED CLIENT HAS NO MAILBOX LEFT TO PULL. Its barrier is the one a caller parked (a
+      // flush, a history ask, the sync after a connect) across a sign-out or a revocation; asking
+      // would only be refused by `mayPull` at `error`. That line stays for every other asker.
+      if (this.socketRetired) {
+        console.debug('[PENDING] mailbox barrier on a destroyed client: nothing left to pull');
+        return Promise.resolve();
+      }
       // A LINK KNOWN DOWN OWES ITS PULL TO THE RECONNECT, NOT TO EVERY BARRIER. With the socket
       // closed and the server known unreachable (a request - this device's last pull included - got
       // no answer, or the browser reports no network), a pull here can only fail, and every barrier

@@ -161,6 +161,8 @@ export class IdbConnection {
   private ownerCloses = 0;
   /** Another document deleted the database (answered `end`): no open until {@link readmit}. */
   private ended = false;
+  /** The end (commit or abort) of every transaction begun here and still running. */
+  private readonly running = new Set<Promise<void>>();
 
   constructor(private readonly spec: IdbConnectionSpec) {}
 
@@ -310,26 +312,54 @@ export class IdbConnection {
     }
   }
 
-  /** Releases the connection; a later call opens a new one. Safe on a connection never opened. */
+  /**
+   * Releases the connection; a later call opens a new one. Safe on a connection never opened.
+   *
+   * RESOLVES ONCE THE CONNECTION IS REALLY CLOSED. `IDBDatabase.close()` only marks it
+   * close-pending: it stays open until its running transactions end, and a `deleteDatabase` asked
+   * meanwhile fires `blocked` (read in Chrome: the in-app log's own write at a device wipe). So this
+   * awaits them; IndexedDB ends every transaction with `complete` or `abort`.
+   */
   async close(): Promise<void> {
     // Counted even with nothing cached: a transaction between its open and its begin holds a handle.
     this.ownerCloses++;
     const pending = this.pending;
-    if (!pending) return;
-    Log.d('idbConnection.close', { db: idbLogName(this.spec.name) });
+    // Nothing cached, but a connection closed earlier may still be running its transactions.
+    if (!pending) return this.settled();
+    Log.d('idbConnection.close', {
+      db: idbLogName(this.spec.name),
+      running: this.running.size,
+    });
     this.pending = null;
     const db = this.live;
     this.live = null;
     if (db) {
       db.close();
       this.spec.onDrop?.();
-      return;
+      return this.settled();
     }
     // An open in flight: it sees the dropped cache on success and closes itself.
     await pending.then(
       () => undefined,
       () => undefined
     );
+    await this.settled();
+  }
+
+  /** Waits for the transactions running now. */
+  private async settled(): Promise<void> {
+    await Promise.all(this.running);
+  }
+
+  /** Keeps `tx` in {@link running} until it commits or aborts. */
+  private track(tx: IDBTransaction): IDBTransaction {
+    const end = new Promise<void>((resolve) => {
+      tx.addEventListener('complete', () => resolve(), { once: true });
+      tx.addEventListener('abort', () => resolve(), { once: true });
+    });
+    this.running.add(end);
+    void end.then(() => this.running.delete(end));
+    return tx;
   }
 
   /**
@@ -344,7 +374,7 @@ export class IdbConnection {
     options?: IDBTransactionOptions
   ): IDBTransaction {
     try {
-      return db.transaction(stores, mode, options);
+      return this.track(db.transaction(stores, mode, options));
     } catch (e) {
       if (!isClosedConnectionThrow(e)) throw e;
       this.drop(db);

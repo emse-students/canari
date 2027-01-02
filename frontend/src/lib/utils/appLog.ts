@@ -681,15 +681,16 @@ export async function readAppLog(): Promise<AppLogSnapshot> {
 /**
  * Empties the log and stops writing it for the rest of this process. The device wipe calls it
  * before deleting every `CanariDB*` database: an open connection would BLOCK that delete, and a
- * flush after it would re-create the database the survey is about to look for.
+ * flush after it would re-create the database the survey is about to look for. Resolves once the
+ * connection is closed, a write already running included: a delete asked before that is `blocked`.
  */
-export function discardAppLog(): void {
+export function discardAppLog(): Promise<void> {
   persistence = 'discarded';
   pending = [];
   pendingSeqs = [];
   pendingDroppedFront = 0;
   pendingChars = 0;
-  dropConnection();
+  return logDb.close();
 }
 
 /** Says once that the marker is unusable; its absence would silence the unclean-end report. */
