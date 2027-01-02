@@ -832,6 +832,11 @@ const SENT_MESSAGE_ID = /^[A-Za-z0-9_-]{1,128}$/;
  * idempotent protocol step, and no caller names one), or one missing its group, author or device.
  * Keyed on the authenticated author when there is one. ONE reading, for the lock a named send holds
  * and the receipt it writes, so the two can never name different messages.
+ *
+ * AN ADDRESSED FRAME TAKES NO RECEIPT, whatever id it names. The receipt's key is (group, sender,
+ * device, messageId) and says nothing of the addressees, so the same id sent again to another device
+ * would be answered as a repeat of the first copy and dropped: that device would never get its frame.
+ * No client names an addressed frame (a history answer, a seed answer); this holds it on the server.
  */
 export function readSentFrameIdentity(
   body: SendMessageBody,
@@ -840,6 +845,7 @@ export function readSentFrameIdentity(
   const messageId = readSentMessageId(body);
   const senderId = sanitizeOptionalQueryValue(authUserIdRaw, 'x-user-id') ?? body.senderId;
   if (!messageId || body.isCommit || body.isWelcome || !body.groupId || !senderId) return undefined;
+  if (body.recipientDevices != null) return undefined;
   if (!body.senderDeviceId) return undefined;
   return { groupId: body.groupId, senderId, senderDeviceId: body.senderDeviceId, messageId };
 }
@@ -2573,6 +2579,13 @@ export class MessagingService {
     // step, and no caller names one. Keyed on the authenticated author when there is one.
     const sentMessageId = readSentMessageId(body);
     const named = readSentFrameIdentity(body, authUserIdRaw);
+    if (sentMessageId && addressed) {
+      // No client does this: said at the level that accuses, because its resend is not deduplicated.
+      this.logger.warn(
+        `[SEND][${traceId}] ADDRESSED_FRAME_NAMED group=${body.groupId} msg=${sentMessageId.slice(0, 8)} ` +
+          '- an addressed frame takes no receipt, so the id is not recorded'
+      );
+    }
     const receipt: SentFrameKey | undefined = named
       ? {
           senderId: named.senderId,

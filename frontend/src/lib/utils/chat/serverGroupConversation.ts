@@ -16,7 +16,7 @@ import { readGroupUserRoster } from './groupLifecycle';
 import { isGroupInCreation } from './groupsInCreation';
 import { Log } from '$lib/utils/Log';
 import { selfTreeState } from './selfThreadTree';
-import { clearUnresolvedPasses, noteUnresolvedPass } from './unresolvedRetries';
+import { clearUnresolvedPasses, noteNoPeerAnswer, noteUnresolvedPass } from './unresolvedRetries';
 import {
   GROUP_NAME_SKIP_TEXT,
   nameStatementDue,
@@ -169,7 +169,8 @@ export type AnswerSender = (
  *
  * `existed` and `created` both mean the device may now route for the group. The other four mean it
  * may not, and a caller about to make this device a member has to treat them as such rather than
- * joining anyway: `peer-unresolved` and `duplicate` clear by themselves on a later pass,
+ * joining anyway: `peer-unresolved` ends when a later pass names the peer, or on the proof that the
+ * roster holds none ({@link noteNoPeerAnswer}), `duplicate` clears by itself on a later pass,
  * `exit-owed` clears when the exit is answered, `in-creation` when this device's own creation
  * writes the row (`groupsInCreation.ts`). `not-a-member` is the server's definite 403 on the group's
  * roster: recovery ends on it (`stopRecovering`), as on `isNotAGroupMember`.
@@ -771,8 +772,9 @@ const groupIdShort = (groupId: string) => `${groupId.slice(0, 8)}...`;
  * EVERY PASS IS COUNTED WHERE ITS OUTCOME IS KNOWN (R-E9): a `peer-unresolved` answer adds one to the
  * group's durable count ({@link noteUnresolvedPass}) and any other outcome ends it. One wrapper rather
  * than one call per return, so a caller added tomorrow (discovery and the recovery seam both call this)
- * is counted the same way; a THROW is no outcome and counts nothing. Nothing here ends the retry: the
- * count is evidence, reported at its rungs.
+ * is counted the same way; a THROW is no outcome and counts nothing. The count ends nothing: it is
+ * evidence, reported at its rungs. What ends a `peer-unresolved` retry is the two-session proof read
+ * inside the pass.
  *
  * @returns Whether the device can now route for this group - see {@link EnsureConversationOutcome}.
  */
@@ -1047,10 +1049,12 @@ async function drawConversationForServerGroup(
   // (transport error, or roster transiently self-only mid re-add) is skipped, not shown as self.
   let drawnAsGroup = group.isGroup;
   let directPeer: string | null = null;
+  let rosterRefusal: 'not-a-member' | number | undefined;
   if (!group.isGroup) {
     const resolution = await resolveDirectPeer(mlsService, groupId, group.name || '', userId, log);
     directPeer = resolution.peer;
     if (!resolution.answered) signals.rosterUnanswered = true;
+    rosterRefusal = resolution.refusal;
   }
   // A GROUP THIS DEVICE HOLDS IS DRAWN FROM ITS OWN TREE, NOT FROM THE SERVER'S NAME (review of
   // #5363): a foreign group named `me::alice` joined in the background must not be drawn as the DM
@@ -1073,9 +1077,24 @@ async function drawConversationForServerGroup(
       directPeer = null;
     }
   }
+  let drawnOnNoPeerProof = false;
   if (!drawnAsGroup && !directPeer) {
-    log(`[DISCOVERY] DM "${groupIdShort(groupId)}" peer unresolved - skip (retry next sync)`);
-    return 'peer-unresolved';
+    // No seat at all is its own definite answer: nothing to draw, and recovery ends on it.
+    if (rosterRefusal === 'not-a-member') return 'not-a-member';
+    // THE EXIT OF R-E9. A roster ANSWERED in two sessions with no peer but this account is what the
+    // group is: it is drawn as a group, like a held group whose tree says so, and can be joined and
+    // deleted instead of being retried for ever. A transport failure or a 5xx never reaches the
+    // proof, and neither does a 429: a throttle terminates nothing.
+    const answered = !signals.rosterUnanswered && rosterRefusal !== 429;
+    if (!answered || !noteNoPeerAnswer(userId, groupId)) {
+      log(`[DISCOVERY] DM "${groupIdShort(groupId)}" peer unresolved - skip (retry next sync)`);
+      return 'peer-unresolved';
+    }
+    log(
+      `[DISCOVERY] ${groupIdShort(groupId)} roster answered with no peer in two separate sessions - drawn as a group`
+    );
+    drawnAsGroup = true;
+    drawnOnNoPeerProof = true;
   }
   // A GROUP IS LABELLED BY ITS ID, never by the list (sealed names, slice C: the server names no
   // group): the id is the placeholder the list draws by the members' first names, until a frame,
@@ -1116,6 +1135,9 @@ async function drawConversationForServerGroup(
         ...(directPeer ? { directPeerId: directPeer } : {}),
       },
       imageMediaId: group.imageMediaId ?? null,
+      // The row drawn on the proof stays promotable (`lacksEvidenceOfGroup`): a tree that later
+      // holds the peer still makes it their direct conversation.
+      ...(drawnOnNoPeerProof ? { neutralPlaceholder: true } : {}),
       startedAt: groupStartInstant(group),
       serverLastMessageAt: groupLastMessageInstant(group),
     })

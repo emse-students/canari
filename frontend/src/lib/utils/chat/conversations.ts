@@ -356,8 +356,15 @@ export async function resolveDirectPeerId(
  * "no seat", a 404, a 401: a status is an ANSWER, and a refusal that persists must escalate); with
  * `answered: false` the roster read failed at the transport or with a 5xx, which says nothing about
  * the group and must never be counted as one more pass of a peer that stays unresolved.
+ *
+ * `refusal` is set when the server answered with a refusal instead of a roster: `not-a-member` (the
+ * definite 403 "no seat") or the HTTP status of any other one.
  */
-export type DirectPeerResolution = { peer: string | null; answered: boolean };
+export type DirectPeerResolution = {
+  peer: string | null;
+  answered: boolean;
+  refusal?: 'not-a-member' | number;
+};
 
 /**
  * {@link resolveDirectPeerId} with the typed answer: the roster read is classified AT THE READ by
@@ -386,7 +393,11 @@ export async function resolveDirectPeer(
     say(
       `[DM_PEER] ${groupId.slice(0, 8)}... roster refused this account - no peer, and the server answered`
     );
-    return { peer: null, answered: true };
+    return {
+      peer: null,
+      answered: true,
+      refusal: roster.kind === 'refused' ? roster.status : 'not-a-member',
+    };
   }
   const peer = roster.members.map((m) => m.userId.toLowerCase()).find((u) => u !== self) ?? null;
   if (peer) {

@@ -9,14 +9,18 @@
 //   - `seat-unreadable` (R-E11): the server answered the recovery's question about THIS device's seat
 //     with a pending row that lacks the facts every deployed server writes, so the pass was skipped.
 //
+// WHAT ENDS EACH (decided 2026-12-29). `peer-unresolved` ends on the group's roster read ANSWERED
+// twice, in two separate sessions, naming no peer other than this account ({@link noteNoPeerAnswer});
+// the group is then drawn as a group. `seat-unreadable` ends on nothing but the server answering: it
+// is a server anomaly, and its counter is the alarm.
+//
 // WHAT A COUNTER IS HERE, AND WHAT IT IS NOT. It is EVIDENCE that a retry has not ended, kept in
 // `localStorage` beside `notReadyRegistry.ts` so it survives a reload and a process kill - a counter
 // in memory restarts at zero with every cold start and could never name a group that has been stuck for
-// a week. NOTHING TERMINATES ON IT: a clock or a count is not a proof (CLAUDE.md, idempotence comes
-// from durable state, termination from a proof), and what proof would end either state is an open
-// question of the entry, not a decision taken here. The count is ONLY reported: an accusing line when
-// it crosses a rung of a fixed ladder, carrying the count and the state, so a stuck group is found in
-// a log read and not by hand a day late.
+// a week. NOTHING TERMINATES ON THE COUNT: a clock or a count is not a proof (CLAUDE.md, idempotence
+// comes from durable state, termination from a proof). It is ONLY reported: an accusing line when it
+// crosses a rung of a fixed ladder, carrying the count and the state, so a stuck group is found in a
+// log read and not by hand a day late.
 //
 // IT COUNTS ONLY PASSES THE SERVER ANSWERED. A pass that failed on the transport (an offline phone at
 // the watchdog's cadence) is not a dead end and is never counted: a column is only evidence for the
@@ -25,7 +29,7 @@
 
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 
-/** The two states that are retried for ever. */
+/** The two dead-end-shaped states a pass can end in. */
 export type UnresolvedKind = 'peer-unresolved' | 'seat-unreadable';
 
 /**
@@ -33,6 +37,17 @@ export type UnresolvedKind = 'peer-unresolved' | 'seat-unreadable';
  * ladder, so the number of lines a stuck group can ever cost is bounded by the logarithm of its age.
  */
 export const UNRESOLVED_REPORT_RUNGS: readonly number[] = [10, 100, 1_000, 10_000, 100_000];
+
+/**
+ * This document's identity. One load of the app (a page, a webview, a worker) is one session: a
+ * second read inside it may be the same cached or transient answer, so it proves nothing more.
+ */
+const SESSION_STAMP = crypto.randomUUID();
+
+/** Where the session of the first answer naming no peer is kept; parsed by the prune like a count. */
+function proofKey(userId: string, groupId: string): string {
+  return ACCOUNT_KEY.unresolvedPasses(userId, `peer-unresolved-session:${groupId}`);
+}
 
 function key(userId: string, groupId: string, kind: UnresolvedKind): string {
   return ACCOUNT_KEY.unresolvedPasses(userId, `${kind}:${groupId}`);
@@ -77,6 +92,35 @@ export function noteUnresolvedPass(userId: string, groupId: string, kind: Unreso
   }
 }
 
+/**
+ * Records that the server ANSWERED the roster of `groupId` and named no peer other than this account,
+ * and says whether that is now PROVEN: an earlier session recorded the same answer and nothing
+ * cleared it since ({@link clearUnresolvedPasses} does, on any other outcome of a pass).
+ *
+ * The caller must not call this for a roster read that was not answered. False when the storage is
+ * unavailable: nothing was proven.
+ */
+export function noteNoPeerAnswer(userId: string, groupId: string): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  const k = proofKey(userId, groupId);
+  try {
+    const first = localStorage.getItem(k);
+    if (first === null) {
+      localStorage.setItem(k, SESSION_STAMP);
+      console.info(
+        `[RETRIES] ${groupId.slice(0, 8)}... roster answered with no peer - a later session must answer the same before it is believed`
+      );
+      return false;
+    }
+    return first !== SESSION_STAMP;
+  } catch (e) {
+    console.warn(
+      `[RETRIES] the no-peer answer of ${groupId.slice(0, 8)}... was not recorded: ${String(e).slice(0, 120)}`
+    );
+    return false;
+  }
+}
+
 /** How many passes in a row ended with `groupId` in `kind` (zero when none, or when storage is unavailable). */
 export function readUnresolvedPasses(
   userId: string,
@@ -102,6 +146,7 @@ export function clearUnresolvedPasses(userId: string, groupId: string, kind: Unr
   if (typeof localStorage === 'undefined') return;
   const k = key(userId, groupId, kind);
   try {
+    if (kind === 'peer-unresolved') localStorage.removeItem(proofKey(userId, groupId));
     const count = readCount(k);
     if (count === 0 && localStorage.getItem(k) === null) return;
     localStorage.removeItem(k);
