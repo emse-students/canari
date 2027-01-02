@@ -57,6 +57,11 @@ export interface OrphanReclaimPlan {
   tombstoned: { count: number; bytes: number };
   /** Matching objects past the per-run cap: they wait for the next run. */
   deferred: number;
+  /**
+   * Every listed object that is NOT planned, by cause, so a report of "nothing to do" can be told
+   * from a listing that matched nothing. With `untracked` and `tombstoned` they add up to the listing.
+   */
+  ignored: { notMediaId: number; undated: number; young: number; live: number; deleteOwed: number };
 }
 
 /**
@@ -75,15 +80,29 @@ export function planOrphanReclaim(
     untracked: { count: 0, bytes: 0 },
     tombstoned: { count: 0, bytes: 0 },
     deferred: 0,
+    ignored: { notMediaId: 0, undated: 0, young: 0, live: 0, deleteOwed: 0 },
   };
   for (const object of objects) {
-    if (!MEDIA_ID.test(object.id)) continue;
+    if (!MEDIA_ID.test(object.id)) {
+      plan.ignored.notMediaId += 1;
+      continue;
+    }
     // An undated object cannot be shown to be past the grace: it is never planned.
-    if (object.lastModifiedMs === null) continue;
+    if (object.lastModifiedMs === null) {
+      plan.ignored.undated += 1;
+      continue;
+    }
     const ageMs = now - object.lastModifiedMs;
-    if (ageMs < graceMs) continue;
+    if (ageMs < graceMs) {
+      plan.ignored.young += 1;
+      continue;
+    }
     const verdict = verdictOf(object.id);
-    if (verdict !== 'absent' && verdict !== 'tombstone') continue;
+    if (verdict !== 'absent' && verdict !== 'tombstone') {
+      if (verdict === 'live') plan.ignored.live += 1;
+      else plan.ignored.deleteOwed += 1;
+      continue;
+    }
     const bucket = verdict === 'absent' ? plan.untracked : plan.tombstoned;
     bucket.count += 1;
     bucket.bytes += object.size;

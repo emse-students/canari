@@ -184,17 +184,49 @@ export async function lockMediaReferences(
   return ids;
 }
 
+/** Ids written to ONE report line; the response carries the whole list. */
+const ID_LOG_CAP = 300;
+
+/** How many ids each citing label holds (a table name, `reel`, `group_avatar`). */
+export function countCitations(
+  ids: Iterable<string>,
+  cited: ReadonlyMap<string, ReadonlySet<string>>,
+  into: Record<string, number> = {}
+): Record<string, number> {
+  for (const id of ids) {
+    for (const label of cited.get(id) ?? []) into[label] = (into[label] ?? 0) + 1;
+  }
+  return into;
+}
+
 export interface DrainSummary {
   /** True when the switch is on: otherwise nothing was deleted or dropped, the counts are a forecast. */
   applied: boolean;
+  /** Rows this run read (one page). */
   queued: number;
+  /** Every row of the queue, the ones this page did not read or that are backing off included. */
+  waiting: number;
   /** Rows no delete was tried for because a table could not be read: they wait. */
   undecided: number;
-  /** With the switch off: the rows that WOULD be deleted. */
+  /** With the switch off: the rows that WOULD be deleted (uncited AND on media-service's allowlist). */
   wouldDelete: number;
+  /** `wouldDelete`, split by the reason the row was queued for. */
+  wouldDeleteByReason: Record<string, number>;
+  /** The ids of `wouldDelete`, for the operator to check by hand. */
+  wouldDeleteIds: string[];
   deleted: number;
+  /** Already ended in media-service: nothing to delete, the row goes (would go, dry run). */
+  alreadyGone: number;
+  /** Something cites the id: never deleted. */
   keptCited: number;
+  /** `keptCited`, split by what cites (one id can count under several). */
+  citedBy: Record<string, number>;
+  /** media-service will not delete it: no entry, or not an image or vault document. */
   refused: number;
+  /** A writer holds a pin. With the switch on these are also counted in `failed` (retried). */
+  pinned: number;
+  /** Dry run only: media-service could not be asked, so nothing is forecast for them. */
+  unchecked: number;
   failed: number;
   /** The reference scan: how long each table took, and the ones it could not read. */
   scan: { tables: number; totalMs: number; slowest: string | null; failed: string[] };
@@ -202,6 +234,9 @@ export interface DrainSummary {
 
 /** `MEDIA_DELETE_OUTBOX_APPLY=1`: the drain deletes. Anything else: it only reports. */
 export const outboxApplyOn = (): boolean => process.env.MEDIA_DELETE_OUTBOX_APPLY === '1';
+
+/** `MEDIA_RECLAIM_APPLY=1`: the public-image reclaim queues deletes. Anything else: it only reports. */
+export const reclaimApplyOn = (): boolean => process.env.MEDIA_RECLAIM_APPLY === '1';
 
 /** What one chunk has done so far, so a failure counts only what is durable and releases what it holds. */
 interface ChunkState {
@@ -243,8 +278,14 @@ export interface ReclaimSummary {
   applied: boolean;
   listed: number;
   cited: number;
+  /** `cited`, split by what cites (one id can count under several). */
+  citedBy: Record<string, number>;
   tooYoung: number;
+  /** Listed ids nothing could be decided for because a table could not be read. */
+  undecided: number;
   unreferenced: number;
+  /** The ids of `unreferenced`: what an apply run queues. */
+  unreferencedIds: string[];
   queued: number;
   scan?: DrainSummary['scan'];
 }
@@ -266,19 +307,36 @@ export class MediaDeleteOutbox {
   /** Hourly, at :41 - off the minutes the other purges use. Single-flight, never throws. */
   @Cron('41 * * * *')
   async drainTick(): Promise<void> {
-    if (this.draining) {
-      this.logger.warn('[MEDIA_OUTBOX] drain still running - this tick is skipped');
-      return;
-    }
-    this.draining = true;
     try {
-      await this.drain();
+      if ((await this.drainNow(outboxApplyOn())) === null) {
+        this.logger.warn('[MEDIA_OUTBOX] drain still running - this tick is skipped');
+      }
     } catch (err) {
       this.logger.error(
         `[MEDIA_OUTBOX] drain failed, retried next hour: ${err instanceof Error ? err.message : String(err)}`
       );
+    }
+  }
+
+  /** One drain under the single-flight flag the cron uses; `null` when one is already running. */
+  async drainNow(apply: boolean): Promise<DrainSummary | null> {
+    if (this.draining) return null;
+    this.draining = true;
+    try {
+      return await this.drain(apply);
     } finally {
       this.draining = false;
+    }
+  }
+
+  /** One public-image reclaim under the cron's flag; `null` when one is already running. */
+  async reclaimNow(apply: boolean): Promise<ReclaimSummary | null> {
+    if (this.reclaiming) return null;
+    this.reclaiming = true;
+    try {
+      return await this.reclaimPublicImages(apply);
+    } finally {
+      this.reclaiming = false;
     }
   }
 
@@ -291,11 +349,18 @@ export class MediaDeleteOutbox {
     const summary: DrainSummary = {
       applied: apply,
       queued: 0,
+      waiting: 0,
       undecided: 0,
       wouldDelete: 0,
+      wouldDeleteByReason: {},
+      wouldDeleteIds: [],
       deleted: 0,
+      alreadyGone: 0,
       keptCited: 0,
+      citedBy: {},
       refused: 0,
+      pinned: 0,
+      unchecked: 0,
       failed: 0,
       scan: { tables: 0, totalMs: 0, slowest: null, failed: [] },
     };
@@ -328,11 +393,19 @@ export class MediaDeleteOutbox {
       );
     }
     summary.queued = rows.length;
-    if (rows.length === 0) return summary;
+    const [count] = (await this.db.query(
+      `SELECT count(*)::int AS waiting FROM media_delete_outbox`
+    )) as Array<{ waiting?: number }>;
+    summary.waiting = count?.waiting ?? 0;
+    if (rows.length === 0) {
+      this.logger.log(`[MEDIA_OUTBOX] drain done: ${JSON.stringify(summary)}`);
+      return summary;
+    }
     this.logger.log(`[MEDIA_OUTBOX] drain (${apply ? 'APPLY' : 'dry-run'}): ${rows.length} row(s)`);
 
     if (!apply) {
-      // The forecast: one scan, nothing is reserved, deleted or dropped.
+      // The forecast: one scan and one read-only question to media-service (its allowlist), nothing
+      // is reserved, deleted or dropped.
       const ids = rows.map((r) => r.mediaId.toLowerCase());
       const report: ScanReport = { tables: [] };
       const cited = await this.references.findReferences(ids, report);
@@ -344,18 +417,23 @@ export class MediaDeleteOutbox {
         );
       } else {
         await this.references.addAvatarReferences(ids, cited);
-        for (const id of ids) {
+        const uncited: QueuedRow[] = [];
+        for (const row of rows) {
+          const id = row.mediaId.toLowerCase();
           if ((cited.get(id)?.size ?? 0) > 0) {
             summary.keptCited += 1;
+            countCitations([id], cited, summary.citedBy);
             this.logger.warn(
               `[MEDIA_OUTBOX] ${id} is cited by ${[...(cited.get(id) ?? [])].join(', ')} - kept (dry-run: row kept)`
             );
           } else {
-            summary.wouldDelete += 1;
+            uncited.push(row);
           }
         }
+        await this.preview(uncited, summary);
       }
-      this.logger.log(`[MEDIA_OUTBOX] drain done: ${JSON.stringify(summary)}`);
+      this.logIds('[MEDIA_OUTBOX] would delete', summary.wouldDeleteIds);
+      this.logDrainDone(summary);
       return summary;
     }
     for (let i = 0; i < rows.length; i += OUTBOX_CHUNK) {
@@ -363,7 +441,7 @@ export class MediaDeleteOutbox {
       // ONE CHUNK'S FAILURE ENDS THAT CHUNK, NEVER THE DRAIN (pre-flip checklist (d)): a transaction
       // or a chat-delivery call that throws used to abort every later chunk and leave the failing
       // rows with no trace. Each row of the failed chunk keeps its place with the error stored.
-      const before = { ...summary };
+      const before = { ...summary, citedBy: { ...summary.citedBy } };
       const state: ChunkState = {
         token: randomUUID(),
         reserved: [],
@@ -384,8 +462,11 @@ export class MediaDeleteOutbox {
           Object.assign(summary, {
             undecided: before.undecided,
             deleted: before.deleted,
+            alreadyGone: before.alreadyGone,
             keptCited: before.keptCited,
+            citedBy: before.citedBy,
             refused: before.refused,
+            pinned: before.pinned,
             failed: before.failed,
           });
         }
@@ -394,8 +475,72 @@ export class MediaDeleteOutbox {
         for (const row of failedRows) await this.recordFailureSafely(row, summary, message);
       }
     }
-    this.logger.log(`[MEDIA_OUTBOX] drain done: ${JSON.stringify(summary)}`);
+    this.logDrainDone(summary);
     return summary;
+  }
+
+  /** The drain's report line: every count, the ids only as a number (they have their own line). */
+  private logDrainDone(summary: DrainSummary): void {
+    this.logger.log(
+      `[MEDIA_OUTBOX] drain done: ${JSON.stringify({ ...summary, wouldDeleteIds: summary.wouldDeleteIds.length })}`
+    );
+  }
+
+  /** One bounded line naming ids (`... N more` when the list is longer). */
+  private logIds(what: string, ids: string[]): void {
+    if (ids.length === 0) return;
+    const shown = ids.slice(0, ID_LOG_CAP);
+    this.logger.log(
+      `${what} (${ids.length}): ${shown.join(' ')}${ids.length > shown.length ? ` ... ${ids.length - shown.length} more in the response` : ''}`
+    );
+  }
+
+  /**
+   * DRY RUN: asks media-service what it WOULD answer to a reservation of the uncited rows
+   * (`action: 'preview'`, read-only), so the forecast goes through the same allowlist as the delete
+   * and names why a row would not be deleted. A failed question forecasts nothing (`unchecked`).
+   */
+  private async preview(rows: QueuedRow[], summary: DrainSummary): Promise<void> {
+    for (const vault of [false, true]) {
+      const group = rows.filter((r) => r.vault === vault);
+      if (group.length === 0) continue;
+      const ids = group.map((r) => r.mediaId.toLowerCase());
+      try {
+        const { data } = await firstValueFrom(
+          this.http.post<{
+            reserved?: string[];
+            gone?: string[];
+            refused?: string[];
+            pinned?: string[];
+          }>(
+            mediaUrl('media/internal/public-asset-reservation'),
+            { action: 'preview', mediaIds: ids, includeVault: vault },
+            { headers: internalHeaders(), timeout: MEDIA_HTTP_TIMEOUT_MS }
+          )
+        );
+        const would = new Set(data?.reserved ?? []);
+        const gone = new Set(data?.gone ?? []);
+        const refused = new Set(data?.refused ?? []);
+        const pinned = new Set(data?.pinned ?? []);
+        for (const row of group) {
+          const id = row.mediaId.toLowerCase();
+          if (would.has(id)) {
+            summary.wouldDelete += 1;
+            summary.wouldDeleteIds.push(id);
+            summary.wouldDeleteByReason[row.reason] =
+              (summary.wouldDeleteByReason[row.reason] ?? 0) + 1;
+          } else if (gone.has(id)) summary.alreadyGone += 1;
+          else if (refused.has(id)) summary.refused += 1;
+          else if (pinned.has(id)) summary.pinned += 1;
+          else summary.unchecked += 1;
+        }
+      } catch (err) {
+        summary.unchecked += group.length;
+        this.logger.error(
+          `[MEDIA_OUTBOX] dry-run: media-service could not be asked about ${group.length} id(s), nothing is forecast for them: ${describeHttpError(err)}`
+        );
+      }
+    }
   }
 
   /**
@@ -453,6 +598,7 @@ export class MediaDeleteOutbox {
         const id = row.mediaId.toLowerCase();
         if ((cited.get(id)?.size ?? 0) > 0) {
           summary.keptCited += 1;
+          countCitations([id], cited, summary.citedBy);
           citedRows.push(row);
           this.logger.warn(
             `[MEDIA_OUTBOX] ${id} (${row.reason}) is cited by ${[...(cited.get(id) ?? [])].join(', ')} - kept, row dropped`
@@ -510,7 +656,7 @@ export class MediaDeleteOutbox {
           if (got.has(id)) {
             reserved.push(row);
           } else if (gone.has(id)) {
-            summary.deleted += 1;
+            summary.alreadyGone += 1;
             this.logger.log(
               `[MEDIA_OUTBOX] ${id} (${row.reason}) is already deleted - row dropped`
             );
@@ -524,6 +670,7 @@ export class MediaDeleteOutbox {
           } else if (pinned.has(id)) {
             // A writer is about to cite it (a group picture write in flight): not deleted now, and
             // retried with the row's backoff - the pin is released once its row committed.
+            summary.pinned += 1;
             this.logger.log(`[MEDIA_OUTBOX] ${id} (${row.reason}) is pinned by a writer - retried`);
             await this.recordFailure(tx, row, summary, 'pinned by a writer, retried');
           } else {
@@ -689,19 +836,14 @@ export class MediaDeleteOutbox {
   /** Daily, at 03:27. Single-flight, never throws; dry-run unless `MEDIA_RECLAIM_APPLY=1`. */
   @Cron('27 3 * * *')
   async reclaimTick(): Promise<void> {
-    if (this.reclaiming) {
-      this.logger.warn('[MEDIA_RECLAIM] still running - this tick is skipped');
-      return;
-    }
-    this.reclaiming = true;
     try {
-      await this.reclaimPublicImages(process.env.MEDIA_RECLAIM_APPLY === '1');
+      if ((await this.reclaimNow(reclaimApplyOn())) === null) {
+        this.logger.warn('[MEDIA_RECLAIM] still running - this tick is skipped');
+      }
     } catch (err) {
       this.logger.error(
         `[MEDIA_RECLAIM] failed, retried tomorrow: ${err instanceof Error ? err.message : String(err)}`
       );
-    } finally {
-      this.reclaiming = false;
     }
   }
 
@@ -726,8 +868,11 @@ export class MediaDeleteOutbox {
         applied: false,
         listed: listed.length,
         cited: 0,
+        citedBy: {},
         tooYoung: 0,
+        undecided: listed.length,
         unreferenced: 0,
+        unreferencedIds: [],
         queued: 0,
         scan: summariseScan(report),
       };
@@ -737,8 +882,11 @@ export class MediaDeleteOutbox {
       applied: apply,
       listed: listed.length,
       cited: 0,
+      citedBy: countCitations(ids, cited),
       tooYoung: 0,
+      undecided: 0,
       unreferenced: 0,
+      unreferencedIds: [],
       queued: 0,
       scan: summariseScan(report),
     };
@@ -754,6 +902,8 @@ export class MediaDeleteOutbox {
         toQueue.push(id);
       }
     }
+    summary.unreferencedIds = toQueue;
+    this.logIds(`[MEDIA_RECLAIM] ${apply ? 'queueing' : 'would queue'}`, toQueue);
     if (apply && toQueue.length > 0) {
       summary.queued = await queueMediaDeletes(
         this.db,
@@ -762,7 +912,9 @@ export class MediaDeleteOutbox {
         'reclaim: no row cites this public image'
       );
     }
-    this.logger.log(`[MEDIA_RECLAIM] done: ${JSON.stringify(summary)}`);
+    this.logger.log(
+      `[MEDIA_RECLAIM] done: ${JSON.stringify({ ...summary, unreferencedIds: toQueue.length })}`
+    );
     return summary;
   }
 

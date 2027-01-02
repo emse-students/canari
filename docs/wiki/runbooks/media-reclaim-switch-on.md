@@ -4,7 +4,7 @@ Two switches deal with the orphan objects and unclassified entries of production
 (social-service, the classification pass). Both default OFF; neither is flipped until every step below has passed.
 The mechanisms and their reasons are in [media-service](../services/media-reclaim-and-erasure.md#reclaiming-public-images-and-vault-documents-deletes-are-reliable);
 the checklist that made them safe is the [backlog entry](../backlog.d/media-retention-reclaim-and-legacy.md).
-Nothing here touches `MEDIA_DELETE_OUTBOX_APPLY` or `MEDIA_RECLAIM_APPLY`: they stay off (their items (c) and (e) are open).
+Nothing here touches `MEDIA_DELETE_OUTBOX_APPLY` or `MEDIA_RECLAIM_APPLY`: their dry runs and flips are written out in the backlog entry.
 
 **What the two switches can destroy.** The reconciler registers an object that has no index entry as an ownerless,
 unclassified, private entry (it deletes only settled tombstones). The classification pass then decides a class from the
@@ -129,5 +129,5 @@ return an entry to unclassified (no route does): a reclassified entry is simply 
 
 ## What this does NOT cover
 
-- The delete outbox and the public-image reclaim (`MEDIA_DELETE_OUTBOX_APPLY`, `MEDIA_RECLAIM_APPLY`): backlog items (c) and (e).
+- The delete outbox and the public-image reclaim (`MEDIA_DELETE_OUTBOX_APPLY`, `MEDIA_RECLAIM_APPLY`): the backlog entry.
 - An account erasure cannot reach a registered orphan: its owner is unknowable. It is released only by the idle sweep.

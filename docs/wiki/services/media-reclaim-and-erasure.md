@@ -74,6 +74,13 @@ object survives and a failed delete is retried.
   otherwise it reports and touches no row. Callers: logo, event, product, partner and form image replace or
   clear, association remove, product and event delete, workspace image replace and delete, vault document
   delete. The table is named `media_*` so the reference scan skips it.
+- **Dry run and report.** The drain and the public-image reclaim also run on demand
+  (`POST /api/internal/media/drain-outbox`, `reclaim-public-images`, `media-reclaim.controller.ts`): dry run
+  unless `{"apply":true}` AND the job's switch is `1`, `409 MEDIA_JOB_RUNNING` while it runs. A dry drain asks
+  media-service `action: "preview"` (the reservation's allowlist, writing nothing), so `wouldDelete` never
+  counts what the delete would refuse; the report splits kept rows by what cites them (`citedBy`), and the
+  others into `alreadyGone`, `refused`, `pinned`, `undecided` (a table unread), `unchecked` (media-service
+  unreachable). The orphan report counts every ignored object by cause.
 - **Ordering protocol** (the media-service index section is the one ordering point, because no database
   transaction spans an HTTP call). Per chunk the drain: (1) RESERVES the ids with a fresh token
   (`internal/public-asset-reservation`, stored as `deleteReservation`; an already-tombstoned id answers `gone`);

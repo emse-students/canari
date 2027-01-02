@@ -39,6 +39,7 @@ import { RetentionBootNotice } from './retention-boot-notice';
 import { UnclassifiedMediaPass } from './unclassified-media-pass.service';
 import { MediaDeleteOutbox } from './media-delete-outbox';
 import { UnclassifiedMediaPassController } from './unclassified-media-pass.controller';
+import { MediaReclaimController } from './media-reclaim.controller';
 import { HttpModule } from '@nestjs/axios';
 
 /** Exposes internal endpoints for account deletion and form payment callbacks. */
@@ -86,6 +87,7 @@ import { HttpModule } from '@nestjs/axios';
     InternalRetentionController,
     InternalMediaLimitController,
     UnclassifiedMediaPassController,
+    MediaReclaimController,
   ],
   providers: [RetentionBootNotice, UnclassifiedMediaPass, MediaDeleteOutbox],
 })

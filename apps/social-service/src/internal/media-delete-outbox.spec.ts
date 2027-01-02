@@ -198,7 +198,7 @@ describe('MediaDeleteOutbox.drain', () => {
     expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(false);
     // The late completion tombstoned it: the next reservation answers `gone`, the row is dropped.
     const second = await outbox.drain(true);
-    expect(second.deleted).toBe(1);
+    expect(second).toMatchObject({ deleted: 0, alreadyGone: 1 });
     expect(post).toHaveBeenCalledTimes(1);
     expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(true);
   });
@@ -280,7 +280,7 @@ describe('MediaDeleteOutbox.drain', () => {
     references.addAvatarReferences.mockRejectedValueOnce(new Error('chat-delivery is down'));
     const s = await outbox.drain(true);
     // A was "already deleted" inside the rolled-back transaction: that count never happened.
-    expect(s.deleted).toBe(0);
+    expect(s.alreadyGone).toBe(0);
     // Both rows of the chunk keep their place with a stored error: counted once each.
     expect(s.failed).toBe(2);
     // B's reservation was taken and is released after the failure.
@@ -301,10 +301,22 @@ describe('MediaDeleteOutbox.drain', () => {
   });
 
   it('with the switch off it reserves, deletes and drops NOTHING, and reports what it would do', async () => {
-    const { outbox, http, queries } = harness({ rows: [row(A)] });
+    const reserve = jest.fn((_u: string, body: { mediaIds: string[] }) =>
+      of({ data: { reserved: body.mediaIds } })
+    );
+    const { outbox, http, queries } = harness({ rows: [row(A)], reserve });
     const s = await outbox.drain(false);
-    expect(s).toMatchObject({ applied: false, wouldDelete: 1, deleted: 0 });
-    expect(http.post).not.toHaveBeenCalled();
+    expect(s).toMatchObject({
+      applied: false,
+      wouldDelete: 1,
+      wouldDeleteIds: [A],
+      wouldDeleteByReason: { r: 1 },
+      deleted: 0,
+    });
+    expect(reserve.mock.calls.map((c) => (c[1] as { action?: string }).action)).toEqual([
+      'preview',
+    ]);
+    expect(http.deletePost).not.toHaveBeenCalled();
     expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(false);
     expect(s.scan.tables).toBe(1);
   });
@@ -315,7 +327,7 @@ describe('MediaDeleteOutbox.drain', () => {
       delete process.env.MEDIA_DELETE_OUTBOX_APPLY;
       const { outbox, http } = harness({ rows: [row(A)] });
       expect((await outbox.drain()).applied).toBe(false);
-      expect(http.post).not.toHaveBeenCalled();
+      expect(http.deletePost).not.toHaveBeenCalled();
       process.env.MEDIA_DELETE_OUTBOX_APPLY = '1';
       expect((await outbox.drain()).applied).toBe(true);
       expect(http.deletePost).toHaveBeenCalled();
@@ -360,6 +372,39 @@ describe('MediaDeleteOutbox.drain', () => {
   });
 });
 
+describe('MediaDeleteOutbox dry-run report', () => {
+  const row = (id: string, vault = false) => ({ mediaId: id, reason: 'r', vault, attempts: 0 });
+  const C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const D = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const E = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+
+  it('tells every cause apart, through the same allowlist as the delete', async () => {
+    const reserve = jest.fn(() => of({ data: { gone: [B], refused: [C], pinned: [D] } }));
+    const { outbox, http } = harness({
+      rows: [row(A), row(B), row(C), row(D), row(E)],
+      cited: [A],
+      reserve,
+    });
+    const s = await outbox.drain(false);
+    expect(s).toMatchObject({
+      keptCited: 1,
+      citedBy: { posts: 1 },
+      alreadyGone: 1,
+      refused: 1,
+      pinned: 1,
+      unchecked: 1,
+      wouldDelete: 0,
+    });
+    expect(http.deletePost).not.toHaveBeenCalled();
+  });
+
+  it('a media-service that cannot be asked forecasts nothing, never a delete', async () => {
+    const reserve = jest.fn(() => throwError(() => new Error('media down')));
+    const { outbox } = harness({ rows: [row(A), row(B)], reserve });
+    expect(await outbox.drain(false)).toMatchObject({ wouldDelete: 0, unchecked: 2, failed: 0 });
+  });
+});
+
 describe('MediaDeleteOutbox.reclaimPublicImages', () => {
   const images = [
     { mediaId: A, createdAt: OLD },
@@ -373,7 +418,16 @@ describe('MediaDeleteOutbox.reclaimPublicImages', () => {
       cited: ['cccccccc-cccc-4ccc-8ccc-cccccccccccc'],
     });
     const s = await outbox.reclaimPublicImages(false, NOW);
-    expect(s).toMatchObject({ listed: 3, cited: 1, tooYoung: 1, unreferenced: 1, queued: 0 });
+    expect(s).toMatchObject({
+      listed: 3,
+      cited: 1,
+      citedBy: { posts: 1 },
+      tooYoung: 1,
+      undecided: 0,
+      unreferenced: 1,
+      unreferencedIds: [A],
+      queued: 0,
+    });
     expect(queries.some((q) => q.sql.includes('INSERT INTO media_delete_outbox'))).toBe(false);
   });
 
@@ -501,7 +555,7 @@ describe('writer lock and drain chunk protocol', () => {
     const seen: unknown[] = [];
     const db = {
       query: jest.fn(async (sql: string, params?: unknown[]) => {
-        if (sql.includes('FROM media_delete_outbox')) {
+        if (sql.includes('FROM media_delete_outbox') && sql.includes('LIMIT $1')) {
           seen.push(params?.[1]);
           return seen.length === 1
             ? Array.from({ length: 200 }, (_, i) => ({

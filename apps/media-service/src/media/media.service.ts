@@ -2141,6 +2141,46 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * What a delete reservation answers for one id, read from the index without writing: the ONE
+   * allowlist, shared by {@link reserveAssetDeletes} and its dry-run twin. Inside a section.
+   */
+  private assetDeleteVerdictInSection(
+    mediaId: string,
+    includeVault: boolean
+  ): 'reserved' | 'gone' | 'refused' | 'pinned' {
+    const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
+    if (entry?.purgedAt) return 'gone';
+    const allowed =
+      entry?.publicAsset === true || (includeVault && entry?.retentionClass === 'association');
+    if (!entry || !allowed) return 'refused';
+    // A writer holds a pin: the object is about to be cited, so no delete is reserved.
+    return entry.citationPins && entry.citationPins.length > 0 ? 'pinned' : 'reserved';
+  }
+
+  /**
+   * THE DRY RUN of {@link reserveAssetDeletes}: what it would answer, writing nothing (`reserved`
+   * reads "would be reserved"). The outbox drain's forecast reads it.
+   */
+  async previewAssetDeletes(
+    mediaIds: string[],
+    options: { includeVault?: boolean } = {}
+  ): Promise<{ reserved: string[]; gone: string[]; refused: string[]; pinned: string[] }> {
+    this.logger.log(`delete preview asked for ${mediaIds.length} id(s)`);
+    return this.meta.section(() => {
+      const out = {
+        reserved: [] as string[],
+        gone: [] as string[],
+        refused: [] as string[],
+        pinned: [] as string[],
+      };
+      for (const mediaId of new Set(mediaIds)) {
+        out[this.assetDeleteVerdictInSection(mediaId, options.includeVault === true)].push(mediaId);
+      }
+      return out;
+    });
+  }
+
+  /**
    * RESERVES the deletion of public assets (and, with `includeVault`, vault documents) for the
    * caller's `token`, in the index section ({@link MediaMetaEntry.deleteReservation}): the first half
    * of the delete protocol. The allowlist is {@link removePublicAssets}'s. An id already tombstoned
@@ -2153,32 +2193,22 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   ): Promise<{ reserved: string[]; gone: string[]; refused: string[]; pinned: string[] }> {
     this.logger.log(`delete reservation asked for ${mediaIds.length} id(s)`);
     return this.meta.section(() => {
-      const reserved: string[] = [];
-      const gone: string[] = [];
-      const refused: string[] = [];
-      const pinned: string[] = [];
+      const out = {
+        reserved: [] as string[],
+        gone: [] as string[],
+        refused: [] as string[],
+        pinned: [] as string[],
+      };
       for (const mediaId of new Set(mediaIds)) {
-        const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
-        if (entry?.purgedAt) {
-          gone.push(mediaId);
-        } else if (
-          !entry ||
-          !(
-            entry.publicAsset === true ||
-            (options.includeVault === true && entry.retentionClass === 'association')
-          )
-        ) {
-          refused.push(mediaId);
-        } else if (entry.citationPins && entry.citationPins.length > 0) {
-          // A writer holds a pin: the object is about to be cited, so no delete is reserved.
+        const verdict = this.assetDeleteVerdictInSection(mediaId, options.includeVault === true);
+        if (verdict === 'pinned') {
           this.logger.warn(`media ${mediaId}: delete reservation refused - a writer pinned it`);
-          pinned.push(mediaId);
-        } else {
-          this.meta.putItem(mediaId, { ...entry, deleteReservation: token });
-          reserved.push(mediaId);
+        } else if (verdict === 'reserved') {
+          this.meta.putItem(mediaId, { ...this.meta.items[mediaId], deleteReservation: token });
         }
+        out[verdict].push(mediaId);
       }
-      return { reserved, gone, refused, pinned };
+      return out;
     });
   }
 
@@ -2295,8 +2325,16 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         `[ORPHAN_RECLAIM] ${apply ? 'registering' : 'would register'} ${plan.toRegister.length} untracked object(s): ${shown.join(', ')}${more > 0 ? ` ... ${more} more in the response` : ''}`
       );
     }
+    if (plan.toDelete.length > 0) {
+      const shown = plan.toDelete.slice(0, ORPHAN_ID_LOG_CAP).map((item) => item.id);
+      const more = plan.toDelete.length - shown.length;
+      this.logger.log(
+        `[ORPHAN_RECLAIM] ${apply ? 'deleting' : 'would delete'} ${plan.toDelete.length} tombstoned object(s): ${shown.join(', ')}${more > 0 ? ` ... ${more} more in the response` : ''}`
+      );
+    }
+    const { notMediaId, undated, young, live, deleteOwed } = plan.ignored;
     this.logger.log(
-      `[ORPHAN_RECLAIM] ${apply ? 'applied' : 'dry-run'}: untracked ${plan.untracked.count} (${plan.untracked.bytes} bytes), tombstoned ${plan.tombstoned.count} (${plan.tombstoned.bytes} bytes), deferred ${plan.deferred}, registered ${registered}, deleted ${deleted}, failed ${failed}`
+      `[ORPHAN_RECLAIM] ${apply ? 'applied' : 'dry-run'}: listed ${objects.length}, ignored (live ${live}, young ${young}, delete owed ${deleteOwed}, undated ${undated}, not a media id ${notMediaId}), untracked ${plan.untracked.count} (${plan.untracked.bytes} bytes), tombstoned ${plan.tombstoned.count} (${plan.tombstoned.bytes} bytes), deferred ${plan.deferred}, registered ${registered}, deleted ${deleted}, failed ${failed}`
     );
     return { ...plan, deleted, registered, failed, applied: apply };
   }

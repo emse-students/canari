@@ -93,6 +93,17 @@ describe('the delete reservation protocol', () => {
   const TOKEN = 'drain-token-0001';
   const live = { createdAt: 1, lastAccessAt: 2, publicAsset: true, publicUploadedBy: 'alice' };
 
+  it('a preview answers what a reservation would, through the same allowlist, and writes nothing', async () => {
+    const { service, items } = serviceWith({
+      [PUBLIC]: { ...live },
+      [PRIVATE]: { createdAt: 1, lastAccessAt: 1, retentionClass: 'ephemeral' },
+      [GONE]: { createdAt: 1, lastAccessAt: 1, purgedAt: 5, purgeReason: 'manual_delete' },
+    });
+    const out = await service.previewAssetDeletes([PUBLIC, PRIVATE, GONE, UNKNOWN]);
+    expect(items[PUBLIC].deleteReservation).toBeUndefined();
+    expect(out).toEqual(await service.reserveAssetDeletes([PUBLIC, PRIVATE, GONE, UNKNOWN], TOKEN));
+  });
+
   it('reserve marks the allowlisted ids, answers gone for a tombstone and refused for the rest', async () => {
     const { service, items } = serviceWith({
       [PUBLIC]: { ...live },
