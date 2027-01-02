@@ -3446,7 +3446,18 @@ export class MlsDeliveryApi {
       const awaiting = await awaitingAdmissionFrom(res, groupId);
       if (awaiting) throw awaiting;
       if (!res.ok) throw await refusalFromResponse(res, 'getGroupUserMembers failed');
-      return await res.json();
+      // The API's own 2xx or nothing: a roster of this account alone ends a retry (R-E9).
+      const where = `GET /api/mls/groups/user-members (group ${groupId.slice(0, 8)})`;
+      const body = await readApiJson(res, where);
+      // A JSON answer that is no roster (an edge object behind a 200) is no answer, typed here
+      // rather than a TypeError in whoever reads the rows.
+      if (
+        !Array.isArray(body) ||
+        !body.every((row) => typeof (row as GroupUserMemberRow | null)?.userId === 'string')
+      ) {
+        throw new NotFromApiError(where, res.status, res.headers.get('content-type'));
+      }
+      return body as GroupUserMemberRow[];
     };
     return opts?.fresh ? read() : this.joinInFlight(`user-members:${groupId}`, read);
   }
