@@ -26,6 +26,19 @@ vi.mock('$app/paths', () => ({
 vi.mock('$lib/components/reels/ReelViewer.svelte', async () => ({
   default: (await import('./ReelViewerStub.test-helper.svelte')).default,
 }));
+// The real loader, which one test at a time makes fail or never answer.
+const viewerLoad = vi.hoisted(() => ({ next: null as null | (() => Promise<never>) }));
+vi.mock('$lib/components/shared/lazyOverlays', async (orig) => {
+  const real = await orig<typeof import('$lib/components/shared/lazyOverlays')>();
+  return {
+    ...real,
+    loadReelViewer: () => {
+      const instead = viewerLoad.next;
+      viewerLoad.next = null;
+      return instead ? instead() : real.loadReelViewer();
+    },
+  };
+});
 const listPosts = vi.fn((_options: unknown) => Promise.resolve([] as PostEntity[]));
 vi.mock('$lib/posts/api', async (orig) => ({
   ...(await orig<typeof import('$lib/posts/api')>()),
@@ -154,6 +167,54 @@ it('with no reel yet, a sheet says so and offers the camera - no empty viewer', 
   const empty = document.querySelector('[data-reels-empty]')!;
   expect(empty.textContent).toContain(m.posts_reels_empty_title());
   expect(empty.parentElement!.querySelector('a')?.getAttribute('href')).toBe('/camera');
+});
+
+it('a viewer that does not load is said, and the next tap opens it', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  viewerLoad.next = () => Promise.reject(new TypeError('no link'));
+  listPosts.mockResolvedValue([{ id: 'newest' }] as PostEntity[]);
+  const { icon } = renderRow();
+  icon.click();
+  await settle();
+  expect(showToast).toHaveBeenCalledWith(m.overlay_load_failed(), 'error');
+  expect(document.querySelector('[data-reel-viewer-stub]')).toBeNull();
+  expect(icon.getAttribute('aria-busy')).toBe('false');
+
+  icon.click();
+  await settle();
+  expect(document.querySelector('[data-reel-viewer-stub]')).not.toBeNull();
+  warn.mockRestore();
+});
+
+it('the empty sheet does not wait for the viewer chunk', async () => {
+  viewerLoad.next = () => new Promise<never>(() => {});
+  listPosts.mockResolvedValueOnce([]);
+  const { icon } = renderRow();
+  icon.click();
+  for (let i = 0; i < 6; i++) await tick();
+  flushSync();
+  expect(document.querySelector('[data-reels-empty]')).not.toBeNull();
+});
+
+it('mounts the viewer ITSELF in the commit of the expansion, so the button has it to morph into', async () => {
+  const doc = document as unknown as { startViewTransition?: unknown };
+  let inFirstFrame: boolean | null = null;
+  doc.startViewTransition = (update: () => Promise<void>) => {
+    const finished = update();
+    // The browser takes its new snapshot from this render: a placeholder here is what it morphs to.
+    flushSync();
+    inFirstFrame = document.querySelector('[data-reel-viewer-stub]') !== null;
+    return { finished };
+  };
+  try {
+    listPosts.mockResolvedValueOnce([{ id: 'newest' }] as PostEntity[]);
+    const { icon } = renderRow();
+    icon.click();
+    await settle();
+    expect(inFirstFrame).toBe(true);
+  } finally {
+    delete doc.startViewTransition;
+  }
 });
 
 it('offline: says so, opens nothing, and accuses nobody', async () => {

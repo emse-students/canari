@@ -100,6 +100,27 @@ describe('modules loaded on open', () => {
   });
 });
 
+/** The `<LazyOverlay>` blocks of a markup that spread an object onto something they draw. */
+function spreadOverlays(text: string): string[] {
+  const blocks = withoutAnyComments(text).match(/<LazyOverlay\b[\s\S]*?<\/LazyOverlay>/g) ?? [];
+  return blocks.filter((block) => /\{\s*\.\.\./.test(block));
+}
+
+describe('the children of an overlay loaded on open', () => {
+  it('have their props written out, never spread from an object', () => {
+    const files = sources(src).filter((file) => file.endsWith('.svelte'));
+    const callers = files.filter((file) => readFileSync(file, 'utf8').includes('</LazyOverlay>'));
+    expect(callers.length).toBeGreaterThan(0);
+    expect(callers.filter((file) => spreadOverlays(readFileSync(file, 'utf8')).length)).toEqual([]);
+  });
+
+  it('is caught when spread', () => {
+    const spread = '<LazyOverlay>{#snippet children(C)}<C {...all} />{/snippet}</LazyOverlay>';
+    expect(spreadOverlays(spread)).toHaveLength(1);
+    expect(spreadOverlays(spread.replace('{...all}', '{all}'))).toHaveLength(0);
+  });
+});
+
 describe('dynamic imports', () => {
   it('never name a module that was made static to silence INEFFECTIVE_DYNAMIC_IMPORT', () => {
     const offenders: string[] = [];

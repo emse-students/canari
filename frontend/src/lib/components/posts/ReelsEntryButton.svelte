@@ -51,18 +51,18 @@
     console.debug('[reels-entry] opening the viewer at the top of the reels list');
     try {
       const order = preferredReelOrder();
-      const [page, viewer] = await Promise.all([
-        listAllReels(undefined, order),
-        loadReelViewer().catch((err: unknown) => {
-          console.warn('[reels-entry] the viewer did not load', err);
-          return null;
-        }),
-      ]);
+      // Fetched beside the page, and awaited only once there is a reel to show in it.
+      const viewerLoad = loadReelViewer().catch((err: unknown) => {
+        console.warn('[reels-entry] the viewer did not load', err);
+        return null;
+      });
+      const page = await listAllReels(undefined, order);
       if (page.length === 0) {
         console.debug('[reels-entry] no reel yet - the empty sheet');
         emptyOpen = true;
         return;
       }
+      const viewer = await viewerLoad;
       if (!viewer) {
         showToast(m.overlay_load_failed(), 'error');
         return;

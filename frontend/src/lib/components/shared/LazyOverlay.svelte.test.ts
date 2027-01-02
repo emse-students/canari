@@ -89,7 +89,15 @@ describe('LazyOverlay', () => {
     expect(onDerive).toHaveBeenCalledTimes(2);
   });
 
+  /** A focused button, as the one a reader opens an overlay from, and the history depth then. */
+  function fromAButton() {
+    const button = document.body.appendChild(document.createElement('button'));
+    button.focus();
+    return { button, depth: historyOverlayStackDepth() };
+  }
+
   it.each(['tap', 'Escape'])('%s while loading closes once and draws nothing', async (how) => {
+    const opener = fromAButton();
     const wait = held();
     const { onClose } = open(wait.load);
     const button = spinner()!;
@@ -98,8 +106,11 @@ describe('LazyOverlay', () => {
         ? button.click()
         : window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     press();
+    flushSync();
     press();
     expect(onClose).toHaveBeenCalledOnce();
+    expect(historyOverlayStackDepth()).toBe(opener.depth);
+    expect(document.activeElement).toBe(opener.button);
     wait.arrive();
     await settled();
     flushSync();
@@ -125,6 +136,7 @@ describe('LazyOverlay', () => {
   });
 
   it('says so and closes when the chunk does not load', async () => {
+    const opener = fromAButton();
     const wait = held();
     const { onClose } = open(wait.load);
     wait.fail();
@@ -133,5 +145,7 @@ describe('LazyOverlay', () => {
     expect(onClose).toHaveBeenCalledOnce();
     expect(toast.showToast).toHaveBeenCalledWith(m.overlay_load_failed(), 'error');
     expect(spinner()).toBeNull();
+    expect(historyOverlayStackDepth()).toBe(opener.depth);
+    expect(document.activeElement).toBe(opener.button);
   });
 });

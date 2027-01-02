@@ -56,8 +56,10 @@
   opener?.blur();
 
   /**
-   * Gives the focus back to what opened the overlay, so the loaded component returns it there when
-   * it closes. Never to a text field: that would raise the keyboard under the overlay.
+   * Gives the focus back to what opened the overlay, when the wait ends either way. Never to a text
+   * field: that would raise the keyboard under the overlay. What happens when the LOADED component
+   * closes is its own: the PDF reader's focus trap (`FullScreenViewer`) records this element and
+   * returns to it; the reel viewer and the camera restore nothing.
    */
   function handFocusBack() {
     if (!opener?.isConnected || opener.matches('input, textarea, [contenteditable]')) return;

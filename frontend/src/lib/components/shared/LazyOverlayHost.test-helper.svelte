@@ -11,6 +11,8 @@
 
   let { load, onClose, onDerive }: Props = $props();
 
+  /** The caller mounts the overlay only while it is wanted, as every real one does. */
+  let open = $state(true);
   let busy = $state(false);
   let list = $state('reels');
 
@@ -20,8 +22,17 @@
   }
 </script>
 
-<LazyOverlay name="test" {load} {onClose}>
-  {#snippet children(Loaded)}
-    <Loaded {list} {busy} {onDerive} />
-  {/snippet}
-</LazyOverlay>
+{#if open}
+  <LazyOverlay
+    name="test"
+    {load}
+    onClose={() => {
+      open = false;
+      onClose();
+    }}
+  >
+    {#snippet children(Loaded)}
+      <Loaded {list} {busy} {onDerive} />
+    {/snippet}
+  </LazyOverlay>
+{/if}
