@@ -74,7 +74,7 @@ static void CanariAwayCancelTasks(NSString *prefix) {
         ended++;
       }
     }
-    NSLog(@"[UPLOAD-AWAY] %lu task(s) cancelled", (unsigned long)ended); // log-safe: a count
+    NSLog(@"[UPLOAD-AWAY] %lu task(s) cancelled", (unsigned long)ended); // log-safe: a count of tasks
     dispatch_semaphore_signal(done);
   }];
   dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
@@ -173,7 +173,7 @@ static void CanariAwaySettle(NSURLSessionTask *task, NSData *body, NSError *erro
     dispatch_async(dispatch_get_main_queue(), ^{
       void (^done)(void) = g_awaySystemDone;
       g_awaySystemDone = nil;
-      NSLog(@"[UPLOAD-AWAY] background events settled, system told=%d", done != nil); // log-safe: a boolean
+      NSLog(@"[UPLOAD-AWAY] background events settled, system told=%d", done != nil); // log-safe: a yes or no flag
       if (done) done();
     });
   });
@@ -256,7 +256,7 @@ static void CanariAwayPart(NSDictionary *body, void (^reply)(id, NSString *)) {
                ![bytes writeToURL:CanariAwayPartFile(uploadId, index.integerValue)
                           options:NSDataWritingAtomic
                             error:&error]) {
-      NSLog(@"[UPLOAD-AWAY] part not written, the app sends it on return, code=%ld", (long)error.code); // log-safe: a code
+      NSLog(@"[UPLOAD-AWAY] part not written, the app sends it on return, code=%ld", (long)error.code); // log-safe: a system error code
     } else {
       NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
       request.HTTPMethod = @"PUT";
@@ -395,6 +395,6 @@ BOOL CanariAwayUploadInstallDelegateHook(void) {
   BOOL added = class_addMethod(
       [delegate class], @selector(application:handleEventsForBackgroundURLSession:completionHandler:),
       (IMP)CanariAwayHandleEvents, "v@:@@@?");
-  NSLog(@"[UPLOAD-AWAY] background session hook installed=%d", added); // log-safe: a boolean
+  NSLog(@"[UPLOAD-AWAY] background session hook installed=%d", added); // log-safe: a yes or no flag
   return added;
 }
