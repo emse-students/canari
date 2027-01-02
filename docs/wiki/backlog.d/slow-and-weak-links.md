@@ -14,7 +14,7 @@ The server is not the cost (110 `POST /api/media/upload` at 0.08 s on average); 
 
 **Left:**
 
-1. **Send while the app is AWAY: Android built (2027-01-02), iOS left** ([contract](../services/media-streaming-upload.md#the-hand-off-to-the-phone-when-the-app-is-left-android-2027-01-02-reversible)): a background `URLSession` upload task over the same ticketed routes. Only the file in flight is handed off; files queued behind it wait for the app until the reading below passes (lead, 2027-01-02).
+1. **Send while the app is AWAY: built on Android and iOS (2027-01-02), nothing read on a phone** ([contract](../services/media-streaming-upload.md#the-hand-off-to-the-phone-when-the-app-is-left-2027-01-02-reversible)). Only the file in flight is handed off; files queued behind it wait for the app until the readings pass (lead, 2027-01-02). iPhone reading: send a file of several parts on a throttled cellular link, leave the app (do not swipe it away), reopen after a few minutes: `[UPLOAD-AWAY]` in the syslog shows parts answered 200 while away, only the missing parts are re-sent, and the file appears once; note whether the system delayed the tasks.
 2. **The feed thumbnail (WP-W7)**, the one reduction left: it waits for a measurement of what a feed screen weighs now that a photo is ~150-250 KB. The photo setting stays at 1600 px / 0.85 (owner, 2026-12-28, [decision](../decisions/2026-12-29/slow-links-closures-photo-size-c4-video-rendition.md)).
 3. **Readings** (Mi 9T and iPhone 12 on a weak link, app backgrounded mid-send and brought back): the production rate of `[POST-CREATE] post <id> sent again` and `[COMMENT-CREATE] comment <id> sent again` and of `410` on a comment; an edit that adds media (banner "Modifications en attente", second edit refused while the first is queued, delete mid-upload leaves the post untouched); a comment with a picture appears once, Delete in the banner leaves none; on an estate without `queuedWrites` the direct way still works (logged `queuedWrites not served`).
 4. **The stall detector after a reload on a throttled link** (decided 2026-12-24, reversible): the 45 s bound STAYS. It bounds silence, never transfer; the loss of a stall is one part of at most 1 MiB (resume is part-level) and the retry healed. What was missing is evidence: the stall now carries `movedBytes` and the log says `after N of M`, so the next reading tells a link that died mid-part from one starved before its first byte. Raise the bound only if that line shows parts stalling after moving bytes on a link that was still alive (a reading owed on the next throttled-reload run, in prose here, no separate entry).
@@ -62,7 +62,7 @@ Built 2026-12-29 ([chat-gateway-presence](../services/chat-gateway-presence.md#p
 
 ### Reading owed - an upload goes on after the app is left, on the Mi 9T (1.12.6)
 
-Built 2027-01-02 ([hand-off](../services/media-streaming-upload.md#the-hand-off-to-the-phone-when-the-app-is-left-android-2027-01-02-reversible)); nothing ran on a phone.
+Built 2027-01-02 ([hand-off](../services/media-streaming-upload.md#the-hand-off-to-the-phone-when-the-app-is-left-2027-01-02-reversible)); nothing ran on a phone.
 **The lead's, on the first pre-release carrying it, on a throttled link, with a file of several parts:**
 
 1. Start the send, leave the app, wait, open it again.

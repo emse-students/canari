@@ -1,4 +1,5 @@
 #import "canari_push.h"
+#import "CanariAwayUpload.h"
 #import "canari_ios.h"
 #import "canari_rust_bridge.h"
 #import "KeyboardMediaBridge.h"
@@ -7301,6 +7302,7 @@ void CanariPushSetup(void) {
                    queue:[NSOperationQueue mainQueue]
               usingBlock:^(__unused NSNotification *note) {
                 BOOL added = CanariInstallRemoteNotificationHook();
+                added = CanariAwayUploadInstallDelegateHook() || added;
 #if __has_include(<FirebaseMessaging/FirebaseMessaging.h>)
                 CanariInstallApnsTokenHook();
 #endif

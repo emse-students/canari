@@ -17,6 +17,10 @@
 #[cfg(any(target_os = "ios", test))]
 pub mod announced;
 
+// The decisions of the iOS away upload (Android keeps its own in Kotlin).
+#[cfg(any(target_os = "ios", test))]
+pub mod away_upload;
+
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 pub mod background;
 

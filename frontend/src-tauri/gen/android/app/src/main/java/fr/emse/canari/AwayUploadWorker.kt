@@ -16,6 +16,8 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import fr.emse.canari.upload.AwayRun
 import fr.emse.canari.upload.AwayRunState
+import fr.emse.canari.upload.AWAY_BACKOFF_SECS
+import fr.emse.canari.upload.awayBackoffSecs
 import fr.emse.canari.upload.awayUrlAccepted
 import fr.emse.canari.upload.isUploadId
 import fr.emse.canari.upload.keepAwayPart
@@ -32,8 +34,8 @@ import java.util.concurrent.TimeUnit
 /**
  * Sends the parts the page left when the app went off the screen (`upload/AwayParts.kt`), with the
  * session's upload ticket and nothing else: it cannot complete a session, so the file is published
- * when the app is opened again. It ends on the server's facts - every part held, or a refusal (the
- * ticket lapses after 24 h) - never on a count of attempts.
+ * when the app is opened again. It ends on the server's facts - every part held, or a refusal - and,
+ * for an answer that is never the API's, on a part's count of tries or its ticket's end.
  */
 class AwayUploadWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
 
@@ -47,7 +49,14 @@ class AwayUploadWorker(context: Context, params: WorkerParameters) : Worker(cont
         }
         val dir = sessionDir(applicationContext, id)
         Log.d(TAG, "doWork: session $id") // log-safe: a random session id
-        val run = sendAwayParts(dir, { isStopped }) { index, bytes -> put("$url/$id/parts/$index", ticket, bytes) }
+        val run = sendAwayParts(
+            dir,
+            { isStopped },
+            nextDelaySecs = awayBackoffSecs(runAttemptCount),
+            gaveUp = { index, tries ->
+                Log.w(TAG, "doWork: session $id part $index given up after $tries tries, the app sends it on return") // log-safe: a random session id and two counts
+            },
+        ) { index, bytes -> put("$url/$id/parts/$index", ticket, bytes) }
         if (run == AwayRun.LATER) {
             Log.w(TAG, "doWork: session $id has parts still owed, asked again later") // log-safe: a random session id
             return Result.retry()
@@ -172,7 +181,7 @@ class AwayUploadWorker(context: Context, params: WorkerParameters) : Worker(cont
                     Data.Builder().putString(KEY_ID, id).putString(KEY_URL, url).putString(KEY_TICKET, ticket).build()
                 )
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, AWAY_BACKOFF_SECS, TimeUnit.SECONDS)
                 .addTag(WORK_TAG)
             // Expedited only where it needs no foreground notification (Android 12 on).
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

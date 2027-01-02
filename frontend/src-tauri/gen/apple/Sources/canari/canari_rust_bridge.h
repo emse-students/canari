@@ -267,6 +267,14 @@ typedef struct {
 #define CANARI_SHARE_SWEEP_CLAIM_LOST (1u << 11)
 CanariShareSweep canari_ios_sweep_shared_inboxes(const char *data_dir, const char *cache_dir);
 
+/// The decisions of the away upload (Rust `mobile::away_upload`), for `CanariAwayUpload.mm`.
+/// The verdict is 0 sent, 1 drop the session, 2 retry.
+bool canari_away_is_upload_id(const char *id);
+bool canari_away_url_accepted(const char *url, bool debug);
+int32_t canari_away_part_verdict(int32_t status, const char *body);
+/// The delay before the next try, or -1 when the part is given up.
+int64_t canari_away_next_retry_secs(uint32_t attempt, uint64_t now_secs, uint64_t expires_secs);
+
 #ifdef __cplusplus
 }
 #endif

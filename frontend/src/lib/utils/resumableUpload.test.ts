@@ -1011,11 +1011,14 @@ function phone(server: FakeSessionServer) {
   const given: number[] = [];
   const cancelled: string[] = [];
   const tickets: string[] = [];
+  /** Each `done`, with the number of parts given by then. */
+  const over: Array<[string, number]> = [];
   let waiting: Array<() => void> = [];
   return {
     given,
     cancelled,
     tickets,
+    over,
     stopped: false,
     /** Resolves once `n` parts were given. */
     async received(n: number) {
@@ -1056,6 +1059,7 @@ function phone(server: FakeSessionServer) {
       unanswered: 0,
       mostUnanswered: 0,
       cancel: (id: string) => void cancelled.push(id),
+      done: (id: string) => void over.push([id, given.length]),
     },
   };
 }
@@ -1128,6 +1132,8 @@ describe('the hand-off to the phone when the app is left', () => {
     await done;
     seal.mockRestore();
     expect(p.given).toEqual([0, 1, 2, 3]);
+    // Told once, and only after the last part.
+    expect(p.over).toEqual([['s1', 4]]);
   });
 
   it('ends an older hand-off when the app leaves again before its part was acknowledged', async () => {

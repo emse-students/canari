@@ -90,7 +90,8 @@ pub(crate) fn flush_webview_cookies() -> bool {
 /// are not a general read or write of the WebView jar (an XSS must not reach a cookie of another
 /// host or path).
 const LOGOUT_PATH: &str = "/api/auth/logout";
-const ESTATE_HOSTS: [&str; 3] = ["canari.emse.fr", "canari-emse.fr", "dev.canari-emse.fr"];
+pub(crate) const ESTATE_HOSTS: [&str; 3] =
+    ["canari.emse.fr", "canari-emse.fr", "dev.canari-emse.fr"];
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 const REFRESH_COOKIE: &str = "canari_refresh";
 /// The `Set-Cookie` line that expires the refresh cookie with the attributes the server issues it

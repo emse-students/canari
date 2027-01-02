@@ -133,7 +133,7 @@ or ticket, so a lost opening answer frees its caps. A phone with no network for 
 and the app reopens when it returns.
 A suspended account's ticket can still add parts to its own open session; it cannot publish them.
 
-## The hand-off to the phone when the app is left (Android; 2027-01-02, reversible)
+## The hand-off to the phone when the app is left (2027-01-02, reversible)
 
 The ticket is what the decided order ([2026-12-29](../decisions/2026-12-29/slow-links-native-send-while-away-android-first.md))
 needed a contract for. The one chosen, in `awayUpload.ts` and `resumableUpload.ts`:
@@ -145,7 +145,9 @@ needed a contract for. The one chosen, in `awayUpload.ts` and `resumableUpload.t
    a time, each acknowledged once on disk. It starts no new part while away.
 3. The shell writes the ciphertext to `cacheDir/upload-away/<session>/` and runs
    `AwayUploadWorker` (connected network, expedited from Android 12; no notification). A part file is
-   deleted once the API says it is held; a refusal from the API deletes them all.
+   deleted once the API says it is held; a refusal from the API deletes them all. Any other end of a
+   try is counted beside the part (`<index>.tries`); the part is given up after 30 tries, or when the
+   next run would start after the ticket's 24 h (counted from the part file's write), as on iOS.
    **At most one run waits behind the running one** (`needsAwayRun`): a part queues a run only when
    none is waiting to list the directory, and a running one may be past its listing, so one follow-up
    goes behind it. Appending a run per part gave 22 runs for 22 parts, 21 of them empty (Mi 9T,
@@ -157,7 +159,25 @@ A sign-out or a device revoke ends every worker and deletes every part (`canariU
 
 What the shell cannot do: `complete`. A video whose parts all left while the app was away is
 published when the app is next opened. Only the file being uploaded is handed off; files queued
-behind it wait for the app. iOS is not built (a background `URLSession` is its shape).
+behind it wait for the app.
+
+### iOS: a background `URLSession`
+
+The page is the same; the shell is `webkit.messageHandlers.canariUpload` (`CanariAwayUpload.mm`), which
+writes each part to `Library/Caches/upload-away/<session>/` and gives it to a background
+`URLSession` as one upload task. The system runs the tasks with the app suspended or ended and wakes it
+through `handleEventsForBackgroundURLSession`; a task names its session, part, failed tries and ticket
+end in its description. The verdict, ids, address and retry delay are Rust's (`mobile::away_upload`,
+covered by `cargo test`): the ticket goes over https to one of our estates only. A `RETRY` is a new
+task that begins after 30 s, doubled up to one hour; the part is given up after 30 tries or when the
+ticket's 24 h (counted from the hand-off) are over, so an answer that is never the API's (a proxy's
+error page) ends too. A background-time request keeps the page running while it hands over, and ends
+when the page says `done`. The first activation of a process deletes the directories no task will
+send.
+
+Two limits of the platform, neither measured: the system **cancels the tasks when the user swipes the
+app away** (the page resumes on the next open), and it may treat a task created while the app is
+already in the background as discretionary, which can delay it on cellular. The reading tells both.
 
 ## How to verify
 

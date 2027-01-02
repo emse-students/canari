@@ -39,6 +39,7 @@
 		DA41E4ADF45E623DF4770CEF /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BDF257BC19D5AF44226720EA /* Metal.framework */; };
 		E5F6012345678ABCDEF02 /* canari_push.mm in Sources */ = {isa = PBXBuildFile; fileRef = F6012345678ABCDEF0123 /* canari_push.mm */; };
 		BDCC40C02FED454100576E31 /* KeyboardMediaBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = BDCC40C12FED454100576E31 /* KeyboardMediaBridge.mm */; };
+		CA1A77AD0000000000000001 /* CanariAwayUpload.mm in Sources */ = {isa = PBXBuildFile; fileRef = CA1A77AD0000000000000002 /* CanariAwayUpload.mm */; };
 		EB4C666589AF7B0EDEBED1B6 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = 686315A99C66DB3616192FD2 /* assets */; };
 		DA10CA11E0000000000005B1 /* canari_gazouillis_message.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F1 /* canari_gazouillis_message.wav */; };
 		DA10CA11E0000000000005B2 /* canari_gazouillis_mention.wav in Resources */ = {isa = PBXBuildFile; fileRef = DA10CA11E0000000000005F2 /* canari_gazouillis_mention.wav */; };
@@ -151,6 +152,8 @@
 		F6012345678ABCDEF0123 /* canari_push.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = canari_push.mm; sourceTree = "<group>"; };
 		BDCC40C12FED454100576E31 /* KeyboardMediaBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = KeyboardMediaBridge.mm; sourceTree = "<group>"; };
 		BDCC40C22FED454100576E31 /* KeyboardMediaBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KeyboardMediaBridge.h; sourceTree = "<group>"; };
+		CA1A77AD0000000000000002 /* CanariAwayUpload.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = CanariAwayUpload.mm; sourceTree = "<group>"; };
+		CA1A77AD0000000000000003 /* CanariAwayUpload.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CanariAwayUpload.h; sourceTree = "<group>"; };
 		DA10CA11E0000000000000D1 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		FC45C8DC231D096C520FA226 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		DA10CA11E0000000000005F1 /* canari_gazouillis_message.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = canari_gazouillis_message.wav; sourceTree = "<group>"; };
@@ -260,6 +263,8 @@
 				B2C3D4E5F6012345678ABCD /* canari_ios.mm */,
 				F6012345678ABCDEF0123 /* canari_push.mm */,
 				BDCC40C12FED454100576E31 /* KeyboardMediaBridge.mm */,
+				CA1A77AD0000000000000002 /* CanariAwayUpload.mm */,
+				CA1A77AD0000000000000003 /* CanariAwayUpload.h */,
 				A3B4C5D6E7F801234567890 /* canari_ios.h */,
 				E5F6012345678ABCDEF011 /* canari_push.h */,
 				C4D5E6F7012345678ABCDEF /* canari_rust_bridge.h */,
@@ -626,6 +631,7 @@
 				A1B2C3D4E5F6012345678AB /* canari_ios.mm in Sources */,
 				E5F6012345678ABCDEF02 /* canari_push.mm in Sources */,
 				BDCC40C02FED454100576E31 /* KeyboardMediaBridge.mm in Sources */,
+				CA1A77AD0000000000000001 /* CanariAwayUpload.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
