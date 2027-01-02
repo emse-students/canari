@@ -84,7 +84,14 @@ Web, dev on `1.12.6-alpha.6`, two test accounts in one direct conversation, both
 - **Google's verdict: NOT TAKEN.** All 4 answers were `{"hashes":[],"answered":false}` and the server logged
   `[LINK_SAFETY_HASHES] no answer from Google (unconfigured)` 4 times: the `development` environment holds no
   `DEV_GOOGLE_SAFE_BROWSING_API_KEY`. The unsafe test address opened with no confirmation, as did `example.com`.
-  The request shape is still unproven against the live endpoint.
+  That half was then taken from production instead (next bullet).
+- **Google's half, from production: PASS (2027-01-02).** The exact `fullHashes:find` body the server builds
+  (same client, threat types, platform and entry type, one base64 4-byte prefix) was sent from inside the
+  production chat-delivery container with its own key, nothing printed but the verdict: `http 200`, one match,
+  the test address's FULL hash listed, `SOCIAL_ENGINEERING`. So the request shape and the production key are
+  right; the device-side comparison (a hash sharing only the prefix does not warn, `answered:false` is unchecked)
+  is covered by `checkLinkSafety.test.ts`. Dev itself still checks nothing until it holds its own key
+  ([owed](../backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks)).
 - **A missing key writes no `[SAFE_BROWSING]` ERROR** and is not in the daily `refusals=N`: a check of this route
   reads the `no answer from Google` WARN.
 - **Sender-side preview: PASS.** The sender made one `GET /api/mls/link-preview` per link while composing; the
