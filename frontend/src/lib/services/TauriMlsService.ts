@@ -107,7 +107,9 @@ import { beginBootSpan, endBootSpan, timeBootSpan } from '$lib/mls-client/bootBe
 import { keystoreUnlockPrompt } from './biometric';
 import { DELETE_DEVICE_KEY_COMMAND } from './keystoreCommands';
 import { onAppForegroundChange } from '$lib/utils/appForeground';
-import { conformPluginFetch, isTransportFailure } from '$lib/utils/transportFailure';
+import { isTransportFailure } from '$lib/utils/transportFailure';
+import { apiServiceOrigins } from '$lib/utils/apiUrl';
+import { createRoutedFetch, webViewFetch } from '$lib/utils/fetchRouting';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 
 /**
@@ -251,9 +253,16 @@ export class TauriMlsService extends BaseMlsService {
   private _deviceKeyB64 = '';
 
   constructor(environment: MlsServiceEnvironment) {
-    // CONFORMED, never raw: the plugin rejects with a bare string where `fetch` throws a TypeError,
-    // and the delivery client classifies its failures by type (`transportFailure.ts`).
-    super('tauri', environment, conformPluginFetch(fetch));
+    // THE APP'S ONE ROUTING RULE (`fetchRouting.ts`), not the plugin alone: a READ of a Canari origin
+    // goes to the WebView, whose HTTP cache sends `If-None-Match` (the plugin has none, so every
+    // per-group read came back 200 with the same body) and reads a body without one IPC call per
+    // chunk. Writes stay on the plugin. Both halves come out CONFORMED: the plugin rejects with a
+    // bare string where `fetch` throws a TypeError, and the client classifies failures by type.
+    super(
+      'tauri',
+      environment,
+      createRoutedFetch(webViewFetch, fetch, () => apiServiceOrigins())
+    );
   }
 
   /**

@@ -49,15 +49,18 @@
  * - **`element.volume` and `muted` keep their meaning**: the engine applies both BEFORE the source
  *   node (Chromium, Firefox, WebKit), so the reader's mute silences the graph and the shared volume
  *   level (PR #3372) multiplies with this gain. Nothing here writes them on the Web Audio route.
- * - **A STREAM ON WEBKIT IS NOT ROUTED** (review of #3378): a `ManagedMediaSource` / MSE element
- *   through `createMediaElementSource` may play SILENT on WebKit with no exception. It keeps only the
- *   fallback's attenuation until the iPhone 12 reading proves sound, said once per element. A blob
- *   is same-origin and is routed.
+ * - **A STREAM ON WEBKIT IS NOT ROUTED, BY DESIGN** (review of #3378): a `ManagedMediaSource` / MSE
+ *   element through `createMediaElementSource` may play SILENT on WebKit with no exception, and a
+ *   heard video matters more than a level one. So on WebKit a stream is NEVER RAISED above unity
+ *   (an element volume stops at 1), and a lowering goes through `element.volume` where the engine
+ *   honours a written one (iOS does not: read back, never assumed). This is that element's primary
+ *   path, not a fallback: decided at attach, where engine and source are known, and said once per
+ *   session at `info`. A blob is same-origin and is routed.
  * - **Unmount frees the nodes**: the source and the gain are disconnected, so the graph holds no
  *   element alive.
  *
  * THE FALLBACK, AND IT IS ONE: no Web Audio, a source node the engine refuses, a context that does
- * not reach `running`, a WebKit stream. The element then gets the gain through `element.volume` when
+ * not reach `running`. The element then gets the gain through `element.volume` when
  * the gain LOWERS (a volume cannot exceed 1) and the engine honours a written volume - iOS ignores
  * it, which is read back, not assumed. It is logged at `warn`, with its cause, once per element.
  */
@@ -197,35 +200,20 @@ export function readerLevelOf(video: HTMLMediaElement): number {
  * routed element plays and closed once none is mounted (see the module comment).
  */
 export class LoudnessAudio {
-  /**
-   * How many WebKit streams this session has met. A stream on WebKit is NEVER routed (MSE through Web
-   * Audio may play silent): that is the engine, not an event, so the sentence is said for the FIRST
-   * and the rest are counted (one iOS log held 108 of it, a pair of lines per video).
-   */
-  #webkitStreams = 0;
-
-  /** Counts a WebKit stream; `true` for the first of the session, which says the whole sentence. */
-  noteWebKitStream(): boolean {
-    this.#webkitStreams += 1;
-    return this.#webkitStreams === 1;
-  }
-
-  /** The outcomes of a WebKit stream's fallback already said in full this session. */
-  readonly #webkitOutcomesSaid = new Set<string>();
+  /** Whether the WebKit stream rule was said this session. */
+  #webkitRuleSaid = false;
 
   /**
-   * `true` the first time this session a WebKit stream's fallback ends in `outcome`. A later stream
-   * that ends DIFFERENTLY (the element volume honoured where the first ignored it) is said again.
+   * THE WEBKIT STREAM RULE, said once per session (one iOS log held 108 lines of it, when it was
+   * reported per video as a fallback).
    */
-  firstWebKitOutcome(outcome: string): boolean {
-    if (this.#webkitOutcomesSaid.has(outcome)) return false;
-    this.#webkitOutcomesSaid.add(outcome);
-    return true;
-  }
-
-  /** WebKit streams met so far this session. */
-  get webkitStreams(): number {
-    return this.#webkitStreams;
+  #sayWebKitRule(): void {
+    if (this.#webkitRuleSaid) return;
+    this.#webkitRuleSaid = true;
+    console.info(
+      '[LOUDNESS] a WebKit stream is not routed through Web Audio: no raise above unity, a' +
+        ' lowering only where the engine honours the element volume'
+    );
   }
 
   #context: AudioContext | null = null;
@@ -244,12 +232,9 @@ export class LoudnessAudio {
 
   /** Starts the wiring of `video`; `streamed` says its source is a MediaSource. */
   attach(video: HTMLMediaElement, options: LoudnessAttachOptions): LoudnessHandle {
-    return new RouteHandle(
-      this,
-      video,
-      options.streamed && this.env.isWebKit(),
-      options.law ?? VIDEO_LOUDNESS_LAW
-    );
+    const webkitStream = options.streamed && this.env.isWebKit();
+    if (webkitStream) this.#sayWebKitRule();
+    return new RouteHandle(this, video, webkitStream, options.law ?? VIDEO_LOUDNESS_LAW);
   }
 
   /** The unmute gesture, for every handle that wants a route: the context resumed INSIDE it. */
@@ -454,13 +439,12 @@ class RouteHandle implements LoudnessHandle {
     }
     if (this.webkitStream) {
       this.audio.want(this, false);
-      if (this.audio.noteWebKitStream()) {
-        console.warn(
-          '[LOUDNESS] a stream on WebKit is not routed (MSE through Web Audio may play silent, ' +
-            'owed an iPhone 12 reading)'
-        );
-      }
-      this.#fallBack('a WebKit stream', true);
+      // No raise above unity and a lowering only by element volume: the rule said at attach.
+      const lowered = factor < 1 && this.#lowerByElementVolume(factor);
+      Log.d(
+        'LOUDNESS',
+        `WebKit stream: ${this.#describe()} ${lowered ? 'applied through the element volume' : 'played as is'}`
+      );
       return;
     }
     this.audio.want(this, true);
@@ -597,43 +581,42 @@ class RouteHandle implements LoudnessHandle {
   }
 
   /** The fallback, said for what it is. */
-  #fallBack(cause: string, standing = false): void {
+  #fallBack(cause: string): void {
     if (this.#fellBack || this.#disposed) return;
     this.#fellBack = true;
     this.audio.want(this, false);
     const factor = dbToGain(this.#gainDb);
-    // A STANDING FACT (a WebKit stream) is said in full for the first element of each OUTCOME this
-    // session and counted for the rest; any other fallback is said every time.
-    const said = (outcome: string, line: string): void => {
-      if (!standing || this.audio.firstWebKitOutcome(outcome)) console.warn(line);
-      else {
-        Log.d('LOUDNESS', `${line} (WebKit stream ${this.audio.webkitStreams} of the session)`);
-      }
-    };
     if (factor >= 1) {
-      said(
-        'raise-as-is',
+      console.warn(
         `[LOUDNESS] FALLBACK: ${cause} - a raise of ${this.#describe()} cannot go through the` +
           ' element volume: played as is'
       );
       return;
     }
-    const wanted = this.video.volume * factor;
-    fallbackFactors.set(this.video, factor);
-    this.video.volume = wanted;
-    // iOS ignores a written volume (read-only, always 1): read back, never assumed.
-    if (Math.abs(this.video.volume - wanted) > 1e-3) {
-      fallbackFactors.delete(this.video);
-      said(
-        'ignores-volume',
+    if (!this.#lowerByElementVolume(factor)) {
+      console.warn(
         `[LOUDNESS] FALLBACK: ${cause} - and this engine ignores the element volume: played as is`
       );
       return;
     }
-    said(
-      'applied',
+    console.warn(
       `[LOUDNESS] FALLBACK: ${cause} - ${this.#describe()} applied through the element volume`
     );
+  }
+
+  /**
+   * Writes `factor` (under 1) onto the element's volume and reads it back: iOS ignores a written
+   * volume (read-only, always 1), so `false` - nothing was applied and nothing is remembered.
+   */
+  #lowerByElementVolume(factor: number): boolean {
+    const wanted = this.video.volume * factor;
+    fallbackFactors.set(this.video, factor);
+    this.video.volume = wanted;
+    if (Math.abs(this.video.volume - wanted) > 1e-3) {
+      fallbackFactors.delete(this.video);
+      return false;
+    }
+    return true;
   }
 
   /** Gives back the volume the fallback took, so a new measurement starts from the reader's level. */

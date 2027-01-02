@@ -6,6 +6,7 @@
  * callers could delete N x 500 objects at once - and every read waited for a whole sweep of the
  * index to learn whether the one object it asked for was due.
  */
+import { Readable } from 'stream';
 import { MediaService } from './media.service';
 import { memoryIndex } from './media-index-memory';
 import type { MediaIndex } from './media-index';
@@ -37,11 +38,7 @@ function uuidFor(i: number): string {
 }
 
 function streamOf(bytes: Buffer) {
-  return {
-    async *[Symbol.asyncIterator]() {
-      yield bytes;
-    },
-  };
+  return Readable.from([bytes]);
 }
 
 /**
@@ -58,6 +55,7 @@ function serviceWith(items: Record<string, Entry>, gate?: Promise<void>) {
       await (gate ?? new Promise((resolve) => setImmediate(resolve)));
       deleted.push(id);
     },
+    size: (id: string) => Promise.resolve(deleted.includes(id) ? null : 10),
     get: (id: string) =>
       Promise.resolve(deleted.includes(id) ? null : streamOf(Buffer.from('ciphertext'))),
   };
@@ -124,7 +122,7 @@ describe('retention sweep: a download never waits behind it', () => {
 
     const sweep = internals.purgeExpiredMedia();
     // The sweep is parked on its first delete; the download must answer anyway.
-    expect((await service.download(live)).status).toBe('ok');
+    expect((await service.openDownload(live, undefined)).status).toBe('ok');
 
     open();
     await sweep;
@@ -135,7 +133,7 @@ describe('retention sweep: a download never waits behind it', () => {
     const { service, deleted } = serviceWith(items);
     const target = uuidFor(2);
 
-    expect((await service.download(target)).status).toBe('purged');
+    expect((await service.openDownload(target, undefined)).status).toBe('purged');
 
     // Only its own entry: the two other due objects wait for the sweep.
     expect(deleted).toEqual([target]);

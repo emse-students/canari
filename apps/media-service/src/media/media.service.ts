@@ -1188,7 +1188,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    * upload session wrote and never registered. Public for the latter.
    *
    * A FAILED DELETE IS OWED, NOT FORGOTTEN: the object would otherwise stay in the bucket with no
-   * entry, and a later `download()` would re-create one for it. A tombstone naming nobody is written
+   * entry, and a later read would re-create one for it. A tombstone naming nobody is written
    * with `deletePending` - every read answers it as gone - and the sweep retries the delete until the
    * store confirms it ({@link retryPendingDeletes}). The refusal is still the answer, so nothing is
    * thrown over it.
@@ -1528,7 +1528,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   /**
    * Stores the file of a form's FILE question, class `form-file`, for `ownerId` - the member
    * social-service authenticated. Plaintext, and readable only through
-   * `GET /media/internal/form-file/:id` ({@link isServerReadOnly}, {@link download}). No content type is recorded: see `form-file` on {@link RetentionClass}.
+   * `GET /media/internal/form-file/:id` ({@link isServerReadOnly}, {@link downloadFormFile}). No content type is recorded: see `form-file` on {@link RetentionClass}.
    */
   async uploadFormFile(
     data: Buffer,
@@ -1559,35 +1559,21 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * The whole object.
-   *
-   * @param formFile Whether the caller asks for a FORM FILE. A form file is plaintext for its form's
-   *   managers, so it is served ONLY to a caller that asks for one (`GET /media/internal/form-file/:id`,
-   *   social-service's manager-gated download), and that caller is served nothing else. Every other
-   *   reader - the member route, the push media proxy, a post preview - meets a form file as absent.
+   * A FORM FILE, whole, for `GET /media/internal/form-file/:id` (social-service's manager-gated
+   * download). A form file is plaintext for its form's managers, so this serves form files and
+   * nothing else; every other read goes through {@link openDownload}, which meets a form file as
+   * absent. Buffered: a form file is refused over {@link FORM_FILE_MAX_BYTES} at upload.
    */
-  async download(mediaId: string, formFile = false): Promise<DownloadResult> {
+  async downloadFormFile(mediaId: string): Promise<DownloadResult> {
     // Validate mediaId is a UUID to prevent path traversal and prototype pollution.
     if (!UUID_REGEX.test(mediaId)) {
       throw new BadRequestException('Invalid mediaId');
     }
-    return this.serveWhole(mediaId, await this.judgeOwnEntry(mediaId), formFile);
-  }
-
-  /** The whole object, for an entry {@link judgeOwnEntry} already read. */
-  private async serveWhole(
-    mediaId: string,
-    entry: MediaMetaEntry | undefined,
-    formFile: boolean
-  ): Promise<DownloadResult> {
-    if (!formFile && isServerReadOnly(entry)) {
-      this.logger.warn(`media ${mediaId}: a form file asked for as ordinary media - refused`);
-      return { status: 'not_found' };
-    }
+    const entry = await this.judgeOwnEntry(mediaId);
     if (isGoneTombstone(entry)) {
       return { status: 'purged' };
     }
-    if (formFile && !isServerReadOnly(entry)) {
+    if (!isServerReadOnly(entry)) {
       this.logger.warn(`media ${mediaId}: asked for as a form file and is not one - refused`);
       return { status: 'not_found' };
     }
@@ -1614,7 +1600,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    * integrity of a blob is AES-GCM's, checked by the reader, and the byte length is the store's own
    * stat, which is what `Content-Length` and `Content-Range` now carry).
    *
-   * Authorisation and the retention tombstone are exactly the whole download's - a part of a purged
+   * Authorisation and the retention tombstone are exactly the whole object's - a part of a purged
    * object is as gone as the object. THE ACCESS CLOCK MOVES ONLY ON A PART THAT STARTS AT BYTE 0, and
    * now at OPENING rather than at the end of a full read: every reader opens a blob there (its header
    * is there), so one opening is one access, rather than one metadata write per megabyte of a video.
@@ -1755,7 +1741,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    * Refreshes the retention clock for media the client served from its OWN cache.
    *
    * THE CLOCK WAS MEASURING SOMETHING IT COULD NOT SEE. `lastAccessAt` is refreshed by
-   * {@link download}, so the sweep's predicate reads as "the window since anyone last looked
+   * {@link openDownload}, so the sweep's predicate reads as "the window since anyone last looked
    * at this". It is not: the client caches the ciphertext locally and forever
    * (`canari-media-ciphertext-v1`), so once a device has an object it never asks for it again.
    * A photograph opened every day by everyone in a conversation therefore produced exactly the
@@ -1862,7 +1848,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    * `'association'` classify media a post, comment or vault document references - on upload the
    * client says so itself, so this exists for the objects stored BEFORE the class did, for uploads
    * from clients too old to name one, and as the repair after a metadata index loss (the index is a
-   * JSON file, and `download()` re-creates a lost entry with no class at all).
+   * JSON file, and a read re-creates a lost entry with no class at all).
    *
    * `'ephemeral'` is the release when a post or comment is deleted: the object joins the idle
    * window (stamped with the idle window in force at the move, like an upload) and the sweep takes it
@@ -4205,9 +4191,9 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       createdAt: current?.createdAt ?? now,
       lastAccessAt: now,
       ...(ownerId ? { ownerId } : {}),
-      // Written by every upload (the daily bounds sum it); `download()` passes none.
+      // Written by every upload (the daily bounds sum it); a read passes none.
       ...(size !== undefined ? { size } : {}),
-      // Conditional for the same reason as ownerId: `download()` and `touch()` call this with
+      // Conditional for the same reason as ownerId: a read and `touch()` call this with
       // neither argument, and an unconditional spread would strip the class on every read.
       ...(retentionClass ? { retentionClass } : {}),
       // The window in force at the upload, written once: only an upload passes a stamp.

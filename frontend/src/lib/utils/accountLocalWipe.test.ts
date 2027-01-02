@@ -82,6 +82,8 @@ vi.mock('$lib/services/biometric', () => ({
 }));
 
 const purgeMedia = vi.fn(async (_u: string, _t: string): Promise<boolean> => true);
+const clearHttpCache = vi.hoisted(() => vi.fn(async (_everythingIsGoing: boolean) => {}));
+vi.mock('$lib/utils/webViewHttpCache', () => ({ clearWebViewHttpCache: clearHttpCache }));
 vi.mock('$lib/utils/accountMediaCachePurge', () => ({
   purgeMediaCachesOfAccount: (u: string, t: string) => purgeMedia(u, t),
 }));
@@ -92,6 +94,13 @@ const KEY_A = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=';
 const KEY_B = 'Hx4dHBsaGRgXFhUUExIREA8ODQwLCgkIBwYFBAMCAQA=';
 
 describe('wipeDeletedAccountLocalData', () => {
+  it("clears the WebView's HTTP cache, where only the cache goes", async () => {
+    clearHttpCache.mockClear();
+    await wipeDeletedAccountLocalData('user-a', AFTER_DELETE);
+
+    expect(clearHttpCache).toHaveBeenCalledWith(false);
+  });
+
   beforeEach(() => {
     apiFetchMock.mockReset();
     apiFetchMock.mockResolvedValue(new Response('{"recorded":true}', { status: 201 }));

@@ -235,7 +235,7 @@ one unchanged. **None is built here.**
 | F4 | **Keep a salon's last decoded page locally and draw it first** (ledger row 9): stop deleting before the load, render the stored rows, merge the server page after (`mergeMessagePage` already merges) | 4 | first open in a process: 1.9 s -> the in-memory render (~0.56 s, then F6) at 1x, 6.2 s -> ~1.9 s at slow3g + cpu4; offline: history shown |
 | F5 | **Issue the history request at the tap**, not after the pane mounts | 4 | 323 ms (1x), 1.1 s (cpu4) on a first-ever open |
 | F6 | **Mount the visible bubbles first**: the render window opens on the last ~20 rows and grows after the first frame | 5 | the 340 ms long task of a 56-row page scales with rows: a cached reopen 564 -> ~200 ms at 1x (estimate, to be measured), 1.9 s -> ~0.6 s at 4x |
-| F7 | **A body that crosses the bridge once, and one native call for a page's signatures.** The body: read a first-party JSON response in one transfer instead of `plugin-http`'s chunked channel reads (or route these GETs through the WebView's own `fetch`, which already carries the refresh POST - `utils/fetchRouting.ts` holds why reads go to the plugin, and that reasoning decides which). **Built for `window.fetch` on 2026-10-15: every first-party `GET`/`HEAD` is the WebView's ([mobile](mobile.md#a-response-body-through-the-http-plugin-takes-seconds-at-launch-so-every-first-party-read-is-native-2026-10-15)); a salon's history page goes through `TauriMlsService`'s own plugin `fetch` and is NOT changed**; the signatures: batch `graine_verify_signature` for the page - **built 2026-10-22, [below](#f7s-second-half-one-engine-call-for-a-pages-signatures-built-2026-10-22)** | 4 | body: **888 of the 1114 ms** of a 116 kB page at 1x, 3.4 of 3.7 s at 4x (measured, section 5); signatures: the ~800 ms of the decode that is not a long task, at 200 rows (inferred from the split, to be measured with the batch) |
+| F7 | **A body that crosses the bridge once, and one native call for a page's signatures.** The body: read a first-party JSON response in one transfer instead of `plugin-http`'s chunked channel reads (or route these GETs through the WebView's own `fetch`, which already carries the refresh POST - `utils/fetchRouting.ts` holds why reads go to the plugin, and that reasoning decides which). **Built for `window.fetch` on 2026-10-15: every first-party `GET`/`HEAD` is the WebView's ([mobile](mobile.md#a-response-body-through-the-http-plugin-takes-seconds-at-launch-so-every-first-party-read-is-native-2026-10-15)); a salon's history page joined on 2027-01-02 ([mobile](mobile.md#the-delivery-clients-reads-are-the-webviews-too-2027-01-02))**; the signatures: batch `graine_verify_signature` for the page - **built 2026-10-22, [below](#f7s-second-half-one-engine-call-for-a-pages-signatures-built-2026-10-22)** | 4 | body: **888 of the 1114 ms** of a 116 kB page at 1x, 3.4 of 3.7 s at 4x (measured, section 5); signatures: the ~800 ms of the decode that is not a long task, at 200 rows (inferred from the split, to be measured with the batch) |
 
 **F1 + F4 + F6 are what reach the 200 ms budget**; F2, F3, F5, F7 shorten the network refresh that
 follows and the first-ever case (new device, first sign-in), which no cache can serve.
@@ -1099,7 +1099,7 @@ an app defect, and the same on both arms.
   built.
 - Ordered next steps: (1) the four closed overlays per bubble, mounted on first intent (above;
   built 2026-11-17, [below](#the-four-closed-overlays-mounted-on-first-intent-2026-11-17));
-  (2) the `Icon` count and cost; (3) the Mi 9T first-open reading that names the 190 ms before the
+  (2) the `Icon` count and cost ([done 2027-01-02](#the-icon-count-and-the-one-icon-that-was-per-row-2027-01-02)); (3) the Mi 9T first-open reading that names the 190 ms before the
   pane on `1.6.8-alpha.1`, which no desktop bench can.
 
 ### The four closed overlays, mounted on first intent (2026-11-17)
@@ -1136,6 +1136,30 @@ this machine was 100-400 ms, so the profile's estimate (~0.3 ms a bubble at x4, 
 widen has run) is the size of the gain and these medians only say it is not negative. **Owed on the
 Mi 9T** with the next pre-release: `community-open.mjs`, cold and warm, `salon>msgs` and the long
 tasks inside the salon open, against the `1.7.0-alpha.7` reading taken in the same sitting.
+
+### The icon count, and the one icon that was per row (2027-01-02)
+
+**The count** (`frontend/bench/salon-mount`, hub scene, which now reports every `@lucide/svelte`
+icon at the reveal, by name): the hub's first open held 18, of which **one** was inside a message
+row (the own last message's sent check; none with another sender's rows), 10 were the `#` of the
+nine salon rows plus the header's, and 7 the header and composer chrome. A bubble draws no icon by
+default, so there is nothing per bubble to cut. The salon row is the one place an icon is drawn once
+per row.
+
+**Its cost was measured, and the icon is kept.** A trial drew the row's `#` or lock as a static
+inline SVG (hub scene, CPU x4, 9 runs interleaved against the unchanged build, a desktop V8: a
+SHAPE, not the Mi 9T), drawing the hub (rail and salon rows), median:
+
+| salons per community | `@lucide/svelte` (kept) | inline SVG (refused) |
+| --- | ---: | ---: |
+| 9 | 228 ms | 206 ms |
+| 40 | 322 ms | 261 ms |
+
+About 1.5 ms per row at x4. That does not buy an exception to the `@lucide/svelte` only rule, so no
+code changed. The row already passes only a constant `size`, and no cheaper variant inside the rule
+was found. The tap to the salon itself did not move by more than the noise. The bench also takes
+`--salons N`, and its Vite config now applies the app's transcription compile switch (without it the
+page threw on load).
 
 ## 7. Not measured, and owed
 
