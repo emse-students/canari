@@ -4,12 +4,12 @@ target: 1.12.6
 
 ### P2 - signed avatar URLs, phase 2 is built behind `AVATAR_REFUSE_UNSIGNED`, off until the measurement says the old builds are gone
 
-Phase 1 shipped (`v1.6.3`, [sessions](../sessions.md#the-avatar-token)). The refusal is BUILT and inert: the switch, what it refuses and why the route turns `private` with it are in [sessions](../sessions.md#the-avatar-token). No clock decides it: the measurement below does.
+Phase 1 shipped (`v1.6.3`, [sessions](../sessions.md#the-avatar-token)). The refusal is BUILT and inert: the switch, what it refuses and why viewer answers turn `private` with it are in [sessions](../sessions.md#the-avatar-token). No clock decides it: the measurement below does.
 
 **Left (the lead):**
 
 1. Read the measurement below and the AV reading ([cold-avatar cost](#the-cold-avatar-cost)).
-2. Set the variable on `development`, deploy, check that a signed-in cold start draws its faces, then set it on `production` (`gh variable set AVATAR_REFUSE_UNSIGNED --env <environment> --body 1`, then a deploy). Reading: on a signed avatar URL behind `canari-emse.fr`, `cache-control` says `private` and `cf-cache-status` is never `HIT`; a `HIT` means the edge rule overrides the origin, and the avatar path must leave the rule (owner, Cloudflare dashboard).
+2. Set the variable on `development`, deploy, check that a signed-in cold start draws its faces, then set it on `production` (`gh variable set AVATAR_REFUSE_UNSIGNED --env <environment> --body 1`, then a deploy). Reading: on a signed avatar URL behind `canari-emse.fr`, `cache-control` says `private` and `cf-cache-status` is never `HIT`; a `HIT` means the edge rule overrides the origin, and the avatar path must leave the rule (owner, Cloudflare dashboard). Know before flipping: these readers have NO retry on a `403` and rely on a token being held when they draw - the carte poster (`PosterCanvas.svelte`), the trombinoscope print (`trombinoscope.ts`), the mail notification icon (`mailNotify.ts`) and the `Avatar.svelte` direct fallback.
 3. Once it has held, ONE pull request removes the switch, the `public` branch and the `via=`/`origin=` tail, and turns the phase-1 tests into refusals.
 
 #### The measurement that lifts the gate (owner, 2026-11-03)

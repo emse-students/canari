@@ -25,7 +25,6 @@ import { formatAmount } from '$lib/forms/fillAnswers';
 import { formWindowState, isClosedForm } from '$lib/forms/formWindow';
 import { formatFormOpensAt } from '$lib/posts/postComposerDraft';
 import { refusalStatus } from '$lib/utils/apiRefusal';
-import { avatarUrl } from '$lib/utils/avatarUrl';
 import { publicMediaSrc } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
 import { getPost, isReel } from '$lib/posts/api';
@@ -188,7 +187,7 @@ async function fetchProfilePreview(userId: string): Promise<CanariLinkPreview> {
     categoryLabel: m.link_label_profile(),
     title: resolved || getUserDisplayNameSync(userId, userId),
     subtitle: m.link_preview_profile_member(),
-    imageUrl: avatarUrl(userId),
+    avatarUserId: userId,
   };
 }
 
@@ -314,7 +313,7 @@ async function fetchGamePlayerPreview(userId: string): Promise<CanariLinkPreview
     title: name,
     subtitle: m.minesweeper_ach_profile_title(),
     icon: 'gamepad',
-    imageUrl: avatarUrl(userId),
+    avatarUserId: userId,
   };
 }
 
@@ -333,7 +332,7 @@ async function fetchGameScorePreview(
     title: game.displayName,
     subtitle: `${view === 'replay' ? m.minesweeper_replay_open() : m.minesweeper_profile_open()} · ${formatDurationMs(game.durationMs)}`,
     icon: 'gamepad',
-    imageUrl: avatarUrl(game.userId),
+    avatarUserId: game.userId,
   };
 }
 
@@ -354,12 +353,13 @@ async function fetchLivePreview(liveId: string): Promise<CanariLinkPreview> {
   // Ended, removed or never seen by this viewer: the list names none of them, one answer.
   if (!live) throw new UnreadableTargetError('live not in the open lives');
   let by: string | null = null;
-  let imageUrl: string | null = avatarUrl(live.broadcasterId);
+  // The association's logo, else the broadcaster's photo.
+  let imageUrl: string | null = null;
   if (live.associationId) {
     try {
       const asso = await getAssociation(live.associationId);
       by = asso.name;
-      imageUrl = associationLogoSrc(asso.logoUrl) ?? imageUrl;
+      imageUrl = associationLogoSrc(asso.logoUrl);
     } catch (err) {
       Log.d('LINK_PREVIEW', `live ${liveId}: association not read: ${String(err)}`);
     }
@@ -376,6 +376,7 @@ async function fetchLivePreview(liveId: string): Promise<CanariLinkPreview> {
     subtitle: by ?? undefined,
     icon: 'radio',
     imageUrl,
+    avatarUserId: imageUrl ? null : live.broadcasterId,
   };
 }
 

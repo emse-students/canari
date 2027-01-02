@@ -158,12 +158,25 @@ describe('GET /users/:id/avatar logging', () => {
       const signed = await run(IMAGE_OUTCOME, undefined, { token: mintAvatarToken(SID)! });
       expect(signed.send).toHaveBeenCalled();
       expect(headersOf(signed)['Cache-Control']).toBe('private, no-cache');
+      // A service's answer is what the anonymous public roster forwards: it stays public.
       const internal = await run(IMAGE_OUTCOME);
       expect(internal.send).toHaveBeenCalled();
+      expect(headersOf(internal)['Cache-Control']).toBe('public, no-cache');
       for (const kind of ['absent', 'disabled'] as const) {
         const res = await run(async () => ({ kind }), undefined, { token: mintAvatarToken(SID)! });
         expect(headersOf(res)['Cache-Control']).toBe('private, max-age=600');
       }
+    });
+
+    it('PHASE 2: a 304 to a signed viewer is private, to a service public', async () => {
+      process.env.AVATAR_REFUSE_UNSIGNED = '1';
+      const image = async () => IMAGE;
+      const signed = await run(image, '"asset-1"', { token: mintAvatarToken(SID)! });
+      expect(signed.status).toHaveBeenCalledWith(304);
+      expect(headersOf(signed)['Cache-Control']).toBe('private, no-cache');
+      const internal = await run(image, '"asset-1"');
+      expect(internal.status).toHaveBeenCalledWith(304);
+      expect(headersOf(internal)['Cache-Control']).toBe('public, no-cache');
     });
 
     it('every [AVATAR] line is also counted in the per-day tally, by the same classification', async () => {

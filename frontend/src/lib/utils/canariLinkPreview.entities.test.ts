@@ -69,7 +69,7 @@ describe('the cards of the entities a link can name', () => {
       categoryLabel: 'Démineur',
       icon: 'gamepad',
     });
-    expect(card?.imageUrl).toBeTruthy();
+    expect(card?.avatarUserId).toBeTruthy();
   });
 
   it('draws the SAME page card, with no photo, for a refused, an absent and a nameless player', async () => {

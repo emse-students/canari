@@ -28,6 +28,12 @@ export interface CanariLinkPreview {
   /** Public image URL (form banner, association logo) - shown as the small thumbnail. */
   imageUrl?: string | null;
   /**
+   * The person whose photo is the thumbnail. An ID and never a URL: an avatar URL carries the
+   * viewer's token, so the tile builds it at the draw (`CanariLinkPreviewMedia`). A cached card
+   * would otherwise keep a URL built before a token was held, or one of a past day.
+   */
+  avatarUserId?: string | null;
+  /**
    * What to draw when {@link imageUrl} is null or fails to load: the initials of `name` on the
    * shared avatar placeholder (communities), instead of the Canari logo. `seed` keeps the colour.
    */

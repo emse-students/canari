@@ -540,8 +540,10 @@ export class UsersController {
     const log = (outcome: AvatarLogOutcome, status: number) =>
       this.logAvatar(outcome, status, startedAt, userId, access, req);
     // PHASE 2 TAKES THE ROUTE OUT OF THE SHARED CACHE: an edge entry outlives the session behind its
-    // URL, and the URL carries one viewer's token, so sharing it saves nothing.
-    const cacheScope = refuseUnsigned ? 'private' : 'public';
+    // URL, and the URL carries one viewer's token, so sharing it saves nothing. A SERVICE'S ANSWER
+    // STAYS `public`: social-service forwards the header on its anonymous public roster, whose URL
+    // carries no token and no session.
+    const cacheScope = refuseUnsigned && access.kind !== 'internal' ? 'private' : 'public';
     // A review account has no public face (review-cohort.ts). An `<img>` carries no session, so the
     // viewer is unknown here: the answer is the same 404 for everybody, and never cached, so it is
     // not a fact an edge could keep about the id.

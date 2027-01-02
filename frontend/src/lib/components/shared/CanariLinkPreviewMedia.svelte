@@ -3,6 +3,7 @@
   import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
   import { getInitials } from '$lib/utils/avatar';
   import { Log } from '$lib/utils/Log';
+  import { avatarUrl, isSignedAvatarUrl, nextAvatarTokenChange } from '$lib/utils/avatarUrl';
   import { m } from '$lib/paraglide/messages';
   import type { Component } from 'svelte';
   import type { LinkIconKey } from '$lib/utils/canariLinkRoutes';
@@ -63,7 +64,7 @@
 
   interface Props {
     /** The in-app target's metadata; null draws the Canari logo (a form, a plain route). */
-    preview: Pick<CanariLinkPreview, 'imageUrl' | 'placeholder' | 'icon'> | null;
+    preview: Pick<CanariLinkPreview, 'imageUrl' | 'avatarUserId' | 'placeholder' | 'icon'> | null;
     /** Draws the pulsing placeholder: the metadata has not arrived. */
     loading?: boolean;
   }
@@ -71,11 +72,41 @@
   let { preview, loading = false }: Props = $props();
 
   let loadFailedUrl = $state<string | null>(null);
-  const showImage = $derived(!!preview?.imageUrl && preview.imageUrl !== loadFailedUrl);
+  /** Bumped when a token is adopted, so a person's photo URL is built again. */
+  let tokenEpoch = $state(0);
+  const imageSrc = $derived.by(() => {
+    void tokenEpoch;
+    return preview?.avatarUserId ? avatarUrl(preview.avatarUserId) : (preview?.imageUrl ?? null);
+  });
+  const showImage = $derived(!!imageSrc && imageSrc !== loadFailedUrl);
+
+  /**
+   * A photo drawn before a token was held is asked again, signed, at the adoption: the server may
+   * refuse an unsigned request. On the event, never on a clock; a session that never adopts one keeps
+   * the placeholder and asks nobody.
+   */
+  $effect(() => {
+    const userId = preview?.avatarUserId;
+    if (!userId || !imageSrc || isSignedAvatarUrl(imageSrc)) return;
+    // Adopted between the draw and this effect: that event will not come again.
+    if (isSignedAvatarUrl(avatarUrl(userId))) {
+      tokenEpoch++;
+      return;
+    }
+    let live = true;
+    void nextAvatarTokenChange().then((adopted) => {
+      if (!live || !adopted) return;
+      Log.d('LINK_PREVIEW', `photo ${userId.slice(0, 8)}: token adopted, asking again signed`);
+      tokenEpoch++;
+    });
+    return () => {
+      live = false;
+    };
+  });
 
   /** A thumbnail that does not load is never silent: log the kind of URL, then draw the placeholder. */
   function onImageError(): void {
-    const url = preview?.imageUrl ?? '';
+    const url = imageSrc ?? '';
     Log.d(
       'LINK_PREVIEW',
       `thumbnail failed to load (${url.startsWith('/') ? 'relative' : 'absolute'} url, ${preview?.placeholder ? 'placeholder' : 'logo'} fallback)`
@@ -102,9 +133,9 @@
 <!-- The CONTENT of the tile only: the box (size, corner, border) is `AttachmentCard`'s. -->
 {#if loading}
   <div class="absolute inset-0 animate-pulse bg-black/15 dark:bg-white/10" aria-hidden="true"></div>
-{:else if showImage && preview?.imageUrl}
+{:else if showImage && imageSrc}
   <img
-    src={preview.imageUrl}
+    src={imageSrc}
     alt=""
     class="absolute inset-0 h-full w-full object-cover"
     loading="lazy"

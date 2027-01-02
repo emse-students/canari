@@ -1218,11 +1218,12 @@ URL, as `?t=<avatar token>`, decided owner 2026-11-02.
 - **Phase 2 is a switch, off by default (`AVATAR_REFUSE_UNSIGNED`, core-service, a GitHub variable per
   environment).** Only `1` refuses a request carrying no token: a bodyless `403`, `no-store`, logged
   `outcome=refused access=unsigned via= origin=` and still counted as `unsigned`, so the measurement
-  keeps seeing the residue. Every other answer of the route is then `private` instead of `public`: an
+  keeps seeing the residue. Every other answer to a VIEWER is then `private` instead of `public`: an
   edge entry would outlive the session behind its URL, and the URL carries one viewer's token, so
-  sharing it saves nothing. Unset, nothing changes. Readers that hand the URL straight to an `<img>`
-  (link previews, the carte poster, the trombinoscope print, the mail notification icon) have no retry,
-  and rely on a token being held by the time they draw.
+  sharing it saves nothing. A service's answer stays `public` (the anonymous public roster forwards it).
+  Unset, nothing changes. A link card builds its photo URL at the draw and rebuilds it at a token
+  adoption. The carte poster, the trombinoscope print, the mail notification icon and the
+  `Avatar.svelte` fallback have no retry on a `403`, and rely on a token being held by then.
 - **Its cost is a cold face once a day, from phase 1 on.** The token is a pure function of (session,
   UTC day) - every refresh of the day answers the same one - but it differs per viewer and per day,
   so each viewer's first load of each face each day misses the edge and the browser cache. The Mi 9T
