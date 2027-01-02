@@ -1594,8 +1594,11 @@ unverified card never names an inviter (the Join action stays, the server author
 against the SIGNING device, as live. **The acting device's own row carries the proof too** (2027-01-02):
 `sendFrameFromThisTab` returns the author proof of the frame it sent (a follower tab gets it from the
 leader's handover answer) and `sendVisibleNotice` records it with the bytes it encrypted, as the outbox
-does for a text. A leader tab of an older build answers none, and that row is written without one, said by
-a `[NOTICE] ... no author proof` line. Tests: `visibleNotices.test.ts`,
+does for a text. A follower gets it sealed under the device key, and only when it asks. **The proof is
+checked before it is recorded** (it decodes, names this very device and verifies under its key), because a
+proof on an acting device's row that fails against an anchored pin is refused as forged, and the real
+notice with it. A proof that fails the check, and a leader tab of an older build that answers none, leave
+the row without one, said by a `[NOTICE] ... no usable author proof` line. Tests: `visibleNotices.test.ts`,
 `restoredAuthorship.test.ts` (the three attacks: a forged system row, a real notice stripped of its proof
 and rewritten, a forged message relabelled as system), `systemMessageHandler.noticeTime.test.ts`.
 

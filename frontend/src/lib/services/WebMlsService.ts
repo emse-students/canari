@@ -1,4 +1,3 @@
-import { startVisibleStopwatch } from '$lib/utils/visibleClock';
 import { Log } from '$lib/utils/Log';
 import {
   kindToParts,
@@ -6,6 +5,7 @@ import {
   type ConversationKindReading,
   type ConversationKindSpec,
 } from '$lib/mls-client/conversationKind';
+import { noteCheckpointPhases } from '$lib/mls-client/checkpointPhases';
 import type { MlsPageWorkers } from '$lib/mls-client/mlsInlineWorkers';
 import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
@@ -1215,9 +1215,8 @@ export class WebMlsService extends BaseMlsService {
     latch: MlsStateWriteLatch,
     ledgers?: StateLedgerChanges
   ): Promise<void> {
-    // A checkpoint a hidden tab ran took 27-116 s (owner web log 1.8.3): when one is partly hidden,
-    // the line below says which of its two awaits held it.
-    const watch = startVisibleStopwatch();
+    // A checkpoint a hidden tab ran took 27-116 s (owner web log 1.8.3): its two awaits are booked
+    // apart, and a partly hidden drain's line says them (`checkpointPhases.ts`). No line of its own.
     const startedAt = performance.now();
     let sealed: Uint8Array;
     try {
@@ -1232,12 +1231,7 @@ export class WebMlsService extends BaseMlsService {
     let outcome: Awaited<ReturnType<typeof saveMlsState>>;
     try {
       outcome = await saveMlsState(this.userId, sealed, latch);
-      const hiddenMs = watch.hiddenMs();
-      if (hiddenMs > 0) {
-        console.info(
-          `[MLS] checkpoint ran partly hidden (${Math.round(hiddenMs)} ms): export and seal ${Math.round(sealedAt - startedAt)} ms, IndexedDB transaction ${Math.round(performance.now() - sealedAt)} ms`
-        );
-      }
+      noteCheckpointPhases(sealedAt - startedAt, performance.now() - sealedAt);
     } catch (e) {
       // The transaction failed, so nothing was stored: an accusation, not a retry's footnote.
       console.error('[MLS] the MLS checkpoint transaction failed - nothing was stored:', e);

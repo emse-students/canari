@@ -31,12 +31,24 @@ describe('the drain summary line', () => {
   });
 
   it('says where the time went only for a drain that ran partly hidden', () => {
-    const spent = { lockMs: 1, handlerMs: 20_000, yieldMs: 3, closeMs: 40_000.4 };
+    const spent = {
+      lockMs: 1,
+      handlerMs: 20_000,
+      yieldMs: 3,
+      closeMs: 40_000.4,
+      sealMs: 0,
+      storeMs: 0,
+    };
     expect(drainCompleteLine(2, 60_004, { hiddenMs: 0, ...spent })).toBe(
       '[QUEUE] Drain complete: 2 frame(s) in 60004 ms'
     );
     expect(drainCompleteLine(2, 60_004, { hiddenMs: 59_000, ...spent })).toBe(
       '[QUEUE] Drain complete: 2 frame(s) in 60004 ms (hidden 59000 ms; waiting for the lock 1 ms, handling frames 20000 ms, yielding 3 ms, closing 40000 ms)'
+    );
+    expect(
+      drainCompleteLine(2, 60_004, { hiddenMs: 1, ...spent, sealMs: 7, storeMs: 9 })
+    ).toContain(
+      'closing 40000 ms; checkpoints meanwhile: export and seal 7 ms, IndexedDB transaction 9 ms)'
     );
   });
 

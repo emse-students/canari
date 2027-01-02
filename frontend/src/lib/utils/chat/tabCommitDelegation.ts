@@ -103,6 +103,8 @@ export type DelegatedCommitOp =
       frame: HandedOverBytes;
       messageId?: string;
       delivery: HandedFrameDelivery;
+      /** The asking page keeps the frame's author proof beside its own row: answer it, sealed. */
+      wantsAuthorProof?: boolean;
     }
   /**
    * One salon message, SEALED by the leader under its Graine session (`channelSeal.ts`): only the
@@ -164,7 +166,7 @@ interface DelegatedCommitResults {
    * request, nothing was posted.
    */
   'emit-frame':
-    | { receivedAt: number | null; authorProof?: string }
+    | { receivedAt: number | null; authorProof?: HandedOverBytes }
     | { unopened: HandoverUnopened }
     | { unsent: HandoverUnsent };
   /**

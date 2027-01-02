@@ -229,6 +229,9 @@ describe("the acting device's own row carries the frame's proof", () => {
       ).finish();
       return { sealed: new Uint8Array(), authorProof, receivedAt: AT };
     });
+    // This device, and its leaf's key as the tree holds it.
+    Object.assign(mlsService, keySource({ tree: [alice] }));
+    vi.mocked(mlsService.getDeviceId).mockReturnValue('dev-a');
     return { alice, mlsService };
   }
 
@@ -262,6 +265,47 @@ describe("the acting device's own row carries the frame's proof", () => {
     expect(verdict.kind).toBe('verified');
   });
 
+  it.each([
+    ['does not decode', () => new Uint8Array([255, 255, 255])],
+    ['does not verify under this key', undefined],
+  ])('is not kept when it %s - the notice is still written', async (_, bytes) => {
+    const { mlsService } = await signedSend();
+    if (bytes) {
+      vi.mocked(mlsService.sendMessage).mockResolvedValue({
+        sealed: new Uint8Array(),
+        authorProof: bytes(),
+        receivedAt: AT,
+      });
+    } else {
+      Object.assign(mlsService, keySource({ tree: [await newTestAuthor(`${ALICE}:dev-a`)] }));
+    }
+    await expectNoProofKept(mlsService);
+  });
+
+  it('is not kept when it names another device than this one', async () => {
+    const { mlsService } = await signedSend();
+    vi.mocked(mlsService.getDeviceId).mockReturnValue('dev-b');
+    await expectNoProofKept(mlsService);
+  });
+
+  /** The row is written, without authorship, and the drop is said at error. */
+  async function expectNoProofKept(mlsService: ReturnType<typeof createMlsServiceStub>) {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const addMessageToChat = vi.fn<NoticeWriter>(async () => {});
+    await sendVisibleNotice(
+      mlsService,
+      GROUP,
+      'memberAdded',
+      { newUsers: ['bob'] },
+      { contactName: GROUP, actor: ALICE, addMessageToChat }
+    );
+    expect(addMessageToChat).toHaveBeenCalledTimes(1);
+    expect(addMessageToChat.mock.calls[0][3]?.authorship).toBeUndefined();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('is not kept'));
+    vi.restoreAllMocks();
+  }
+
   it('is written without one, and says so, when the send answered none', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const addMessageToChat = vi.fn<NoticeWriter>(async () => {});
@@ -275,7 +319,7 @@ describe("the acting device's own row carries the frame's proof", () => {
     );
 
     expect(addMessageToChat.mock.calls[0][3]?.authorship).toBeUndefined();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no author proof'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no usable author proof'));
     warn.mockRestore();
   });
 });

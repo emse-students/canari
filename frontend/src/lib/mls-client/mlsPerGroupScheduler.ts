@@ -1,6 +1,7 @@
 import { isGroupAwaiting } from '$lib/mls-client/messagePipeline/unackedFrames';
 import { yieldToMainThread } from '$lib/utils/scheduling/yieldToMainThread';
 import { startVisibleStopwatch } from '$lib/utils/visibleClock';
+import { checkpointPhasesSoFar } from './checkpointPhases';
 import type { DeliveryChannel } from '$lib/mls-client/incomingDelivery';
 import { takeLeadHold } from '$lib/mls-client/leadHolds';
 
@@ -18,7 +19,13 @@ export function drainCompleteLine(frames: number, elapsedMs: number, spent?: Dra
   // 1.8.3) and nothing said which await was throttled. A drain watched on screen keeps its line.
   if (!spent || spent.hiddenMs <= 0) return line;
   const ms = (n: number) => `${Math.round(n)} ms`;
-  return `${line} (hidden ${ms(spent.hiddenMs)}; waiting for the lock ${ms(spent.lockMs)}, handling frames ${ms(spent.handlerMs)}, yielding ${ms(spent.yieldMs)}, closing ${ms(spent.closeMs)})`;
+  return `${line} (hidden ${ms(spent.hiddenMs)}; waiting for the lock ${ms(spent.lockMs)}, handling frames ${ms(spent.handlerMs)}, yielding ${ms(spent.yieldMs)}, closing ${ms(spent.closeMs)}${checkpointClause(spent)})`;
+}
+
+/** The checkpoints written while the drain ran (mostly inside its close), split by await. */
+function checkpointClause({ sealMs, storeMs }: DrainSpent): string {
+  if (sealMs + storeMs <= 0) return '';
+  return `; checkpoints meanwhile: export and seal ${Math.round(sealMs)} ms, IndexedDB transaction ${Math.round(storeMs)} ms`;
 }
 
 /** Where a drain's wall time went, per await kind, beside how much of it the page was hidden. */
@@ -32,6 +39,9 @@ export interface DrainSpent {
   yieldMs: number;
   /** In `onDrainEnd`: the store flush and the checkpoint. */
   closeMs: number;
+  /** Checkpoint export and seal, and its IndexedDB transaction, while the drain ran. */
+  sealMs: number;
+  storeMs: number;
 }
 
 /** Sentinel bucket key for messages without a `groupId`. */
@@ -1159,6 +1169,7 @@ export class MlsPerGroupScheduler {
     const drainStartedAt = performance.now();
     const drainWatch = startVisibleStopwatch();
     const spent = { lockMs: 0, handlerMs: 0, yieldMs: 0, closeMs: 0 };
+    const phasesAtStart = checkpointPhasesSoFar();
     const timed = async <T>(kind: keyof typeof spent, run: () => Promise<T>): Promise<T> => {
       const from = performance.now();
       try {
@@ -1215,6 +1226,8 @@ export class MlsPerGroupScheduler {
           // NULL WHEN A COMMIT HOLDS THIS FRAME BACK - picked before that commit was granted, it
           // would otherwise hold the drain for the whole commit, the frames of every other group
           // with it. Put back, still pending, and picked again once the commit's end resumes it.
+          // A FRAME PUT BACK BELOW (a commit holds it) leaves its wait booked here, as waiting for
+          // the lock: that is what it was.
           const release = await timed('lockMs', () =>
             this.guarded(`mlsLock (${where})`, () => this.acquireMlsLockForFrame(picked.key))
           );
@@ -1270,10 +1283,13 @@ export class MlsPerGroupScheduler {
       this.welcomedInDrain.clear();
       this.notifyIdle();
       this.notifyGroupIdle();
+      const phases = checkpointPhasesSoFar();
       console.info(
         drainCompleteLine(framesHandled, performance.now() - drainStartedAt, {
           hiddenMs: drainWatch.hiddenMs(),
           ...spent,
+          sealMs: phases.sealMs - phasesAtStart.sealMs,
+          storeMs: phases.storeMs - phasesAtStart.storeMs,
         })
       );
     }

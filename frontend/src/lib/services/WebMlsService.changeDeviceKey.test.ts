@@ -5,11 +5,6 @@
  * logged "done".
  */
 const saveMlsState = vi.hoisted(() => vi.fn());
-/** What the checkpoint's stopwatch reads as hidden time. */
-const hidden = vi.hoisted(() => ({ ms: 0 }));
-vi.mock('$lib/utils/visibleClock', () => ({
-  startVisibleStopwatch: () => ({ hiddenMs: () => hidden.ms, visibleMs: () => 0 }),
-}));
 
 vi.mock('../workers/mlsKeyPackage.worker?worker', () => ({ default: class {} }));
 vi.mock('$lib/mls-client/mlsWasmLoader', async (importOriginal) => ({
@@ -23,6 +18,7 @@ vi.mock('$lib/utils/hex', async (importOriginal) => ({
 
 import { MlsStateWriteRefusedError } from '$lib/utils/hex';
 import { WebMlsService } from './WebMlsService';
+import { checkpointPhasesSoFar } from '$lib/mls-client/checkpointPhases';
 
 function changeDeviceKeyImpl(key: string): Promise<void> {
   const ctx = { userId: 'u1', saveState: vi.fn().mockResolvedValue(new Uint8Array([7])) };
@@ -113,20 +109,21 @@ describe('WebMlsService.writeCheckpoint', () => {
     }
   );
 
-  it('says which await held a checkpoint that ran partly hidden, and nothing otherwise', async () => {
+  it('books its two awaits apart for the drain line, and logs nothing of its own', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-    saveMlsState.mockResolvedValueOnce('written');
+    const before = checkpointPhasesSoFar();
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    saveMlsState.mockImplementationOnce(async () => {
+      now += 30;
+      return 'written';
+    });
     await writeCheckpoint();
+    const after = checkpointPhasesSoFar();
+    expect(after.storeMs - before.storeMs).toBe(30);
+    expect(after.sealMs - before.sealMs).toBe(0);
     expect(info).not.toHaveBeenCalled();
-    hidden.ms = 900;
-    saveMlsState.mockResolvedValueOnce('written');
-    await writeCheckpoint();
-    hidden.ms = 0;
-    expect(info).toHaveBeenCalledWith(
-      expect.stringMatching(
-        /partly hidden \(900 ms\): export and seal \d+ ms, IndexedDB transaction \d+ ms/
-      )
-    );
+    clock.mockRestore();
     info.mockRestore();
   });
 

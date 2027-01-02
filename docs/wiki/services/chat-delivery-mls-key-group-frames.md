@@ -35,13 +35,15 @@ need no backfill. `reportQueueDepth` sizes a shared record by its payload. The a
 lists `queued_payload` beside `queued_message`.
 
 The switch is read once at boot by `readSharedPayloadWrites`: unset or `false` is OFF, anything else
-stops the boot. The manifest row is the literal `true` on both estates (2027-01-02): the readers have been
-in production since 1.5.0. The compose files fall back to `false`.
+stops the boot. The manifest row is computed by `render-env.sh` (2027-01-02): dev on, production after the
+GAP-4 row passes with the writer on. The compose files fall back to `false`.
 
 ## Rules in force
 
-- The readers shipped before the writer (the join is in every stable since 1.5.0), and the switch is a
-  manifest row a pull request changes (with the expectation in `.github/scripts/tests/deploy-env.test.sh`),
+- The readers shipped before the writer (the join is in every stable since 1.5.0). The writer is on for
+  dev only; production follows after the GAP-4 row passes with the writer on. The switch is
+  `compute_queued_payload_shared_writes`, which a pull request changes (with the expectation in
+  `.github/scripts/tests/deploy-env.test.sh`),
   never an operator: an image older than the join would serve a shared record as an empty frame, the
   device would ACK it and the message would be lost. **So a rollback never targets a release before
   1.5.0.** Turning the switch back off is safe: shared records already written are still read.

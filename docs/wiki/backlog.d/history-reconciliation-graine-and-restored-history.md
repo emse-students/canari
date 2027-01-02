@@ -46,10 +46,9 @@ line but did not make hidden work faster.
 
 **Instrumented 2027-01-02** (survey of 2026-12-31: every yield on the drain path already races a
 `MessageChannel` round trip, so the remaining candidates are the encrypt worker round trip and the IndexedDB
-transactions). A drain that ran partly hidden now says where its time went
-(`[QUEUE] Drain complete: ... (hidden ...; waiting for the lock, handling frames, yielding, closing)`), and a
-checkpoint that ran partly hidden says `export and seal` against `IndexedDB transaction`
-(`[MLS] checkpoint ran partly hidden`).
+transactions). A drain that ran partly hidden now says on its summary line where its time went
+(`[QUEUE] Drain complete: ... (hidden ...; waiting for the lock, handling frames, yielding, closing;
+checkpoints meanwhile: export and seal, IndexedDB transaction)`).
 **Owed:** one capture on a dev account with a Firefox tab left hidden through a drain, then take the await
 those lines name off the hidden path. A notification is the essential (charter principle 2) and must not
 wait for a checkpoint.
@@ -96,8 +95,10 @@ Owed:
   proving every stored external commit's path leaf names its committer (the server now refuses one that does
   not);
 - one rig run of a paged history answer ([channel-encryption §4.4](../protocols/channel-encryption.md#44-joining-and-what-a-share-link-is-worth));
-- one re-measure of the queue's bytes once a release carrying the shared-payload writer (turned on
-  2027-01-02) has run for a while ([key-group frames](../services/chat-delivery-mls-key-group-frames.md)).
+- the shared-payload writer is on for dev only (2027-01-02). Play the GAP-4 rig row there with the writer
+  on; once it passes, a pull request turns `compute_queued_payload_shared_writes` on for production, and
+  the queue's bytes are measured again after that has run for a while
+  ([key-group frames](../services/chat-delivery-mls-key-group-frames.md)).
 
 ### P3 - what the 1.4.1 dev campaign left unexplained or noisy
 

@@ -50,16 +50,41 @@ describe('sendFrameFromThisTab when the lead leaves during the send (review of #
     }),
   });
 
-  it("gives the follower the leader's author proof, so its own row can keep it", async () => {
+  const SEALED = { iv: 'AQ==', cipherText: 'Ag==' };
+  const answered = (authorProof: { iv: string; cipherText: string }) =>
     delegateCommitToLeader.mockResolvedValue({
       status: 'done',
-      value: { receivedAt: 42, authorProof: 'Ag==' },
+      value: { receivedAt: 42, authorProof },
     });
-    await expect(sendFrameFromThisTab(leadLostService(), GROUP, BYTES)).resolves.toEqual({
-      receivedAt: 42,
-      authorProof: new Uint8Array([2]),
-    });
+
+  it("asks for the leader's author proof only when the caller wants it, and opens it", async () => {
+    opened.bytes = new Uint8Array([9]);
+    answered(SEALED);
+    await expect(
+      sendFrameFromThisTab(leadLostService(), GROUP, BYTES, { wantsAuthorProof: true })
+    ).resolves.toEqual({ receivedAt: 42, authorProof: new Uint8Array([9]) });
+    expect(delegateCommitToLeader.mock.calls[0][0]).toMatchObject({ wantsAuthorProof: true });
+    delegateCommitToLeader.mockClear();
+    await sendFrameFromThisTab(leadLostService(), GROUP, BYTES);
+    expect(delegateCommitToLeader.mock.calls[0][0]).not.toHaveProperty('wantsAuthorProof');
   });
+
+  it.each([
+    ['is not base64', { iv: '%%%', cipherText: '%%%' }, new Uint8Array([9])],
+    ['does not open', SEALED, null],
+  ] as const)(
+    'drops, at error, a proof that %s - the frame is still sent',
+    async (_, sealed, bytes) => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      opened.bytes = bytes;
+      answered(sealed);
+      await expect(
+        sendFrameFromThisTab(leadLostService(), GROUP, BYTES, { wantsAuthorProof: true })
+      ).resolves.toEqual({ receivedAt: 42 });
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('author proof'));
+      error.mockRestore();
+    }
+  );
 
   it('hands the gesture to the leader tab, which sends it and answers its time', async () => {
     delegateCommitToLeader.mockResolvedValue({ status: 'done', value: { receivedAt: 42 } });
@@ -143,8 +168,18 @@ describe("the leader half when the lead leaves it while it runs a follower's fra
     };
     await expect(frameHandoverExecutors(() => svc)['emit-frame'](OP)).resolves.toEqual({
       receivedAt: 77,
-      authorProof: 'Ag==',
     });
+  });
+
+  it('answers the proof sealed, and only to a request that asks for it', async () => {
+    opened.bytes = BYTES;
+    const svc = { sendMessage: vi.fn(async () => ({ receivedAt: 5, ...FRAME_BYTES })) };
+    const run = frameHandoverExecutors(() => svc)['emit-frame'];
+    await expect(run({ ...OP, wantsAuthorProof: true })).resolves.toEqual({
+      receivedAt: 5,
+      authorProof: { iv: 'AQ==', cipherText: 'Ag==' },
+    });
+    expect(await run(OP)).not.toHaveProperty('authorProof');
   });
 
   it('still throws every other failure - a defect stays one', async () => {

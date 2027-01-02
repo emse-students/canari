@@ -119,10 +119,49 @@ export async function openHandedOver(sealed: HandedOverBytes): Promise<Uint8Arra
 }
 
 /**
+ * Opens the proof a leader answered. NEVER THROWS: the frame is already sent, and a throw here would
+ * read as a failed send. A proof that does not open is dropped, said at error.
+ */
+async function openAnsweredProof(
+  groupId: string,
+  sealed: HandedOverBytes
+): Promise<Uint8Array | undefined> {
+  try {
+    const opened = await openHandedOver(sealed);
+    if (opened) return opened;
+    console.error(
+      `[SEND] ${groupId.slice(0, 8)}... the leader's author proof does not open under this device key - dropped, the frame is sent`
+    );
+  } catch (e) {
+    console.error(
+      `[SEND] ${groupId.slice(0, 8)}... the leader's author proof is unreadable - dropped, the frame is sent: ${String(e).slice(0, 120)}`
+    );
+  }
+  return undefined;
+}
+
+/** Seals the proof of a frame just posted; never throws, for the reason {@link openAnsweredProof} gives. */
+async function sealAnsweredProof(
+  groupId: string,
+  proof: Uint8Array
+): Promise<HandedOverBytes | undefined> {
+  try {
+    return await sealForHandover(proof);
+  } catch (e) {
+    console.error(
+      `[SEND] ${groupId.slice(0, 8)}... the frame is sent but its author proof could not be sealed for the follower - answered without: ${String(e).slice(0, 120)}`
+    );
+    return undefined;
+  }
+}
+
+/**
  * Sends one application frame from whichever tab the gesture is made in, and resolves with the
  * server's acceptance time and the author proof mls-core signed the frame with - the proof a sender
- * keeps beside its own row, since MLS never hands it the frame back. `authorProof` is absent when a
- * leader tab of an older build answered a follower without it. See the module comment.
+ * keeps beside its own row, since MLS never hands it the frame back. The proof is answered only to a
+ * caller that says `wantsAuthorProof`; a follower gets it from the leader sealed under the device key
+ * (the handover record rests in IndexedDB). It is absent when a leader tab of an older build answered
+ * without it, or it does not open. The caller VERIFIES it before recording it. See the module comment.
  *
  * A SEND BEGUN WHILE THIS TAB LED AND REFUSED BECAUSE THE LEAD LEFT DURING IT (`sendMessage`'s
  * `FollowerTabSendError('lead-lost')`: nothing was posted) is handed to the leader like any
@@ -137,7 +176,11 @@ export async function sendFrameFromThisTab(
   mlsService: Pick<IMlsService, 'sendMessage'>,
   groupId: string,
   bytes: Uint8Array,
-  options: { messageId?: string; delivery?: HandedFrameDelivery } = {}
+  options: {
+    messageId?: string;
+    delivery?: HandedFrameDelivery;
+    wantsAuthorProof?: boolean;
+  } = {}
 ): Promise<{ receivedAt: number | null; authorProof?: Uint8Array }> {
   const delivery = options.delivery ?? 'visible';
   if (mlsGestureHost().runsHere()) {
@@ -148,7 +191,10 @@ export async function sendFrameFromThisTab(
         options.messageId,
         DELIVERY[delivery]
       );
-      return { receivedAt: sent.receivedAt, authorProof: sent.authorProof };
+      return {
+        receivedAt: sent.receivedAt,
+        ...(options.wantsAuthorProof ? { authorProof: sent.authorProof } : {}),
+      };
     } catch (e) {
       if (!(e instanceof FollowerTabSendError) || e.refusal !== 'lead-lost') throw e;
       console.warn(
@@ -165,6 +211,7 @@ export async function sendFrameFromThisTab(
     frame: await sealForHandover(bytes),
     ...(options.messageId ? { messageId: options.messageId } : {}),
     delivery,
+    ...(options.wantsAuthorProof ? { wantsAuthorProof: true } : {}),
   });
   if (answer.status === 'refused') {
     console.warn(
@@ -185,10 +232,9 @@ export async function sendFrameFromThisTab(
     throw new FrameNotHandedError(groupId, answer.value.unsent);
   }
   const { receivedAt, authorProof } = answer.value;
-  console.debug(
-    `[SEND] ${groupId.slice(0, 8)}... frame sent by the leader tab for this one${authorProof ? '' : ' (no author proof answered)'}`
-  );
-  return { receivedAt, ...(authorProof ? { authorProof: fromBase64(authorProof) } : {}) };
+  console.debug(`[SEND] ${groupId.slice(0, 8)}... frame sent by the leader tab for this one`);
+  const proof = authorProof ? await openAnsweredProof(groupId, authorProof) : undefined;
+  return { receivedAt, ...(proof ? { authorProof: proof } : {}) };
 }
 
 /** The leader half: sends a frame a follower handed over, on this tab's own state. */
@@ -226,10 +272,11 @@ export function frameHandoverExecutors(
         return { unsent: 'lead-lost' };
       }
       console.debug(`[SEND] ${op.groupId.slice(0, 8)}... frame sent for a follower tab`);
-      return {
-        receivedAt: sent.receivedAt,
-        ...(sent.authorProof ? { authorProof: toBase64(sent.authorProof) } : {}),
-      };
+      const proof =
+        op.wantsAuthorProof && sent.authorProof
+          ? await sealAnsweredProof(op.groupId, sent.authorProof)
+          : undefined;
+      return { receivedAt: sent.receivedAt, ...(proof ? { authorProof: proof } : {}) };
     },
   };
 }

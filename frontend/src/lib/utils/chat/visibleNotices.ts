@@ -17,7 +17,12 @@
  * @see docs/wiki/protocols/history-reconciliation.md#the-acting-device-writes-its-own-notice
  */
 import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
-import { recordOwnAuthorship } from '$lib/crypto/messageAuthorship';
+import {
+  checkRecordedAuthorship,
+  recordOwnAuthorship,
+  type RecordedAuthorship,
+} from '$lib/crypto/messageAuthorship';
+import { sameDeviceIdentity } from '$lib/mls-client/leafIdentity';
 import type { IMlsService } from '$lib/mlsService';
 import { encodeAppMessage, mkVisibleSystem } from '$lib/proto/codec';
 import { mkNoticeEnvelope, parseEnvelope, serializeEnvelope, type NoticeSpec } from '$lib/envelope';
@@ -191,6 +196,38 @@ export function receivedNoticeTime(
 export type SentNotice = { receivedAt: number | null; sentAt: number; messageId: string };
 
 /**
+ * The proof to keep beside the acting device's own row, or `undefined`. CHECKED BEFORE IT IS KEPT:
+ * a wrong proof beside a real body makes a restoring device that holds an anchored pin REFUSE a real
+ * notice as forged (charter principle 2), where no proof only marks it. So it must decode, name this
+ * very device and verify under its key. Never throws: the frame is already delivered.
+ */
+async function verifiedOwnProof(
+  mlsService: IMlsService,
+  groupId: string,
+  actor: string,
+  body: Uint8Array,
+  proof: Uint8Array
+): Promise<RecordedAuthorship | undefined> {
+  const drop = (why: string): undefined => {
+    console.error(
+      `[NOTICE] the author proof of this device's own notice in ${groupId.slice(0, 8)}… is not kept: ${why}`
+    );
+    return undefined;
+  };
+  try {
+    const recorded = recordOwnAuthorship(body, proof, groupId);
+    const check = await checkRecordedAuthorship(mlsService, groupId, recorded);
+    if (check.kind !== 'verified') return drop(check.why);
+    if (!sameDeviceIdentity(check.author, `${actor}:${mlsService.getDeviceId()}`)) {
+      return drop('it names another device than this one');
+    }
+    return recorded;
+  } catch (e) {
+    return drop(`it could not be checked: ${String(e).slice(0, 120)}`);
+  }
+}
+
+/**
  * Sends a visible notice frame and, once the delivery service has ACCEPTED it, writes the acting
  * device's own row under the id the frame carries.
  *
@@ -238,6 +275,7 @@ export async function sendVisibleNotice(
   const bytes = encodeAppMessage(frame);
   const sent = await sendFrameFromThisTab(mlsService, groupId, bytes, {
     messageId: frame.messageId,
+    wantsAuthorProof: !noOwnRow,
   });
   if (noOwnRow)
     return { receivedAt: sent.receivedAt, sentAt: frame.sentAt, messageId: frame.messageId };
@@ -261,11 +299,11 @@ export async function sendVisibleNotice(
   // instead of marking the notice unverified. The row id is the signed frame's id, and every event
   // that reaches here is redrawable (`isRedrawableNoticeEvent`).
   const authorship = sent.authorProof
-    ? recordOwnAuthorship(bytes, sent.authorProof, groupId)
+    ? await verifiedOwnProof(mlsService, groupId, own.actor, bytes, sent.authorProof)
     : undefined;
   if (!authorship) {
     console.warn(
-      `[NOTICE] ${event} in ${groupId.slice(0, 8)}… came back with no author proof - this device's own row is written without one, and a device restoring it from this device marks it unverified`
+      `[NOTICE] ${event} in ${groupId.slice(0, 8)}… has no usable author proof - this device's own row is written without one, and a device restoring it from this device marks it unverified`
     );
   }
   try {

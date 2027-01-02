@@ -251,6 +251,13 @@ compute_mail_relay_enabled() {
   printf 'true'
 }
 
+# The key-group shared-payload WRITER (chat-delivery, migration 034): dev on, production after the
+# GAP-4 row passes with the writer on (docs/wiki/services/chat-delivery-mls-key-group-frames.md).
+# Turning production on is a change to this function, in a commit.
+compute_queued_payload_shared_writes() {
+  if [ "$ENVIRONMENT" = "dev" ]; then printf 'true'; else printf 'false'; fi
+}
+
 # ── Minimum lengths ───────────────────────────────────────────────────────────
 # A value can be PRESENT and still unusable: social-service refuses to sign anything with an
 # AGENDA_SIGNING_KEY shorter than 32 characters and answers 503 at runtime, which the deploy's
@@ -351,6 +358,7 @@ while IFS=$'\t' read -r key prod dev source note; do
     GARAGE_ADMIN_HOST_PORT) value="$(compute_garage_admin_host_port)" ;;
     LYDIA_RECONCILE_ENABLED) value="$(compute_lydia_reconcile_enabled)" ;;
     MAIL_RELAY_ENABLED) value="$(compute_mail_relay_enabled)" ;;
+    QUEUED_PAYLOAD_SHARED_WRITES) value="$(compute_queued_payload_shared_writes)" ;;
     *)
       printf 'render-env: %s is marked computed and nothing computes it\n' "$key" >&2
       exit 2
