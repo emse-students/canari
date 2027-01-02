@@ -17,8 +17,9 @@ school's server still demands that mailbox's password. Basis 6.1.b; a non-member
 
 **On the server.**
 
-- Nothing of the mail's content: chat-gateway relays the device's TLS byte stream to the school's mail
-  server without being able to read it, and logs per connection end a shortened account id (8
+- No mail content. Installed apps dial the school directly.
+  On the web, chat-gateway relays the TLS stream to the
+  school's server unread, and logs per connection end a shortened account id (8
   characters), the duration, the byte counts each way and the TLS record counts - no address, no content
   (`apps/chat-gateway/src/mail_relay.rs`). Who may open it is the class kept under C1.
 - For an iPhone's new-mail notices: ONE boolean on that device's push registration,

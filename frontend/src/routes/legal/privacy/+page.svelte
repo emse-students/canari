@@ -62,7 +62,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="01/01/2027"
+  updated="02/01/2027"
   {sections}
 >
   <!-- 1 -->
@@ -127,9 +127,10 @@
         <dt>Messagerie de l'École</dt>
         <dd>
           Quand l'onglet Mail est ouvert, Canari affiche votre boîte mail de l'École sans en rien
-          garder : votre appareil ouvre lui-même une connexion chiffrée avec le serveur mail de
-          l'École, et le serveur de Canari ne fait que relayer ces octets chiffrés, sans pouvoir les
-          lire (principe 1 de « Nos principes », vos messages sont à vous). Il n'en connaît que
+          garder (principe 1 de « Nos principes », vos messages sont à vous). Dans l'application
+          installée, votre appareil ouvre lui-même une connexion chiffrée avec le serveur mail de
+          l'École, sans passer par le serveur de Canari, qui n'en voit rien. Sur le site web, le
+          serveur de Canari relaie ces octets chiffrés sans pouvoir les lire, et n'en connaît que
           l'heure, la durée et le volume de chaque connexion, rattachés à votre compte. Vos mails
           restent dans la mémoire de l'application le temps de les lire et ne sont jamais copiés
           ailleurs. Seul le mail que vous êtes en train d'écrire est gardé sur votre appareil,
@@ -209,7 +210,16 @@
           conversation la reçoivent. Un pseudo donné à un membre dans une conversation voyage
           chiffré comme un message et n'est jamais lu par le serveur : il est gardé sur les
           appareils des membres, avec qui l'a défini et quand, effacé de l'appareil à la
-          déconnexion, et il n'apparaît jamais dans une notification.
+          déconnexion, et il n'apparaît jamais dans une notification. La photo d'un groupe mise par
+          une application à jour (à partir de la version 1.12.6) est chiffrée sur votre appareil
+          comme une pièce jointe : le serveur ne garde qu'un fichier qu'il ne peut pas ouvrir, avec
+          son identifiant et l'heure du changement, et sa clé ne voyage que dans les messages
+          chiffrés du groupe. Elle part avec le compte du membre qui l'a mise, et le groupe reprend
+          alors ses initiales ; remplacée ou retirée, elle suit la durée de conservation des pièces
+          jointes. Une photo de groupe mise par une application plus ancienne reste lisible par le
+          serveur tant qu'elle n'est pas remplacée. Pour votre code PIN, le serveur garde une valeur
+          de vérification calculée par votre appareil, jamais le code lui-même, pour reconnaître le
+          bon PIN sur un nouvel appareil.
         </dd>
       </div>
       <div>
@@ -219,8 +229,10 @@
           et les libellés des rôles sont aussi chiffrés : le serveur n'en conserve qu'une copie
           qu'il ne peut pas lire, en plus de la copie en clair que les versions plus anciennes de
           l'application lisent encore, supprimée à terme. Les membres d'une communauté et les
-          accusés de lecture affichés dans un salon restent connus du serveur. Quand un message de
-          salon est supprimé, le serveur garde son auteur et son identifiant aléatoire pendant
+          accusés de lecture affichés dans un salon restent connus du serveur, qui peut aussi lire
+          la photo d'une communauté. Votre application lui indique qui un message de salon
+          mentionne. Quand un message de salon est supprimé, le serveur garde son auteur et son
+          identifiant aléatoire pendant
           {durationLabel(retention.days.channelTombstoneDays)}, pour ne pas le republier si
           l'application renvoie un envoi interrompu. Le pseudo qu'un modérateur donne à un membre
           dans une communauté est connu du serveur, avec qui l'a défini et quand ; il peut être
@@ -1110,11 +1122,7 @@
           <!-- Every push is a wake since 2026-12-24 (content-free push, section 12): the policy
                says so as a fixed sentence, no longer read from the estate (`push.mode`). -->
           {m.legal_privacy_push_wake_google()}
-          {m.legal_privacy_push_wake_apple()} Quand une personne que vous suivez, ou une association
-          dont le public vous comprend, lance un direct, la notification contient en clair son nom,
-          des identifiants techniques (le direct, l'association, l'image affichée) et le titre du
-          direct s'il en a un, sans autre texte ; un avis de coupure, de suspension ou de retrait du
-          droit de diffuser est une phrase fixe, sans nom.
+          {m.legal_privacy_push_wake_apple()}
         </p>
       </li>
       <li>
