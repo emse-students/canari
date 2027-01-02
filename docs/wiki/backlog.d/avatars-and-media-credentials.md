@@ -21,6 +21,8 @@ Phase 1 shipped (`v1.6.3`, [sessions](../sessions.md#the-avatar-token)). The ref
 
 Ship only when, for 7 CONSECUTIVE UTC days, fewer than 1 % of avatar requests arrive unsigned (`access=unsigned via=nginx` over all `[AVATAR]` requests); a day at or above 1 % restarts the count.
 
+**Read 2027-01-02 (the lead, `avatar-unsigned-streak.sql` on production): the gate is OPEN** - 8 consecutive days under 1 % (highest 0.838 % on 2026-12-27, 0 on 2027-01-01 and 01-02). What remains is a release that reads `AVATAR_REFUSE_UNSIGNED` (the 1.12.6 stable), then the flip.
+
 **How it is read (2026-12-23).** The container log resets at every deploy, so seven days could not be read from it. Each core-service process now adds its per-UTC-day count by class (access, and via/origin for the unsigned ones) to `avatar_access_daily` (migration 052) every minute and at shutdown, and `tools/read-only-sql/avatar-unsigned-streak.sql` prints the last 14 days, the ratio, the streak of completed days under 1 % (gate open at 7) and flags a `via=direct` day. A day with no row is NO DATA and breaks the streak; a crash loses at most one minute of one replica ([sessions](../sessions.md#the-avatar-token)). The table is empty before the deploy of 052: the streak starts there.
 
 - Readings: 2026-11-13, about 0.19 % over 24 h (log). 2026-12-23, partial, from the log after the latest restart: 0 unsigned of 716 `[AVATAR]` lines over 4 h. Read it against store adoption of the floor (`bun tools/play-vitals/vitals.mjs`, App Store Connect) to say who the residue is.
@@ -49,7 +51,7 @@ The two keys are stored as GitHub secrets (2026-12-25, with the `DEV_` avatar ke
 
 **Left, in this order (never reorder: removing the fallback before step 2 repeats the outage):**
 
-1. READ the boot logs of core-service and chat-delivery: no `using the shared legacy MIGALLERY_API_KEY` line may appear in either (dev: core-service only, it has no preview key). Then check one avatar and one album card answer.
+1. Done 2027-01-02 (the lead, read-only): no `using the shared legacy MIGALLERY_API_KEY` line in the boot logs of production core-service and chat-delivery, nor of dev core-service; production core-service served 2376 `[AVATAR]` requests in the previous 24 h, dev answered avatars with 200.
 2. Prove the split: revoke ONE key in MiGallery `/admin/api-keys` (the preview key first), check the other purpose still answers, then restore it.
 3. ONE pull request removes the fallbacks in `avatar.service.ts` and `url-guard.ts` (a service without its own key says so at boot and serves none, as it already does when both are unset), the `MIGALLERY_API_KEY` lines of the compose files, `.env.example`, `env-manifest.tsv`, the two workflows, `env-from-prod.sh` and the `compose-wiring.test.sh` list, turns the legacy-compatibility section into history, and adds a boot spec per service.
 4. Only then delete the old `MIGALLERY_API_KEY` in MiGallery and the GitHub secrets `MIGALLERY_API_KEY` and `DEV_MIGALLERY_API_KEY`. Delete this part of the entry.
