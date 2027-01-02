@@ -11904,6 +11904,9 @@ export abstract class BaseMlsService implements IMlsService {
 
           if (validation.accepted) {
             await this.runUnderMlsLock(() => this.mergePendingCommit(joined.groupId));
+            // This device is in the tree now: a title drawn from it before the join is read again.
+            // This merge does not go through `mergeAccepted`, so it owes the note itself.
+            this.environment.groupTreeChanged(joined.groupId, 'an external join');
             // The external commit's path IS this device's new leaf, so the group's periodic refresh is
             // dated from here - not from a ledger entry of an earlier incarnation (`leafRefresh.ts`).
             await this.noteOwnLeafReplaced(joined.groupId, gi.baseEpoch + 1);

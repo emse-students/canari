@@ -82,6 +82,8 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
       }
     ).exportBaseForPublication,
     mergePendingCommit: vi.fn().mockResolvedValue(undefined),
+    // The page's ears: an accepted join tells it the tree moved.
+    environment: { groupTreeChanged: vi.fn() },
     // The key the merged commit gives this device's leaf, which the ledger names it by.
     ownLeafKey: vi.fn(async () => 'k-leaf'),
     noteOwnLeafReplaced: (BaseMlsService.prototype as unknown as Record<string, unknown>)
@@ -354,6 +356,11 @@ describe('BaseMlsService.externalJoin', () => {
     );
     expect(ctx.mergePendingCommit).toHaveBeenCalledWith('g');
     expect(ctx.forgetGroup).not.toHaveBeenCalled();
+    // The tree moved: an unnamed group's title drawn before the join is read again.
+    expect(ctx.environment.groupTreeChanged).toHaveBeenCalledExactlyOnceWith(
+      'g',
+      'an external join'
+    );
   });
 
   // ── The half the server already made durable for everybody else ─────────────
@@ -489,6 +496,7 @@ describe('BaseMlsService.externalJoin', () => {
     // group this device is not in, and the next load would trust it.
     expect(persistMlsStructuralCheckpoint).not.toHaveBeenCalled();
     expect(ctx.forgetGroup).toHaveBeenCalledWith('g', 0);
+    expect(ctx.environment.groupTreeChanged).not.toHaveBeenCalled();
   });
 
   /**
