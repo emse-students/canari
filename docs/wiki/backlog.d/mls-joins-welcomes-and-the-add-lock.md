@@ -2,11 +2,11 @@
 
 target: 1.12.6
 
-### P3 - A foreground Add stores its Welcome in the same transaction as its commit: what is left
+### P3 - A bulk Add of several devices still sends its Welcome in a second request
 
-**Built (2026-12-27):** the server accepts a foreground Add or replace's Welcome and tree inside `POST mls/commit`, and the client has the inline send built but OFF until the next stable ([switch-on entry](mls-inline-welcome-client-switch-on.md)) ([the foreground Add](../services/chat-delivery-mls-background-welcome.md#the-foreground-add-rides-the-same-door-1126); the tree is read from the staged base, pinned equal to the merged tree in `mls-core/tests/staged_base_carries_the_welcome_tree.rs`; no engine change, no migration).
+**Wrong:** the inline Welcome of `POST mls/commit` (built, client switch-off: [switch-on entry](mls-inline-welcome-client-switch-on.md)) covers an Add of ONE device. A bulk Add shares ONE Welcome among several, so it still makes the second request, and a lost answer or a kill between the two leaves the Welcome owed.
 
-**Left:** (1) a bulk Add of several devices shares ONE Welcome, so it still sends it in a second request (it needs a Welcome per target, or the server taking one Welcome for several seats); (2) **Check:** a server integration spec against a real database (`CHAT_DELIVERY_IT_DATABASE_URL`, like `add-enrolment.integration.spec.ts`): a stored ask answered right after the commit is refused `admit_redundant`, the seat and the Welcome row existing together; (3) the real-PostgreSQL cases (a not-yet-enrolled person, a duplicate after a revocation) are in `add-enrolment.integration.spec.ts` and run in CI only.
+**Needs a decision on the wire shape** (not built). Recommended: the commit takes one `welcome` with a list of targets (`targets`, each held to `admits`) and one payload, the gate storing one row per target in the advance's transaction; a second client switch, flipped one stable after the server accepts the list. The other option, a Welcome per target, changes the MLS engine.
 
 ### P2 - A cut holder's add lock ends only by its TTL, and a refused waiter sleeps to it (design after the stable, OFF-3, 2026-10-25)
 
@@ -31,39 +31,19 @@ target: 1.12.6
 
 **Owed, in order:** the count of `[FORK]` lines per group on production (more than one member per group at one epoch accuses the base, not the members; key groups included); then either the server checks a republished base against the commit log's confirmed transcript hash for that epoch, or `diverged` reads as `unproven` (nothing staged, nothing escalated) unless the gate minted the base. Unchanged in code on main.
 
-### P2 - before D1 opens: a further device's self-join and a member's Add of it are not exclusive on the server
-
-Precondition of lifting `FURTHER_DEVICE_SELF_JOIN_OPEN` (still `false`, `device-seat.ts`;
-[the gate](../protocols/mls-availability-no-holder.md#the-gate-d1-waits-for-d2-and-d3-on-every-member-client)). Not reachable while the door is shut.
-
-**Wrong:** when a `welcome_request` with `selfJoinIfNobody` is answered `no_peer_online`, the server withdraws the stored ask (`withdrawStoredWelcomeRequest`, `messaging.service.ts`) but leaves the device's `pending` row in `dm_device_group_memberships`, which `GET mls/invitations/pending` keeps serving. A member connecting in that window builds an Add while the device builds its own external commit on the same epoch; the strict epoch gate takes one and the loser rebuilds (`mls-core/tests/further_device_door.rs`). It converges, but a race that heals is a defect.
-
-**Build**, one of: a durable state on the row set when the ask is answered `no_peer_online` with the door open (a third `status` value or a column, so a migration), left out of `getPendingInvitations`, cleared by the accepted external commit or the next plain ask; or the commit gate refuses an Add whose target is in that state.
-
-**Check:** both orders over the real gate: self-join answered first, then a member's pending read (nothing served) and its Add (refused or never built); and a member's Add accepted first, then the device's join (`welcome_owed` served with the base, never built).
-
-### P3 - A commit that has its answer waits for a history bundle applied under its loan (DEV-6, `1.4.1-alpha.6`, 2026-10-26)
-
-**Wrong:** a commit that holds the MLS mutex LENDS it to the drain across its network round trip (`lendMlsLockWhile`, `mlsPerGroupScheduler.ts`). When the borrower is a `history_bundle` system event (store, authorship check, encrypted checkpoint: longer than the commit's round trip), the commit's own merge waits for it (`[MLS_LOCK] the commit of ... has its answer - waiting for the frame applied under its loan`; seen 95 ms and 59 ms on a minted device, and on a kick commit on `1.5.1-alpha.7`). That wait counts against the commit's lock-hold budget (`mayStartCommitRequest`), so on a slow device or a large bundle a commit's outcome could become "unknown". Still unchanged on main (no `history_bundle` rule in the scheduler).
-
-**Build (recommended):** a frame lends nothing while its application persists an encrypted checkpoint: return the loan before a `history_bundle` system event is APPLIED, not bound it by a clock. Test: a bundle under a loan never delays the lender's merge. MLS locking, adversarial review.
-
 ### P3 - A refused Welcome's leaf stays in a private salon's tree, and the next Add reads it as "already holds a leaf" (RM-5, `1.4.1-alpha.6`, 2026-10-26)
 
-**State:** the P2 shape (a grant standing after a refused Welcome, the subject never able to read the salon) was REFUTED on `1.5.0-alpha.2` (2026-10-27): the closing grant seated both devices, a message reached the subject, no duplicate leaf. What remains is the cause: the granter's Add of a device whose Welcome was refused (`not_entitled`) leaves its leaf, and the next ADMIT logs `[GRAINE] ADMIT ... all N device(s) already hold a leaf - no commit` (silent for the granter; the subject's client shows the salon then a 403 on its distribution group).
+**State:** the P2 shape (a grant standing after a refused Welcome) was REFUTED on `1.5.0-alpha.2` (2026-10-27): the closing grant seated both devices, no duplicate leaf. What remains is the cause: the granter's Add of a device whose Welcome was refused (`not_entitled`) leaves its leaf, and the next ADMIT logs `[GRAINE] ADMIT ... all N device(s) already hold a leaf - no commit`. No sweep removes it ([which leaves are swept](../protocols/channel-encryption.md#20-whoever-admits-a-newcomer-welcomes-them---decided-by-the-user-2026-09-27)).
 
-**Build:** (1) write down where the stray sweep runs for a salon's distribution group (`graine/`) beside the seat rule in [channel-encryption](../protocols/channel-encryption.md); (2) proposed: that ADMIT decides from the device's seat (`active`), not the leaf (`commitRace.ts` "already hold a leaf"), so a leaf no seat holds is re-added and the stale one removed in the same commit.
+**Needs MLS design** (not built): ADMIT deciding from the device's seat (`active`) rather than its leaf re-adds a key the tree already holds, which OpenMLS accepts only with the stale leaf's Remove in the same commit - a combined Remove and Add the engine does not offer today.
 
 ### P3 - A 1:1 creation carries no invitation: a kept-then-lost Add leaves the creator alone (reviews of #2426, 2026-10-25)
 
 Not built ([mls-protocol](../protocols/mls-protocol.md#an-invitation-whose-kept-commit-did-not-land-is-re-planned-or-the-member-is-told-2026-10-25)): a 1:1 creation carries no invitation, so a kept-then-lost Add is cleared silently (read from the code, not measured). The creator's own devices recover through their own `welcome_request`; the 1:1 contact does NOT (registered only after the merge, `performDirectAdd`), leaving the creator alone in the conversation.
 
-### P3 - Two Welcome paths still end in a conversation row or skip a key-group step (2026-10-25)
+### P3 - A key-group Welcome of a group nothing names gets a conversation row (2026-10-25)
 
-The third path (a Welcome for a group deleted server-side, or refused `CannotDecryptOwnMessage`, announced and given a row) is fixed: the drain announces only a Welcome that installed the group or one for a group this device holds (`BaseMlsService.processQueue`). The two below are not built (the older fix: [channel-encryption](../protocols/channel-encryption.md#a-key-groups-welcome-wrote-a-conversation-row-and-discovery-asked-its-roster---fixed-2026-10-25)):
-
-- **A key-group Welcome whose row is unreadable AND whose group this session does not name.** `handleWelcome` (`setupMessageHandler.ts`) classifies from `getGroupMeta`, then `isDistributionGroup`; with neither (typically a first Welcome before any community load) it takes the CONVERSATION path (placeholder row, `upsertConversation`), a seed carrier in the sidebar until discovery purges it at the next boot. Policy choice: hold the Welcome unacknowledged until the row is readable, or install without a row and classify afterwards. Unmeasured: how often the meta read fails.
-- **A Welcome owed while `ensureDistributionGroupFor` (`utils/graine/distributionGroup.ts`) answered `false`** leaves `askForHistory` / `reconcileRoster` unrun once it installs (`handleDistributionWelcome`). The install, not the ensure, should own those steps.
+**Wrong:** `handleWelcome` (`setupMessageHandler.ts`) classifies from `getGroupMeta`, then `isDistributionGroup`; with neither (an unreadable row and a group this session does not name, typically a first Welcome before any community load) it takes the CONVERSATION path: a placeholder row, a seed carrier in the sidebar until discovery purges it at the next boot. **Needs a policy choice:** hold the Welcome unacknowledged until the row is readable (recommended: nothing is shown that must be purged, and the server redelivers), or install without a row and classify afterwards. Unmeasured: how often the meta read fails.
 
 ### P3 - Two devices of one account joining a community at once: one exhausts its external-join attempts and loses a frame (LIST-RACE-1-W, 2026-10-27)
 
@@ -71,8 +51,6 @@ The third path (a Welcome for a group deleted server-side, or refused `CannotDec
 
 **Build:** first write down in the wiki what serialises two external joins of one account into one key group (read `ensureJoined` in `graine/distributionGroup.ts`, the native `mobile/key_group_join.rs`, the social-service WP-KEYGROUP-JOIN-GATE). Expected fix: the second device does not external-join while a sibling's join of the same group is in flight (it waits for that commit and joins from its base, or the sibling adds it), decided from a fact the server already holds, never a larger retry bound. **Check:** the rig row LIST-RACE-1-W reproduces the pair; no give-up line and no past-epoch application frame. MLS and native: opus, adversarial review, every PR `--draft`.
 
-### P3 - an accepted but unannounced Add: audit the adder paths, then one rig row
+### P3 - an accepted but unannounced Add: one rig row
 
-**Wrong (to verify):** an Add the server ACCEPTED whose answer the adder lost leaves the seat with `admittedAtEpoch` and the joiner's leaf in the tree, the Welcome owed on the adder (`owed_welcome.rs`). If the adder no longer holds the add lock before it settles and no Welcome is queued, the joiner reads `unhonoured-seat` (`readWelcomeOwedFromRow`) and joins by external commit. That is NOT the GRP-4 duplicate-leaf shape (the external commit carries the same signature key and OpenMLS removes the Add's leaf; pinned by `mls-core/tests/external_join.rs` and `recovery.test.ts`).
-
-**Build:** (1) read every adder path (`groupCreation.ts`, `actions.ts`, the Android background answer) for a release of the add lock before settlement; any found is a fix of its own; (2) one rig row: an Add accepted with its answer dropped, the lock expired, the joiner in by its own external commit, then the adder's late Welcome - expected refused as a spent KeyPackage, read as a redelivery, one leaf for the key.
+The adder paths are audited ([the add lock](../protocols/mls-protocol.md): each releases it only once its Add returned or threw). **Left, a reading:** one rig row - an Add accepted with its answer dropped, the lock expired, the joiner in by its own external commit, then the adder's late Welcome - expected refused as a spent KeyPackage, read as a redelivery, one leaf for the key.

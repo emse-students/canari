@@ -375,6 +375,32 @@ maybe('the commit gate refuses an Add whose answer the seat already holds (Postg
     await expect(askAnswered()).resolves.toEqual({ cause: 'welcome_queued' });
   });
 
+  /** The claim the D1 one-door answer writes, as `notifyWelcomeRequest` calls it. */
+  const webClaimsSelfJoin = () =>
+    (
+      service as unknown as {
+        claimSelfJoin: (g: string, u: string, d: string, t: string) => Promise<boolean>;
+      }
+    ).claimSelfJoin(GROUP, WEB.userId, WEB.deviceId, 'it');
+
+  it('D1, self-join answered first: the member Add is refused, nothing advances', async () => {
+    await expect(webClaimsSelfJoin()).resolves.toBe(true);
+
+    await expect(addWeb(LATE, 1)).resolves.toMatchObject({
+      accepted: false,
+      reason: 'admit_redundant',
+      devices: [{ ...WEB, cause: 'self_joining' }],
+    });
+    expect(await epoch()).toBe(1);
+    expect(await welcomesForWeb()).toBe(0);
+  });
+
+  it('D1, a member Add accepted first: the self-join claim is refused, the Add is the door', async () => {
+    await expect(addWeb(PHONE, 1)).resolves.toMatchObject({ accepted: true, newEpoch: 2 });
+
+    await expect(webClaimsSelfJoin()).resolves.toBe(false);
+  });
+
   it('a resubmission of the admitting commit itself is still answered as its acceptance', async () => {
     await expect(addWeb(PHONE, 1)).resolves.toMatchObject({ accepted: true, newEpoch: 2 });
     await welcomeWeb(PHONE);

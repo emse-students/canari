@@ -3623,6 +3623,17 @@ base can be minted - so a newcomer that reads that base also reads a seat, with 
 the admitter holds the lock through its Welcomes, and waits. The same record makes the newcomer a
 recipient of every frame sealed from that epoch on (below).
 
+**A Welcome that lands after the pass found it owed brings its own convergence.** A pass answering
+`welcome_owed` runs neither the roster reconciliation nor the history request, so the install of a
+key group's Welcome runs both (`convergeAfterWelcomeInstall`, not awaited by the inbound handler). A
+group no loaded scope names (a salon of a community not loaded) waits for the load that names it.
+
+**Which leaves are swept, and which are not** (`reconcileDistributionGroupRoster`, run by every
+holder's pass, `graine/rosterReconcile.ts`): a leaf of a USER no longer on the scope's roster, and a
+revoked leaf. A leaf of a user still on the roster whose Welcome was refused is neither: it stays,
+and `admitNewcomer` reads "holds a leaf" and adds nothing (RM-5; what that leaves to do is in the
+[backlog entry](../backlog.d/mls-joins-welcomes-and-the-add-lock.md)).
+
 **That holds only if the seat is read AFTER the base, and until 2026-10-30 it was read before.**
 `ensureDistributionGroupFor` asked the seat question of its `ref` - the roster social-service served
 before the join - and only when that roster already named the device; `externalJoin` then fetched

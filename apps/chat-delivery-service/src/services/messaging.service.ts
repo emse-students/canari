@@ -3970,6 +3970,7 @@ export class MessagingService {
                 kickedAt: null,
                 skippedReason: null,
                 furtherDeviceAskedAt: null,
+                selfJoinClaimedAt: null,
               }
             );
             // ITS ADMISSION, guarded on `pending` like `admittedAtEpoch`: a kicked seat is pending, so
@@ -4008,7 +4009,7 @@ export class MessagingService {
                   groupId,
                   status: 'pending' as const,
                 },
-                { skippedReason: null, furtherDeviceAskedAt: null }
+                { skippedReason: null, furtherDeviceAskedAt: null, selfJoinClaimedAt: null }
               );
               // The Welcome this commit carries admits its target with this advance, declared or not -
               // a pending seat only, as for `admits`.
@@ -7215,6 +7216,7 @@ export class MessagingService {
           admittedAtEpoch: null,
           skippedReason: null,
           furtherDeviceAskedAt: null,
+          selfJoinClaimedAt: null,
         })
         .where('"userId" = :userId AND "deviceId" = :deviceId AND "groupId" = :groupId', {
           userId,
@@ -7661,6 +7663,7 @@ export class MessagingService {
         // The Add that refused its package is answered: the reason means nothing now.
         skippedReason: null,
         furtherDeviceAskedAt: null,
+        selfJoinClaimedAt: null,
       },
       { conflictPaths: ['deviceId', 'groupId'] }
     );
@@ -7799,6 +7802,7 @@ export class MessagingService {
         // A skip reason answers the Add that refused the package; a demoted seat awaits another.
         skippedReason: null,
         furtherDeviceAskedAt: null,
+        selfJoinClaimedAt: null,
         // A KICK ends the admission too: the leaf is out of the tree, so the device is answered no
         // commit time until the Add that answers the kick records a new one (`commitFloorOf`). A
         // demotion with no kick (the cron, a self-report) leaves the leaf - and the floor - alone.
@@ -8474,12 +8478,20 @@ export class MessagingService {
     // connection replays it either. One door per answer. Not for an ask awaiting a member (D4), and
     // ONLY ON A CURRENT BASE: on a stale or absent one the device cannot let itself in, so the member's
     // Add stays its one door and the ask is stored and woken as any other.
-    if (
+    // THE DOOR IS CLAIMED ON THE SEAT, under the lock the commit gate judges an Add under, before
+    // the device is told to let itself in: from then on no member lists the seat and the gate refuses
+    // its Add ({@link DeviceGroupMembership.selfJoinClaimedAt}). A seat an Add has admitted already
+    // keeps that Add as its door. Any ask that takes another door gives the claim back.
+    const oneDoor =
       body.selfJoinIfNobody === true &&
       this.furtherDeviceSelfJoinOpen &&
       !memberOnlyAsk &&
-      (await this.baseIsCurrent(groupId, traceId))
-    ) {
+      (await this.baseIsCurrent(groupId, traceId)) &&
+      (await this.claimSelfJoin(groupId, requesterUserId, requesterDeviceId, traceId));
+    if (!oneDoor && this.furtherDeviceSelfJoinOpen) {
+      await this.releaseSelfJoin(groupId, requesterUserId, requesterDeviceId, traceId);
+    }
+    if (oneDoor) {
       await this.withdrawStoredWelcomeRequest(
         groupId,
         requesterUserId,
@@ -8639,6 +8651,71 @@ export class MessagingService {
         `[WELCOME_REQ][${traceId}] seat of ${who} in group=${groupId} unreadable - the ask is put to a member, and the gate judges the Add: ${String(e)}`
       );
       return null;
+    }
+  }
+
+  /**
+   * Claims the self-join door on the device's `pending` seat ({@link
+   * DeviceGroupMembership.selfJoinClaimedAt}), under the seat lock the commit gate holds while it
+   * judges an Add, so the two are ordered: either the claim lands first and the Add is refused, or the
+   * Add lands first and the claim is refused here.
+   *
+   * @returns `false` when an Add has admitted the seat already - that Add's Welcome is the door.
+   * `true` otherwise, a device with no seat row included (no member's pending list can name it).
+   */
+  private async claimSelfJoin(
+    groupId: string,
+    requesterUserId: string,
+    requesterDeviceId: string,
+    traceId: string
+  ): Promise<boolean> {
+    const userId = canonicalUserId(requesterUserId);
+    return withSeatLock(this.groupRepo.manager, groupId, async (m) => {
+      const repo = m.getRepository(DeviceGroupMembership);
+      const seat = await repo.findOne({
+        where: { userId, deviceId: requesterDeviceId, groupId },
+      });
+      if (seat && !seat.kickedAt && seat.admittedAtEpoch !== null) {
+        this.logger.log(
+          `[WELCOME_REQ][${traceId}] self-join not offered group=${groupId} device=${cutDeviceId(requesterDeviceId)} - an Add admitted the seat already, its Welcome is the door`
+        );
+        return false;
+      }
+      if (seat?.status === 'pending' && !seat.kickedAt) {
+        await repo.update(
+          { userId, deviceId: requesterDeviceId, groupId, status: 'pending' as const },
+          { selfJoinClaimedAt: new Date() }
+        );
+        this.logger.log(
+          `[WELCOME_REQ][${traceId}] self-join claimed group=${groupId} device=${cutDeviceId(requesterDeviceId)}`
+        );
+      }
+      return true;
+    });
+  }
+
+  /** Gives back a self-join claim the device's ask did not renew. Best effort, logged. */
+  private async releaseSelfJoin(
+    groupId: string,
+    requesterUserId: string,
+    requesterDeviceId: string,
+    traceId: string
+  ): Promise<void> {
+    try {
+      await this.deviceGroupRepo.update(
+        {
+          userId: canonicalUserId(requesterUserId),
+          deviceId: requesterDeviceId,
+          groupId,
+          selfJoinClaimedAt: Not(IsNull()),
+        },
+        { selfJoinClaimedAt: null }
+      );
+    } catch (e) {
+      this.logger.warn(
+        `[WELCOME_REQ][${traceId}] could not release the self-join claim group=${groupId} ` +
+          `device=${cutDeviceId(requesterDeviceId)}: ${e instanceof Error ? e.message : String(e)}`
+      );
     }
   }
 

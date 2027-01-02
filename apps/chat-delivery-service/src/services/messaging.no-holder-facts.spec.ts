@@ -140,6 +140,11 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
     keyPackageRepo.find.mockImplementation(async () => liveKeyPackages);
     // The seat and the mailbox the ask route reads as advice (`redundantAdmissions`).
     (groupRepo as unknown as { manager: unknown }).manager = {
+      // The seat lock of a self-join claim: a transaction over the same repositories.
+      query: jest.fn().mockResolvedValue([]),
+      async transaction(fn: (m: unknown) => Promise<unknown>) {
+        return fn(this);
+      },
       getRepository: (entity: unknown) =>
         entity === DeviceGroupMembership
           ? deviceGroupRepo
@@ -406,6 +411,45 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
 
       expect(sets.get(`pending_welcome:${G1}`)?.has('requ:reqd')).toBe(false);
       expect(lists.get('pending_welcome_notify:ua')).toEqual([]);
+    });
+
+    const seat = (over: Record<string, unknown> = {}) => ({
+      userId: 'requ',
+      deviceId: 'reqd',
+      status: 'pending',
+      admittedAtEpoch: null,
+      kickedAt: null,
+      ...over,
+    });
+    const claimed = () =>
+      deviceGroupRepo.update.mock.calls.filter(
+        (c) => (c[1] as Record<string, unknown>).selfJoinClaimedAt instanceof Date
+      );
+
+    it('claims the door on the pending seat before telling the device to join by itself', async () => {
+      deviceGroupRepo.findOne.mockResolvedValue(seat());
+      const res = await service.notifyWelcomeRequest('requ', { ...body, selfJoinIfNobody: true });
+
+      expect(res.selfJoin).toBe(true);
+      expect(claimed()).toHaveLength(1);
+    });
+
+    it('keeps the Add as the one door when an Add admitted the seat already', async () => {
+      deviceGroupRepo.findOne.mockResolvedValue(seat({ admittedAtEpoch: 7 }));
+      await service.notifyWelcomeRequest('requ', { ...body, selfJoinIfNobody: true });
+
+      expect(claimed()).toHaveLength(0);
+      // The ordinary store path ran instead of the one-door withdrawal.
+      expect(sets.get(`pending_welcome:${G1}`)?.has('requ:reqd')).toBe(true);
+    });
+
+    it('gives the claim back on an ask that takes another door', async () => {
+      await service.notifyWelcomeRequest('requ', body);
+
+      expect(deviceGroupRepo.update).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'requ', deviceId: 'reqd', groupId: G1 }),
+        { selfJoinClaimedAt: null }
+      );
     });
 
     it('still stores and wakes an ask without the intent', async () => {

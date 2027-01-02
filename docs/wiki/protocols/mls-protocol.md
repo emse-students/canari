@@ -747,6 +747,13 @@ took the group to 5, W1's return logged `refused - cleared`, healed, and W5 neve
   before would re-plan an invitation whose stage that settlement is about to record again). **Never
   while this device holds an add lock**: the server's lock is not re-entrant, so a re-plan run under
   one would be refused its own and read as "busy" - the drain waits, and the release asks for it.
+- **Every adder releases the add lock only once its Add call has returned or thrown** (read
+  2027-01-02: `processPendingInvitations` and the welcome-request answer in `actions.ts`, the
+  own-device sync and both member Adds in `groupCreation.ts`, `admitNewcomer.ts`; the Android
+  background answer takes no add lock, its Welcome travels in its one request). The one case where
+  that is before settlement is a request nobody answered (the stage is kept and settled later):
+  the joiner may then read `unhonoured-seat` and join by its own external commit, which replaces the
+  leaf the Add wrote for the same key (`mls-core/tests/external_join.rs`, `recovery.test.ts`).
 - **The add lock has a token per acquisition, and a release this device owes is sent before its
   next acquire** (`add-lock.ts` on the server, `addLockMarkers.ts` on the client). The server's lock
   (`SET NX EX`) refuses even its own holder, so a release lost with the connection - or never sent by
@@ -2238,6 +2245,13 @@ any new await in the frame path is to be read against it. The reclaim wait goes 
 hang reporter: `[QUEUE] STUCK in the reclaim of the MLS mutex lent by the commit of <group>` every
 minute it lasts, and nothing is cut.
 
+**A `history_bundle` gives its loan back before it is applied** (DEV-6, 2026-10-26,
+`returnBorrowedMlsLock`, called by the live handler once the frame is decrypted and its row mark
+settled). Its application (store writes, authorship checks, an encrypted checkpoint) outlasted a
+commit's round trip, and the commit then waited in the reclaim and spent its lock-hold budget. It
+changes no MLS state a merge could fork. Only the drain's frame borrows, so the archive replay never
+calls it.
+
 **A slow borrower spends A's lock-hold budget - a behaviour change.** The reclaim waits for the
 borrower, and `COMMIT_LOCK_HOLD_BUDGET_MS` keeps running: a borrowed frame that awaits the network
 inline (the rung-1 replay of a commit, for one) can leave too little budget for A's resubmission, so
@@ -2863,8 +2877,8 @@ whose adder holds no lock and has queued no Welcome leaves a seat with `admitted
 `unhonoured-seat`. The external commit carries the same signature key as the leaf the Add wrote, and
 OpenMLS removes that leaf in the same commit - one leaf for the key, the routine rejoin of an active
 device (`tests/external_join.rs`, `an_admitted_joiner_joining_externally_leaves_exactly_one_leaf_for_its_key`).
-Whether any adder path reaches that state, and what its late Welcome then meets, is a verification
-in [backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p3---an-accepted-but-unannounced-add-audit-the-adder-paths-then-one-rig-row).
+The adder paths are audited (the add lock, above); what its late Welcome then meets is a rig row
+in [backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p3---an-accepted-but-unannounced-add-one-rig-row).
 
 ### An Add enrols its people with the accepted commit (2026-10-25)
 

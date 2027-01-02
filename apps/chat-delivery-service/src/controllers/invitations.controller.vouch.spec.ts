@@ -42,6 +42,7 @@ describe('InvitationsController - who may report a device active', () => {
   };
   const groupMemberRepo = {
     findOne: jest.fn(async ({ where }: { where: Row }) => hit(roster, where)),
+    find: jest.fn(),
   };
   const groupRepo = {
     ...emptyRepo(),
@@ -50,6 +51,7 @@ describe('InvitationsController - who may report a device active', () => {
     ),
   };
   const redis = { srem: jest.fn(), mget: jest.fn() };
+  const controllerRepos = { keyPackage: emptyRepo() };
 
   function emptyRepo() {
     return {
@@ -90,7 +92,7 @@ describe('InvitationsController - who may report a device active', () => {
         { provide: getRepositoryToken(GroupMember), useValue: groupMemberRepo },
         { provide: getRepositoryToken(Group), useValue: groupRepo },
         { provide: getRepositoryToken(GroupInvite), useValue: emptyRepo() },
-        { provide: getRepositoryToken(KeyPackage), useValue: emptyRepo() },
+        { provide: getRepositoryToken(KeyPackage), useValue: controllerRepos.keyPackage },
         { provide: getRepositoryToken(RevokedDevice), useValue: emptyRepo() },
         { provide: getRepositoryToken(QueuedMessage), useValue: emptyRepo() },
         { provide: 'REDIS_CLIENT', useValue: redis },
@@ -170,6 +172,32 @@ describe('InvitationsController - who may report a device active', () => {
       (stranger as ForbiddenException).getResponse()
     );
     expect(messaging.activateDeviceMembership).not.toHaveBeenCalled();
+  });
+
+  it('a seat joining by its own commit (D1) is no invitation a member is served', async () => {
+    const seat = (deviceId: string, over: Record<string, unknown> = {}) => ({
+      userId: TARGET,
+      deviceId,
+      groupId: GROUP,
+      status: 'pending',
+      ...over,
+    });
+    deviceGroupRepo.find.mockImplementation(async ({ where }: { where: Row }) =>
+      where.status === 'active'
+        ? [{ userId: MEMBER, deviceId: 'm1', groupId: GROUP, status: 'active' }]
+        : [seat('web-joining', { selfJoinClaimedAt: new Date() }), seat('web-waiting')]
+    );
+    const packages = controllerRepos.keyPackage;
+    groupMemberRepo.find.mockResolvedValue([]);
+    packages.find.mockResolvedValue([
+      { userId: TARGET, deviceId: 'web-joining' },
+      { userId: TARGET, deviceId: 'web-waiting' },
+    ]);
+    groupRepo.find.mockResolvedValue([{ id: GROUP }]);
+
+    const served = await controller.getPendingInvitations(MEMBER, 'm1', MEMBER);
+
+    expect(served.map((i: { deviceId: string }) => i.deviceId)).toEqual(['web-waiting']);
   });
 
   /**

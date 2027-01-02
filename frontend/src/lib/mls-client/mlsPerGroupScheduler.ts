@@ -137,6 +137,8 @@ interface MlsLockLoan {
   closing: boolean;
   /** Wakes the commit once the borrower in progress at `closing` has released. */
   reclaim: (() => void) | null;
+  /** Releases the borrower in progress before its frame ends ({@link MlsPerGroupScheduler.returnBorrowedMlsLock}). */
+  returnBorrowed: (() => void) | null;
 }
 
 /**
@@ -842,7 +844,13 @@ export class MlsPerGroupScheduler {
       );
       throw new Error(`MLS mutex loan refused for ${label}: ${why}`);
     }
-    const loan: MlsLockLoan = { label, borrowed: false, closing: false, reclaim: null };
+    const loan: MlsLockLoan = {
+      label,
+      borrowed: false,
+      closing: false,
+      reclaim: null,
+      returnBorrowed: null,
+    };
     this.loan = loan;
     this.offerLoan();
     try {
@@ -1021,13 +1029,39 @@ export class MlsPerGroupScheduler {
       `[MLS_LOCK] a frame of ${waiter.frameKey} is applied while the commit of ${loan.label} awaits its answer`
     );
     let released = false;
-    waiter.grant(() => {
+    const release = () => {
       if (released) return;
       released = true;
       loan.borrowed = false;
+      loan.returnBorrowed = null;
       if (loan.closing) loan.reclaim?.();
       else this.offerLoan();
-    });
+    };
+    loan.returnBorrowed = release;
+    waiter.grant(release);
+  }
+
+  /**
+   * Gives back the loan the frame being applied has borrowed, BEFORE its application ends; does
+   * nothing when that frame holds the mutex itself.
+   *
+   * For a frame whose decrypt is done and whose application is long and changes no MLS state the
+   * lender could merge over: a `history_bundle` (store writes, authorship checks, an encrypted
+   * checkpoint) outlasted a commit's round trip and held its merge (DEV-6, 2026-10-26). The commit
+   * then merges as soon as its answer arrives, instead of waiting in the reclaim and spending its
+   * lock-hold budget. The drain stays one frame at a time: it is still awaiting this frame, and its
+   * own release becomes a no-op.
+   *
+   * ONLY THE DRAIN'S FRAME BORROWS, so this must be called from the handler of the frame the drain
+   * is applying - never from a replay, which would give back a loan it does not own.
+   */
+  returnBorrowedMlsLock(why: string): void {
+    const loan = this.loan;
+    if (!loan?.borrowed || !loan.returnBorrowed) return;
+    console.log(
+      `[MLS_LOCK] ${why} - the frame gives back the loan of ${loan.label} before it is applied`
+    );
+    loan.returnBorrowed();
   }
 
   /** Grants the open loan to the first waiter allowed to borrow it, if any. */

@@ -169,6 +169,16 @@ export class DeviceGroupMembership {
   furtherDeviceAskedAt: Date | null;
 
   /**
+   * When the server last answered this seat's device "join by yourself" (the D1 one-door answer), or
+   * `null` when no self-join is pending on the seat. While it is set the seat is in no pending list
+   * and the commit gate refuses an Add of it, so a member's Add and the device's external commit are
+   * never both built. Cleared by every writer that moves the seat past the wait, and by the
+   * device's next ask that takes another door.
+   */
+  @Column({ type: 'timestamptz', nullable: true, default: null })
+  selfJoinClaimedAt: Date | null;
+
+  /**
    * The MLS epoch a queued Welcome admits this device at, while it is still `pending`.
    *
    * **WHY A PENDING DEVICE IS A RECIPIENT AT ALL (user, 2026-09-28).** A device added while its

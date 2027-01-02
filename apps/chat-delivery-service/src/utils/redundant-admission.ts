@@ -16,8 +16,10 @@ import type { DeviceRef } from './self-conversation';
  *   admission's Welcome is still in the device's own mailbox, unacknowledged. The device takes it
  *   from there; a second Add would replace the leaf the first one wrote, and hand it a Welcome
  *   that supersedes the one it is about to process.
+ * - `self_joining`: the server told the device to let itself in (`selfJoinClaimedAt`), and it is
+ *   building its own external commit. A member's Add would be the second door of the same epoch.
  */
-export type RedundancyCause = 'active' | 'welcome_queued';
+export type RedundancyCause = 'active' | 'welcome_queued' | 'self_joining';
 
 /** One device a commit would admit whose seat already holds its answer ({@link RedundancyCause}). */
 export interface RedundantAdmission extends DeviceRef {
@@ -58,7 +60,14 @@ export async function redundantAdmissions(
   if (devices.length === 0) return [];
   const seats = await m.getRepository(DeviceGroupMembership).find({
     where: devices.map((d) => ({ userId: d.userId, deviceId: d.deviceId, groupId })),
-    select: { userId: true, deviceId: true, status: true, kickedAt: true, admittedAtEpoch: true },
+    select: {
+      userId: true,
+      deviceId: true,
+      status: true,
+      kickedAt: true,
+      admittedAtEpoch: true,
+      selfJoinClaimedAt: true,
+    },
   });
   const key = (d: DeviceRef) => `${d.userId}:${d.deviceId}`;
   const redundant = new Map<string, RedundantAdmission>();
@@ -68,6 +77,8 @@ export async function redundantAdmissions(
       redundant.set(key(s), { userId: s.userId, deviceId: s.deviceId, cause: 'active' });
     } else if (!s.kickedAt && s.admittedAtEpoch !== null && s.admittedAtEpoch !== undefined) {
       admittedPending.push(s);
+    } else if (!s.kickedAt && s.selfJoinClaimedAt) {
+      redundant.set(key(s), { userId: s.userId, deviceId: s.deviceId, cause: 'self_joining' });
     }
   }
   if (admittedPending.length > 0) {
