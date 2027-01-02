@@ -648,3 +648,10 @@ export const MESSAGE_CONVERSATION_INDEX_STATEMENT =
  */
 export const MESSAGE_ID_INDEX_STATEMENT =
   'CREATE INDEX IF NOT EXISTS idx_messages_id ON messages(id)';
+
+/** The column holding an owed leave's notice id (`PendingGroupExit.noticeId`), when absent. */
+export function pendingGroupExitNoticeStatement(columns: readonly string[]): string | null {
+  return columns.includes('notice_id')
+    ? null
+    : 'ALTER TABLE pending_group_exits ADD COLUMN notice_id TEXT';
+}

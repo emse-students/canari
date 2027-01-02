@@ -104,6 +104,7 @@ import {
   conversationNameAtStatement,
   conversationNameRankStatements,
   conversationKindStatement,
+  pendingGroupExitNoticeStatement,
   conversationServerLastMessageAtStatement,
   conversationHasRealMessageStatement,
   conversationAdmittedAtStatement,
@@ -831,6 +832,13 @@ export class SqliteStorage implements IStorage {
     for (const add of conversationNameRankStatements(rankColumns.map((c) => String(c.name)))) {
       console.info(`[SQLite] conversations rank column added: ${add.split(' ').slice(-2)[0]}`);
       await this.db.execute(add);
+    }
+    // EVERY OPEN too: an owed leave keeps the id of its notice (`PendingGroupExit.noticeId`).
+    const exitColumns: any[] = await this.db.select('PRAGMA table_info(pending_group_exits)');
+    const addExitNotice = pendingGroupExitNoticeStatement(exitColumns.map((c) => String(c.name)));
+    if (addExitNotice) {
+      console.info('[SQLite] pending_group_exits notice_id column added');
+      await this.db.execute(addExitNotice);
     }
     // EVERY OPEN too, for the same reason: "Mes notes" says what it is on its row (`kind`).
     const addKind = conversationKindStatement(rankColumns.map((c) => String(c.name)));
@@ -2443,8 +2451,8 @@ export class SqliteStorage implements IStorage {
   /** Record that this device owes the server an exit for `entry.groupId`. */
   async savePendingGroupExit(entry: PendingGroupExit): Promise<void> {
     await this.db.execute(
-      'INSERT OR REPLACE INTO pending_group_exits (group_id, kind, requested_at) VALUES ($1, $2, $3)',
-      [entry.groupId, entry.kind, entry.requestedAt]
+      'INSERT OR REPLACE INTO pending_group_exits (group_id, kind, requested_at, notice_id) VALUES ($1, $2, $3, $4)',
+      [entry.groupId, entry.kind, entry.requestedAt, entry.noticeId ?? null]
     );
   }
 
@@ -2463,6 +2471,7 @@ export class SqliteStorage implements IStorage {
         groupId: String(r.group_id),
         kind: r.kind as PendingGroupExit['kind'],
         requestedAt: Number(r.requested_at) || 0,
+        ...(r.notice_id ? { noticeId: String(r.notice_id) } : {}),
       }));
   }
 

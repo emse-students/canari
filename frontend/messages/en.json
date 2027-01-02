@@ -3963,6 +3963,7 @@
   "legal_privacy_signin_source": "When you sign in, MiConnect also tells Canari whether that sign-in came through the Alumni account or the School's CAS (a plain yes or no, never your Alumni identity). Canari's server does not keep it (it only writes it to its technical logs): it stays on your device until your session ends, so that ending a session on a computer you are passing through signs you out of the right source.",
   "legal_privacy_retention_defaults_notice": "The server could not be reached: the adjustable durations below are the default values and may differ from those in force. They update as soon as the app reaches the server.",
   "legal_privacy_retention_cached_notice": "The server could not be reached: values of {date}.",
+  "legal_privacy_group_departure": "When you leave a conversation and the announcement of your departure could not be sent (with no network, for instance), the server records your departure (the conversation, your identifier and the time) so that the other members see that you left. This record is deleted with the conversation or with your account.",
   "legal_footer_credits": "Canari - Mines Saint-Etienne · Association Rootz",
   "legal_cgu_link": "Terms of service",
   "legal_privacy_link": "Privacy policy",

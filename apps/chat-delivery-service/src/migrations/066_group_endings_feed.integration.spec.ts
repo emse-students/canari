@@ -31,6 +31,7 @@ import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
 import { SentFrameReceipt } from '../entities/sent-frame-receipt.entity';
 import { UninvitedEntry } from '../entities/uninvited-entry.entity';
 import { GroupLastMessage } from '../entities/group-last-message.entity';
+import { GroupDeparture } from '../entities/group-departure.entity';
 import { KeyPackage } from '../entities/key-package.entity';
 import { endGroupMembership } from '../utils/group-membership';
 import { tombstoneGroupsIf } from '../utils/group-purge';
@@ -111,6 +112,7 @@ maybe('migration 066 (the endings feed) against PostgreSQL', () => {
         SentFrameReceipt,
         UninvitedEntry,
         GroupLastMessage,
+        GroupDeparture,
         KeyPackage,
       ],
       synchronize: false,

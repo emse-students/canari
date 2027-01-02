@@ -78,7 +78,7 @@ describe('the privacy policy and "Ce que voit le serveur"', () => {
       '#stockage a[href="/legal/ce-que-voit-le-serveur"]'
     );
     expect(link).not.toBeNull();
-    expect(target.textContent).toContain('01/01/2027');
+    expect(target.textContent).toContain('02/01/2027');
   });
 
   it("states a community's own moderation journal: current moderators only, 90 days", () => {

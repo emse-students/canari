@@ -83,6 +83,7 @@ skip apps/chat-delivery-service/src/migrations/250_drop_dm_group_members_role.sq
 replay apps/chat-delivery-service/src/migrations/251_device_group_membership_further_device_asked_at.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/chat-delivery-service/src/migrations/276_pin_verifier_scheme.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS
 replay apps/chat-delivery-service/src/migrations/277_device_group_membership_self_join_claimed_at.sql SET timeout, ADD COLUMN IF NOT EXISTS
+replay apps/chat-delivery-service/src/migrations/279_dm_group_departures.sql CREATE TABLE
 replay apps/core-service/src/migrations/001_user_notes.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/002_user_notes_encrypted.sql ADD COLUMN IF NOT EXISTS
 skip apps/core-service/src/migrations/003_auth_sessions.sql a function body names DELETE, not schema-only

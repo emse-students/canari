@@ -68,6 +68,8 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'UserDismissedGroup.userId': { action: 'delete' },
   // The endings feed (migration 066): who lost which conversation, and each device's cursor.
   'GroupEnding.userId': { action: 'delete' },
+  // Who left which conversation by themselves (migration 279).
+  'GroupDeparture.userId': { action: 'delete' },
   'EndedFeedCursor.userId': { action: 'delete' },
   // The uninvited-entry count (migration 053): pseudonymous, re-identifiable by the device id.
   'UninvitedEntry.entrantUserDevice': {

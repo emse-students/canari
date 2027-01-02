@@ -46,6 +46,7 @@ import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
 import { SentFrameReceipt } from '../entities/sent-frame-receipt.entity';
 import { UninvitedEntry } from '../entities/uninvited-entry.entity';
 import { GroupLastMessage } from '../entities/group-last-message.entity';
+import { GroupDeparture } from '../entities/group-departure.entity';
 import { GroupsController } from '../controllers/groups.controller';
 import type { MessagingService } from '../services/messaging.service';
 import { writePendingSeats } from '../utils/group-membership';
@@ -453,6 +454,7 @@ maybe('"Mes notes" gates against PostgreSQL', () => {
         SentFrameReceipt,
         UninvitedEntry,
         GroupLastMessage,
+        GroupDeparture,
       ],
       synchronize: false,
       uuidExtension: 'pgcrypto',

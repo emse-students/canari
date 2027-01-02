@@ -17,6 +17,7 @@ import { MlsGroupInfo } from './entities/mls-group-info.entity';
 import { GroupInvite } from './entities/group-invite.entity';
 import { GroupMembershipInterval } from './entities/group-membership-interval.entity';
 import { SeatEviction } from './entities/seat-eviction.entity';
+import { GroupDeparture } from './entities/group-departure.entity';
 import { JoinAskPush } from './entities/join-ask-push.entity';
 import { RevokedDeviceGroup } from './entities/revoked-device-group.entity';
 import { SentFrameReceipt } from './entities/sent-frame-receipt.entity';
@@ -68,6 +69,7 @@ const SWEPT = [
   SentFrameReceipt,
   UninvitedEntry,
   GroupLastMessage,
+  GroupDeparture,
   UserDismissedGroup,
 ];
 
@@ -92,6 +94,7 @@ const FAKE_TABLE = new Map<unknown, string>([
   [SentFrameReceipt, 'table_of_sent_frame_receipt'],
   [UninvitedEntry, 'table_of_uninvited_entry'],
   [GroupLastMessage, 'table_of_last_message'],
+  [GroupDeparture, 'table_of_group_departure'],
   [UserDismissedGroup, 'table_of_dismissal'],
 ]);
 

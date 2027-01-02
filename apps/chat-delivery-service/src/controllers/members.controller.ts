@@ -29,7 +29,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, MoreThanOrEqual, DataSource, In } from 'typeorm';
 import * as crypto from 'crypto';
 import Redis from 'ioredis';
-import { GroupMember } from '../entities/group-member.entity';
+import { GroupMember, isGroupUuid } from '../entities/group-member.entity';
 import { UserDismissedGroup } from '../entities/user-dismissed-group.entity';
 import { GroupLastMessage } from '../entities/group-last-message.entity';
 import { Group } from '../entities/group.entity';
@@ -83,6 +83,8 @@ import { RepeatCounter, cutUserId } from '../utils/log-repeat';
 import { announceJoinAskSettled } from '../utils/join-ask-announce';
 import { GroupMembershipInterval } from '../entities/group-membership-interval.entity';
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
+import { readDeparturesFor, type ServedDeparture } from '../utils/group-departures';
+import { readLeftNoticeId } from '../utils/left-notice';
 import { RouteParams } from '../common/route-params';
 import { servedConversationName } from '../utils/sealed-group-name';
 import { servedGroupImageAt, servedGroupImageMediaId } from '../utils/served-group-image';
@@ -1030,6 +1032,7 @@ export class MembersController {
     refused: string[];
     revoked: Record<string, string[]>;
     awaiting: Record<string, string[]>;
+    departed: Record<string, ServedDeparture[]>;
   }> {
     const requested = body?.groupIds;
     if (!Array.isArray(requested)) {
@@ -1039,7 +1042,8 @@ export class MembersController {
       throw new BadRequestException(`At most ${GROUP_ROSTERS_MAX_GROUPS} groups per request`);
     }
     const groupIds = [...new Set(requested.map((g) => sanitizeQueryValue(g, 'groupId')))];
-    if (groupIds.length === 0) return { rosters: {}, refused: [], revoked: {}, awaiting: {} };
+    if (groupIds.length === 0)
+      return { rosters: {}, refused: [], revoked: {}, awaiting: {}, departed: {} };
 
     const rows = await this.groupMemberRepo.find({
       where: { groupId: In(groupIds) },
@@ -1105,10 +1109,17 @@ export class MembersController {
       (awaiting[row.groupId] ??= []).push(row.userId);
     }
 
-    this.logger.log(
-      `[GROUP_ROSTERS] asked=${groupIds.length} answered=${groupIds.length - refused.length} refused=${refused.length} rows=${rows.length} revoked=${revokedNamed}`
+    // The self-leaves since the caller joined (`GroupDeparture`), for the lines members draw.
+    const departed = await readDeparturesFor(
+      this.dataSource.manager,
+      Object.keys(rosters),
+      caller ?? ''
     );
-    return { rosters, refused, revoked, awaiting };
+
+    this.logger.log(
+      `[GROUP_ROSTERS] asked=${groupIds.length} answered=${groupIds.length - refused.length} refused=${refused.length} rows=${rows.length} revoked=${revokedNamed} departed=${Object.values(departed).flat().length}`
+    );
+    return { rosters, refused, revoked, awaiting, departed };
   }
 
   /**
@@ -1392,10 +1403,17 @@ export class MembersController {
   async removeGroupMember(
     @Param('groupId') groupId: string,
     @Param('userId') userId: string,
-    @Headers('x-user-id') headerUserId?: string
+    @Headers('x-user-id') headerUserId?: string,
+    @Query('leftNotice') leftNotice?: string
   ) {
     const safeGroupId = sanitizeQueryValue(groupId, 'groupId');
     const safeUserId = sanitizeQueryValue(userId, 'userId');
+    // The message id of the `memberLeft` notice a leaver tried to send (`GroupDeparture`). Refused
+    // when it is not an id: the column is a uuid, and a guess would draw nothing right.
+    const noticeId = sanitizeOptionalQueryValue(leftNotice, 'leftNotice');
+    if (noticeId !== undefined && !isGroupUuid(noticeId)) {
+      throw new BadRequestException('leftNotice must be a uuid');
+    }
     // Only an existing member/admin of the group may remove a user (audit S5): mirrors the MLS
     // remove-commit semantics (removes are issued by members) and blocks the delivery-level DoS
     // where a non-member kicks anyone. Self-leave passes (the caller is a member). No creation
@@ -1462,7 +1480,26 @@ export class MembersController {
           where: { groupId: safeGroupId, userId: safeUserId },
           select: { id: true, awaitingAdmission: true },
         });
+        // A SELF-LEAVE'S NOTICE ID IS CHECKED BEFORE ANYTHING GOES: another sender's refuses the
+        // request, the leaver's own accepted send owes no departure.
+        const notice =
+          noticeId !== undefined && caller === safeUserId
+            ? await readLeftNoticeId(manager, safeGroupId, safeUserId, noticeId)
+            : null;
         const removal = await removeSeat(manager, safeGroupId, safeUserId);
+        // SELF-LEAVE ONLY, of a seat that was admitted and really ended: the fact every member draws
+        // "X left" from, should the signed notice never have reached them.
+        if (notice === 'fresh' && removal.ended.deleted > 0 && seat?.awaitingAdmission !== true) {
+          await manager.query(
+            `INSERT INTO dm_group_departures ("groupId", "userId", "noticeId")
+             VALUES ($1::uuid, $2::varchar, $3::uuid)
+             ON CONFLICT ("groupId", "noticeId") DO NOTHING`,
+            [safeGroupId, safeUserId, noticeId]
+          );
+          this.logger.log(
+            `[REMOVE_MEMBER] group=${safeGroupId.slice(0, 8)} user=${safeUserId.slice(0, 8)} departure recorded (notice ${noticeId.slice(0, 8)})`
+          );
+        }
         return {
           ...removal,
           endedAsk: seat?.awaitingAdmission === true && removal.ended.deleted > 0 ? seat.id : null,

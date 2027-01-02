@@ -680,6 +680,11 @@ export interface PendingGroupExit {
   kind: 'delete' | 'leave' | 'delete-self';
   /** When the user asked (Unix ms). Reported by the drain, never used to decide anything. */
   requestedAt: number;
+  /**
+   * A `leave` only: the message id of its `memberLeft` notice. The replay names it so the server
+   * records the departure and the members draw the line (RM-8). Absent on a row written before it.
+   */
+  noticeId?: string;
 }
 
 /**

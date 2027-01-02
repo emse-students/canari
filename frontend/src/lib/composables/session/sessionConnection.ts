@@ -3,6 +3,8 @@
  * scheduleReconnect, attemptReconnect, pauseConnection, resumeConnection,
  * startConnectionWatchdog, stopConnectionWatchdog, runGroupDiscovery.
  */
+import type { GroupDeparture } from '$lib/mls-client/mlsDeliveryApi';
+import { drawDepartureNotices } from '$lib/utils/chat/departureNotices';
 import { gotoLoginAfterExpiry } from '$lib/navigation/gotoLoginAfterExpiry';
 import { appendLog } from '$lib/utils/sessionLog';
 import { errorName } from '$lib/utils/errorName';
@@ -190,6 +192,18 @@ export async function attemptReconnectImpl(
       onGroupMissing: (groupId: string) => requestReAdd(groupId, makeRecoveryDeps(ctx, cb)),
       onStrandedSeat: (groupId: string) =>
         recoverRosterDisagreement(groupId, makeRecoveryDeps(ctx, cb)),
+      onDeparted: (groupId: string, departures: readonly GroupDeparture[]) =>
+        drawDepartureNotices(
+          {
+            storage: ctx.getStorage(),
+            userId: ctx.getUserId(),
+            deviceKeyB64: ctx.getDeviceKey(),
+            addMessageToChat: cb.addMessageToChat,
+            log: cb.log,
+          },
+          groupId,
+          departures
+        ),
       onGroupDeletedRemotely: (groupId: string) =>
         markConversationDeletedRemotely(
           cb.conversations,

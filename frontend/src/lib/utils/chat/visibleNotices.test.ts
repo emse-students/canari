@@ -593,7 +593,14 @@ describe('the other notices the acting device used to miss', () => {
 
   it('a departure still sends its frame and writes no row: no device of the leaver draws it', async () => {
     const mlsService = createMlsServiceStub();
-    await leaveGroupAndBroadcast({ mlsService, groupId: GROUP, userId: ALICE, deviceKeyB64: 'k' });
+    await leaveGroupAndBroadcast({
+      mlsService,
+      groupId: GROUP,
+      userId: ALICE,
+      deviceKeyB64: 'k',
+      noticeId: 'left-1',
+    });
+    expect(sentFrames(mlsService)[0]?.messageId).toBe('left-1');
     expect(sentFrames(mlsService)[0]?.system?.event).toBe('memberLeft');
 
     // And handed a writer, the departure and the deletion still write nothing.

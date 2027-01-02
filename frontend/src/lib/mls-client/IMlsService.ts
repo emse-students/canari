@@ -2269,7 +2269,7 @@ export interface IMlsService {
    */
   deleteGroupOnServer(groupId: string, kind?: 'self', onlyIfUnseated?: boolean): Promise<void>;
   /** Removes a user from the server-side membership list of a group (no MLS commit). */
-  removeMemberFromServer(groupId: string, userId: string): Promise<void>;
+  removeMemberFromServer(groupId: string, userId: string, leftNotice?: string): Promise<void>;
   /**
    * A member's Decline of a person who holds no leaf: withdraws an invitation-link ask only while it
    * still awaits a member, never the seat of someone another member's Add admitted; removes a seat

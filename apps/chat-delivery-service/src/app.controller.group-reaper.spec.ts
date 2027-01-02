@@ -140,8 +140,8 @@ describe('AppController - cleanupSoftDeletedGroups', () => {
 
     await run();
 
-    // Fourteen owned tables plus the dismissals, all in one unit of work with dm_groups itself.
-    expect(deletedInTx).toEqual(Array(15).fill('in'));
+    // Fifteen owned tables plus the dismissals, all in one unit of work with dm_groups itself.
+    expect(deletedInTx).toEqual(Array(16).fill('in'));
     expect(groupDeletedInTx).toBe(true);
     expect(groupRepo.manager.transaction).toHaveBeenCalledTimes(1);
   });

@@ -2657,7 +2657,7 @@ describe('outbox - settling a group before its exit', () => {
       userId: 'me',
       log: () => {},
     });
-    expect(server.removeMemberFromServer).toHaveBeenCalledWith('left', 'me');
+    expect(server.removeMemberFromServer).toHaveBeenCalledWith('left', 'me', undefined);
     expect(outcomes).toEqual([{ groupId: 'left', kind: 'leave', result: 'answered' }]);
     expect(exits).toEqual([]);
     warn.mockRestore();

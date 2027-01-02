@@ -34,6 +34,7 @@ import { GroupMembershipInterval } from '../entities/group-membership-interval.e
 import { GroupEnding } from '../entities/group-ending.entity';
 import { EndedFeedCursor } from '../entities/ended-feed-cursor.entity';
 import { SeatEviction } from '../entities/seat-eviction.entity';
+import { GroupDeparture } from '../entities/group-departure.entity';
 import { JoinAskPush } from '../entities/join-ask-push.entity';
 import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
 import { SentFrameReceipt } from '../entities/sent-frame-receipt.entity';
@@ -121,6 +122,7 @@ const ENTITIES = [
   SentFrameReceipt,
   UninvitedEntry,
   GroupLastMessage,
+  GroupDeparture,
   DeviceRoutesOwed,
 ];
 

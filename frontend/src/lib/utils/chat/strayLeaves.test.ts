@@ -48,6 +48,7 @@ const answered = (
   refused: new Set(refused),
   revoked: new Map(Object.entries(revoked)),
   awaiting: new Map(Object.entries(awaiting)),
+  departed: new Map(),
 });
 
 beforeEach(() => {
@@ -91,6 +92,19 @@ describe('removeStrayLeaves', () => {
     // fleet behind it - both of bob's leaves go in the same breath.
     expect(removeDepartedMembers).toHaveBeenCalledExactlyOnceWith('g1', ['bob']);
     expect(lines.join(' | ')).toContain('1 member(s) left but still hold a leaf');
+  });
+
+  it('hands the recorded departures of an answered group to the drawer, before any removal', async () => {
+    const left = { userId: 'bob', noticeId: 'n1', leftAt: 5 };
+    batch = { ...answered({ g1: ['alice'] }), departed: new Map([['g1', [left]]]) };
+    const onDeparted = vi.fn(async () => {
+      calls.push('drawn');
+    });
+
+    await removeStrayLeaves(mls(), ['g1'], 'alice', log, onDeparted);
+
+    expect(onDeparted).toHaveBeenCalledWith('g1', [left]);
+    expect(calls.slice(0, 3)).toEqual(['tree:g1', 'rosters:g1', 'drawn']);
   });
 
   it('reads every roster in ONE request, after EVERY tree', async () => {

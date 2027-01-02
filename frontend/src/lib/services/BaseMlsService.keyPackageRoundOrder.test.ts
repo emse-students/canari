@@ -156,6 +156,7 @@ describe('a reconnect after a FAILED login round runs its own round', () => {
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log,
     });
     await flushMacrotask();
