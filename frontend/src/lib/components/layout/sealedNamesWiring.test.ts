@@ -173,7 +173,7 @@ describe('a community leaving the device ends its nickname machinery (N4 prepara
     for (const call of [
       'forgetOpenedNicknames(workspaceId)',
       'forgetCommunityRoster(workspaceId)',
-      'forgetWantedNicknamesOf(workspaceId)',
+      'forgetWantedNicknamesOf(userId, workspaceId)',
       'forgetNicknameListState(workspaceId)',
     ]) {
       expect(body).toContain(call);
@@ -182,10 +182,9 @@ describe('a community leaving the device ends its nickname machinery (N4 prepara
 });
 
 describe('sign-out ends the nickname machinery of the account (N4 preparation)', () => {
-  it('clearUserLocally resets the wanted re-seals, the records, the rosters and the list read state', () => {
+  it('clearUserLocally resets the records, the rosters and the list read state (the wanted nicknames are durable, per account)', () => {
     const user = read('src/lib/stores/user.ts');
     for (const call of [
-      'resetWantedNicknames();',
       'resetOpenedNicknames();',
       'resetCommunityRoster();',
       'resetNicknameListState();',
