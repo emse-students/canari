@@ -28,9 +28,37 @@ import {
   sendFrameFromThisTab,
 } from './frameFromAnyTab';
 import { FollowerTabSendError } from './commitSubmission';
+import { authorDescriptor } from '$lib/crypto/messageAuthorship';
+import { keySource, newTestAuthor } from '$lib/crypto/messageAuthorship.testKit';
+import { webCryptoEngine } from '$lib/crypto/graineV2.testEngine';
+import { canari } from '$lib/proto/canari.js';
+import { encodeAppMessage, mkVisibleSystem } from '$lib/proto/codec';
 
 const GROUP = 'group-0123456789';
 const BYTES = new Uint8Array([7, 7, 7]);
+const AUTHOR = 'alice:dev-a';
+
+/** A leader's service: it sends `bytes` with a real proof, and holds `tree` as its live state. */
+async function signingService(tree: 'signer' | 'another-key' = 'signer') {
+  const alice = await newTestAuthor(AUTHOR);
+  const body = encodeAppMessage(mkVisibleSystem('groupRenamed', '{"newName":"x"}'));
+  const signature = await webCryptoEngine.signWithSessionKey(
+    alice.secret,
+    await authorDescriptor(GROUP, AUTHOR, body)
+  );
+  const authorProof = canari.AuthorProof.encode(
+    canari.AuthorProof.create({ version: 1, author: AUTHOR, signature })
+  ).finish();
+  const held = tree === 'signer' ? alice : await newTestAuthor(AUTHOR);
+  return {
+    body,
+    authorProof,
+    svc: {
+      ...keySource({ tree: [held] }),
+      sendMessage: vi.fn(async () => ({ sealed: new Uint8Array([1]), authorProof, receivedAt: 5 })),
+    },
+  };
+}
 /** The sealed half of a `SentFrame`, which these cases do not read. */
 const FRAME_BYTES = { sealed: new Uint8Array([1]), authorProof: new Uint8Array([2]) };
 
@@ -44,6 +72,7 @@ describe('sendFrameFromThisTab when the lead leaves during the send (review of #
 
   /** A send that the service refuses after its count because the lead left inside it. */
   const leadLostService = () => ({
+    ...keySource({}),
     sendMessage: vi.fn(async () => {
       tab.leads = false;
       throw new FollowerTabSendError(GROUP, 'lead-lost');
@@ -67,6 +96,23 @@ describe('sendFrameFromThisTab when the lead leaves during the send (review of #
     delegateCommitToLeader.mockClear();
     await sendFrameFromThisTab(leadLostService(), GROUP, BYTES);
     expect(delegateCommitToLeader.mock.calls[0][0]).not.toHaveProperty('wantsAuthorProof');
+  });
+
+  it("takes a previous-build leader's bare string as no proof, said once at debug", async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    delegateCommitToLeader.mockResolvedValue({
+      status: 'done',
+      value: { receivedAt: 42, authorProof: 'Ag==' },
+    });
+    for (let i = 0; i < 2; i++) {
+      await expect(
+        sendFrameFromThisTab(leadLostService(), GROUP, BYTES, { wantsAuthorProof: true })
+      ).resolves.toEqual({ receivedAt: 42 });
+    }
+    expect(error).not.toHaveBeenCalled();
+    expect(debug.mock.calls.filter((c) => String(c[0]).includes('previous build'))).toHaveLength(1);
+    error.mockRestore();
   });
 
   it.each([
@@ -106,7 +152,7 @@ describe('sendFrameFromThisTab when the lead leaves during the send (review of #
 
   it('rethrows every other failure of the send unchanged, and hands nothing over', async () => {
     const boom = new Error('network');
-    const svc = { sendMessage: vi.fn(async () => Promise.reject(boom)) };
+    const svc = { ...keySource({}), sendMessage: vi.fn(async () => Promise.reject(boom)) };
     await expect(sendFrameFromThisTab(svc, GROUP, BYTES)).rejects.toBe(boom);
     expect(delegateCommitToLeader).not.toHaveBeenCalled();
   });
@@ -131,6 +177,7 @@ describe("the leader half when the lead leaves it while it runs a follower's fra
 
   it('answers unsent by value when the send refuses with lead-lost - nothing at error', async () => {
     const svc = {
+      ...keySource({}),
       sendMessage: vi.fn(async () => {
         tab.leads = false;
         throw new FollowerTabSendError(GROUP, 'lead-lost');
@@ -147,6 +194,7 @@ describe("the leader half when the lead leaves it while it runs a follower's fra
     opened.lose = true;
     // As `BaseMlsService.sendMessage` does at its entry for a document that led and lost the lead.
     const svc = {
+      ...keySource({}),
       sendMessage: vi.fn(async () => {
         if (!tab.leads) throw new FollowerTabSendError(GROUP, 'lead-lost');
         return { receivedAt: 1, ...FRAME_BYTES };
@@ -161,6 +209,7 @@ describe("the leader half when the lead leaves it while it runs a follower's fra
 
   it('a lead lost during the post is a frame on the wire: answered sent', async () => {
     const svc = {
+      ...keySource({}),
       sendMessage: vi.fn(async () => {
         tab.leads = false;
         return { receivedAt: 77, ...FRAME_BYTES };
@@ -172,8 +221,8 @@ describe("the leader half when the lead leaves it while it runs a follower's fra
   });
 
   it('answers the proof sealed, and only to a request that asks for it', async () => {
-    opened.bytes = BYTES;
-    const svc = { sendMessage: vi.fn(async () => ({ receivedAt: 5, ...FRAME_BYTES })) };
+    const { svc, body } = await signingService();
+    opened.bytes = body;
     const run = frameHandoverExecutors(() => svc)['emit-frame'];
     await expect(run({ ...OP, wantsAuthorProof: true })).resolves.toEqual({
       receivedAt: 5,
@@ -182,9 +231,17 @@ describe("the leader half when the lead leaves it while it runs a follower's fra
     expect(await run(OP)).not.toHaveProperty('authorProof');
   });
 
+  it('answers no proof that does not verify on its live state, and says so at error', async () => {
+    const { svc, body } = await signingService('another-key');
+    opened.bytes = body;
+    const run = frameHandoverExecutors(() => svc)['emit-frame'];
+    await expect(run({ ...OP, wantsAuthorProof: true })).resolves.toEqual({ receivedAt: 5 });
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('is not kept'));
+  });
+
   it('still throws every other failure - a defect stays one', async () => {
     const boom = new Error('network');
-    const svc = { sendMessage: vi.fn(async () => Promise.reject(boom)) };
+    const svc = { ...keySource({}), sendMessage: vi.fn(async () => Promise.reject(boom)) };
     await expect(frameHandoverExecutors(() => svc)['emit-frame'](OP)).rejects.toBe(boom);
   });
 
@@ -192,9 +249,11 @@ describe("the leader half when the lead leaves it while it runs a follower's fra
     tab.leads = false;
     delegateCommitToLeader.mockReset();
     delegateCommitToLeader.mockResolvedValue({ status: 'done', value: { unsent: 'lead-lost' } });
-    const refused = await sendFrameFromThisTab({ sendMessage: vi.fn() }, GROUP, BYTES).catch(
-      (e: unknown) => e
-    );
+    const refused = await sendFrameFromThisTab(
+      { ...keySource({}), sendMessage: vi.fn() },
+      GROUP,
+      BYTES
+    ).catch((e: unknown) => e);
     expect(refused).toBeInstanceOf(FrameNotHandedError);
     expect((refused as FrameNotHandedError).reason).toBe('lead-lost');
     expect(delegateCommitToLeader).toHaveBeenCalledTimes(1);

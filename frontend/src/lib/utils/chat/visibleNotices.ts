@@ -17,11 +17,8 @@
  * @see docs/wiki/protocols/history-reconciliation.md#the-acting-device-writes-its-own-notice
  */
 import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
-import {
-  checkRecordedAuthorship,
-  recordOwnAuthorship,
-  type RecordedAuthorship,
-} from '$lib/crypto/messageAuthorship';
+import { recordOwnAuthorship, type RecordedAuthorship } from '$lib/crypto/messageAuthorship';
+import { canari } from '$lib/proto/canari.js';
 import { sameDeviceIdentity } from '$lib/mls-client/leafIdentity';
 import type { IMlsService } from '$lib/mlsService';
 import { encodeAppMessage, mkVisibleSystem } from '$lib/proto/codec';
@@ -196,18 +193,18 @@ export function receivedNoticeTime(
 export type SentNotice = { receivedAt: number | null; sentAt: number; messageId: string };
 
 /**
- * The proof to keep beside the acting device's own row, or `undefined`. CHECKED BEFORE IT IS KEPT:
- * a wrong proof beside a real body makes a restoring device that holds an anchored pin REFUSE a real
- * notice as forged (charter principle 2), where no proof only marks it. So it must decode, name this
- * very device and verify under its key. Never throws: the frame is already delivered.
+ * The proof to keep beside the acting device's own row, or `undefined`: it must decode and name this
+ * very device. The SIGNATURE was verified by the tab that sealed the frame, on its live state
+ * (`sendFrameFromThisTab`) - never here, where a follower's copy of the state may not hold the group.
+ * Never throws: the frame is already delivered.
  */
-async function verifiedOwnProof(
-  mlsService: IMlsService,
-  groupId: string,
+function ownRecordedProof(
+  deviceId: string,
   actor: string,
+  groupId: string,
   body: Uint8Array,
   proof: Uint8Array
-): Promise<RecordedAuthorship | undefined> {
+): RecordedAuthorship | undefined {
   const drop = (why: string): undefined => {
     console.error(
       `[NOTICE] the author proof of this device's own notice in ${groupId.slice(0, 8)}… is not kept: ${why}`
@@ -215,15 +212,13 @@ async function verifiedOwnProof(
     return undefined;
   };
   try {
-    const recorded = recordOwnAuthorship(body, proof, groupId);
-    const check = await checkRecordedAuthorship(mlsService, groupId, recorded);
-    if (check.kind !== 'verified') return drop(check.why);
-    if (!sameDeviceIdentity(check.author, `${actor}:${mlsService.getDeviceId()}`)) {
+    const { author } = canari.AuthorProof.decode(proof);
+    if (!sameDeviceIdentity(author, `${actor}:${deviceId}`)) {
       return drop('it names another device than this one');
     }
-    return recorded;
+    return recordOwnAuthorship(body, proof, groupId);
   } catch (e) {
-    return drop(`it could not be checked: ${String(e).slice(0, 120)}`);
+    return drop(`it does not decode: ${String(e).slice(0, 120)}`);
   }
 }
 
@@ -299,7 +294,7 @@ export async function sendVisibleNotice(
   // instead of marking the notice unverified. The row id is the signed frame's id, and every event
   // that reaches here is redrawable (`isRedrawableNoticeEvent`).
   const authorship = sent.authorProof
-    ? await verifiedOwnProof(mlsService, groupId, own.actor, bytes, sent.authorProof)
+    ? ownRecordedProof(mlsService.getDeviceId(), own.actor, groupId, bytes, sent.authorProof)
     : undefined;
   if (!authorship) {
     console.warn(

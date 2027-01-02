@@ -4,6 +4,7 @@ vi.mock('$lib/utils/graine/runtime', () => ({
   requireGraineRuntime: () => ({ deviceKey: () => deviceKey.b64 }),
 }));
 
+import { keySource } from '$lib/crypto/messageAuthorship.testKit';
 import type { TabCommitEvent } from '$lib/mls-client/tabMessageSync';
 import {
   createDelegationClient,
@@ -958,6 +959,7 @@ describe('a follower tab hands its MLS frames to the leader tab (2026-11-11)', (
     // deleted once answered, so it is read while it still exists.
     const stored: DelegationRecord[] = [];
     const leaderMls = {
+      ...keySource({}),
       sendMessage: vi.fn(async () => {
         stored.push(...(await w.databases.storeFor('alice').list()));
         // Only the time is read from a sent frame here.
@@ -993,7 +995,10 @@ describe('a follower tab hands its MLS frames to the leader tab (2026-11-11)', (
   it('a frame the leader cannot open (device key changed) is a typed answer, nothing sent, nothing said at error', async () => {
     const w = makeWorld();
     const leader = tab('L', w, { leader: true });
-    const leaderMls = { sendMessage: vi.fn().mockResolvedValue({ receivedAt: 1 }) };
+    const leaderMls = {
+      ...keySource({}),
+      sendMessage: vi.fn().mockResolvedValue({ receivedAt: 1 }),
+    };
     leader.server.listen();
     leader.server.register(frameHandoverExecutors(() => leaderMls));
     const follower = tab('F', w, { leader: false });

@@ -7,6 +7,11 @@ import { openSealedBytes, sealBytes } from '$lib/encryption';
 import { requireGraineRuntime } from '$lib/utils/graine/runtime';
 import { fromBase64, toBase64 } from '$lib/utils/hex';
 import {
+  checkRecordedAuthorship,
+  recordOwnAuthorship,
+  type AuthorKeySource,
+} from '$lib/crypto/messageAuthorship';
+import {
   type DelegatedCommitExecutors,
   type DelegationRefusal,
   type HandedFrameDelivery,
@@ -30,6 +35,9 @@ import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
  * leader drains; a salon message is sealed by the leader (`channelSeal.ts`). Nothing else may call
  * `sendMessage` from a path a follower reaches.
  */
+
+/** What sends a frame here, and holds the keys its fresh author proof is verified under. */
+export type FrameSender = Pick<IMlsService, 'sendMessage'> & AuthorKeySource;
 
 /**
  * Why a frame a follower tab could not send itself was not sent for it:
@@ -119,13 +127,56 @@ export async function openHandedOver(sealed: HandedOverBytes): Promise<Uint8Arra
 }
 
 /**
+ * The proof of a frame this tab just sealed, if it verifies under this tab's LIVE state, else
+ * `undefined`: a wrong proof beside a real body makes a restoring device that holds an anchored pin
+ * refuse a real notice as forged (charter principle 2), where none only marks it. A fresh proof of
+ * this device that does not verify is a defect, said at error. Never throws: the frame is posted.
+ */
+async function verifiedFreshProof(
+  mls: AuthorKeySource,
+  groupId: string,
+  body: Uint8Array,
+  proof: Uint8Array
+): Promise<Uint8Array | undefined> {
+  let why: string;
+  try {
+    const check = await checkRecordedAuthorship(
+      mls,
+      groupId,
+      recordOwnAuthorship(body, proof, groupId)
+    );
+    if (check.kind === 'verified') return proof;
+    why = check.why;
+  } catch (e) {
+    why = `it could not be checked: ${String(e).slice(0, 120)}`;
+  }
+  console.error(
+    `[SEND] ${groupId.slice(0, 8)}... the author proof of a frame this device just sealed is not kept: ${why}`
+  );
+  return undefined;
+}
+
+/** A previous-build leader's answer has been said once by this document. */
+let previousBuildProofSaid = false;
+
+/**
  * Opens the proof a leader answered. NEVER THROWS: the frame is already sent, and a throw here would
- * read as a failed send. A proof that does not open is dropped, said at error.
+ * read as a failed send. A leader tab of the previous build answers a bare string, which is no usable
+ * proof and no defect (said once, at debug); any other proof that does not open is dropped at error.
  */
 async function openAnsweredProof(
   groupId: string,
-  sealed: HandedOverBytes
+  sealed: HandedOverBytes | string
 ): Promise<Uint8Array | undefined> {
+  if (typeof sealed === 'string') {
+    if (!previousBuildProofSaid) {
+      previousBuildProofSaid = true;
+      console.debug(
+        `[SEND] ${groupId.slice(0, 8)}... the leader tab runs the previous build: it answers its author proof unsealed, which is not used - rows are written without one until that tab reloads`
+      );
+    }
+    return undefined;
+  }
   try {
     const opened = await openHandedOver(sealed);
     if (opened) return opened;
@@ -161,7 +212,10 @@ async function sealAnsweredProof(
  * keeps beside its own row, since MLS never hands it the frame back. The proof is answered only to a
  * caller that says `wantsAuthorProof`; a follower gets it from the leader sealed under the device key
  * (the handover record rests in IndexedDB). It is absent when a leader tab of an older build answered
- * without it, or it does not open. The caller VERIFIES it before recording it. See the module comment.
+ * without it, or it does not open. It is VERIFIED BY THE TAB THAT SEALED THE FRAME, on its live state,
+ * before it is answered: a follower's copy of the state misses a group joined since and a leaf key
+ * changed since, so a follower never re-verifies - the proof opening under the device key, which only
+ * this device's tabs hold, is what authenticates it. See the module comment.
  *
  * A SEND BEGUN WHILE THIS TAB LED AND REFUSED BECAUSE THE LEAD LEFT DURING IT (`sendMessage`'s
  * `FollowerTabSendError('lead-lost')`: nothing was posted) is handed to the leader like any
@@ -173,7 +227,7 @@ async function sealAnsweredProof(
  *   the caller's existing failed-send branch.
  */
 export async function sendFrameFromThisTab(
-  mlsService: Pick<IMlsService, 'sendMessage'>,
+  mlsService: FrameSender,
   groupId: string,
   bytes: Uint8Array,
   options: {
@@ -191,10 +245,11 @@ export async function sendFrameFromThisTab(
         options.messageId,
         DELIVERY[delivery]
       );
-      return {
-        receivedAt: sent.receivedAt,
-        ...(options.wantsAuthorProof ? { authorProof: sent.authorProof } : {}),
-      };
+      const proof =
+        options.wantsAuthorProof && sent.authorProof
+          ? await verifiedFreshProof(mlsService, groupId, bytes, sent.authorProof)
+          : undefined;
+      return { receivedAt: sent.receivedAt, ...(proof ? { authorProof: proof } : {}) };
     } catch (e) {
       if (!(e instanceof FollowerTabSendError) || e.refusal !== 'lead-lost') throw e;
       console.warn(
@@ -239,7 +294,7 @@ export async function sendFrameFromThisTab(
 
 /** The leader half: sends a frame a follower handed over, on this tab's own state. */
 export function frameHandoverExecutors(
-  ensureMls: () => Pick<IMlsService, 'sendMessage'>
+  ensureMls: () => FrameSender
 ): Pick<DelegatedCommitExecutors, 'emit-frame'> {
   return {
     'emit-frame': async (op) => {
@@ -256,14 +311,10 @@ export function frameHandoverExecutors(
       // open above), after a kept commit's settlement, before the encrypt, after the count
       // (`FollowerTabSendError` `lead-lost`, nothing posted). A loss met during the post is a frame
       // on the wire: sent, and answered as such. Every other failure still throws: a defect.
+      const mls = ensureMls();
       let sent;
       try {
-        sent = await ensureMls().sendMessage(
-          op.groupId,
-          bytes,
-          op.messageId,
-          DELIVERY[op.delivery]
-        );
+        sent = await mls.sendMessage(op.groupId, bytes, op.messageId, DELIVERY[op.delivery]);
       } catch (e) {
         if (!(e instanceof FollowerTabSendError) || e.refusal !== 'lead-lost') throw e;
         console.warn(
@@ -272,10 +323,11 @@ export function frameHandoverExecutors(
         return { unsent: 'lead-lost' };
       }
       console.debug(`[SEND] ${op.groupId.slice(0, 8)}... frame sent for a follower tab`);
-      const proof =
+      const verified =
         op.wantsAuthorProof && sent.authorProof
-          ? await sealAnsweredProof(op.groupId, sent.authorProof)
+          ? await verifiedFreshProof(mls, op.groupId, bytes, sent.authorProof)
           : undefined;
+      const proof = verified ? await sealAnsweredProof(op.groupId, verified) : undefined;
       return { receivedAt: sent.receivedAt, ...(proof ? { authorProof: proof } : {}) };
     },
   };
