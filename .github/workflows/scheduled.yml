@@ -326,6 +326,18 @@ jobs:
             canari-dev=released-dev/infrastructure/docker-compose.dev.yml \
             miconnect-test=released-dev/infrastructure/authentik/compose.yml
 
+      # THE FILES THE RELEASE DOES NOT COPY (the server's error page, the gate's two files), hashed as
+      # each running container sees them against the released tree: a hand copy never made, or made
+      # before the file changed, was invisible to the image report above. Read-only.
+      - name: Compare the hand-copied MiConnect files with the released ones
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          bash infrastructure/deploy/hand-copy-drift-report.sh \
+            --known infrastructure/deploy/image-drift-known.txt \
+            miconnect=released-prod/infrastructure/authentik \
+            miconnect-test=released-dev/infrastructure/authentik
+
       # THE RELEASE'S ONE PRECONDITION, PROBED EVERY MORNING rather than met by the next release: the
       # runner account reads and writes each MiConnect stack's `.env` (`test -r && test -w`, read-only;
       # the file is never opened). Granted on the host 2026-11-13 (infrastructure/MIGRATION.md).

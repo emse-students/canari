@@ -68,7 +68,9 @@ caller's environment override `.env`.
    **Every other service of the stack follows** (owner, 2026-12-28; the `gate`'s nginx ran 1.31.9 for weeks
    while the tree pinned 1.31.11, because the decision above reads server and worker alone):
    `plan_other_services` compares, read-only and in `preflight` too, each service's running image
-   reference with what `compose config --format json` resolves for it (sorted by name; a service with no
+   reference with what `compose config --format json` resolves for it **from the HOST's compose file, so a pin
+   moved in the repository alone is not seen** (production's `gate`,
+   [entry](../backlog.d/authentik-and-identity-provider-operations.md); sorted by name; a service with no
    running container is skipped, a release never creates one). A differing DATABASE (service or image
    named postgres, mariadb, mysql) is NEVER recreated and NEVER refuses the run (owner review,
    2026-12-28: a refusal would hold an authentik security upgrade behind a manual database recreate): it is
@@ -178,6 +180,11 @@ independently:
   service not running. A drift with a known cause is a warning until its date and red after it: a row
   of `image-drift-known.txt` (project, service, the exact running image or `absent`, expiry, backlog
   entry).
+- **Hand-copied files** (`infrastructure/deploy/hand-copy-drift-report.sh`): the server's
+  `/templates/if/error.html` and the gate's `nginx.conf` and `interstitial.html`, hashed inside each running
+  container against the released tree; `absent`, `differs` or `unreadable` is red. A dated row of
+  `image-drift-known.txt` (`<project> <service>:<path> <absent|differs>`) makes it a warning. A file the released tree
+  does not carry yet, and a service not running, are skipped. Proved by `hand-copy-drift.test.sh`.
 - **Blueprints** (`blueprint-drift.sh`): the released tree's `apply-blueprints.sh dry-run` against
   production, red on any change, which means **a hand edit in the admin UI that the next stable will
   overwrite**: write it into `blueprints/` in a pull request or undo it. The job log is public, so it

@@ -13,7 +13,20 @@ Every stage is now read at 360 / 768 / 1280 px by the MiConnect job and the defe
 2. `docker compose restart server`.
 3. A request for a missing page with `Accept-Language: fr` answers `Page introuvable`.
 
+Steps 1 and 2 are now reported by the daily `drift` job
+([hand-copied files](../infrastructure/authentik-release-deploy.md#the-daily-drift-report)): it reads `KNOWN ... absent`
+until the copy, `ok` after it, and turns red after 2027-01-31. Delete the stack's row of `image-drift-known.txt` with
+the copy. The production row is compared from the first stable that carries the file.
+
 No host or account detail belongs here.
+
+### P2 - the release does not move the gate's image on production
+
+The daily `drift` job of 2027-01-01 was red: production's `gate` runs nginx 1.31.9 where the released tree pins
+1.31.11, and the 1.12.5 deploy had logged `gate runs its pin - unchanged`. `plan_other_services` reads the pins from
+the HOST's compose file, not the repository's. **Left, owner:** `deploy-stack.sh` takes those pins from `--compose` and
+recreates with them (diff handed over with this entry's pull request). Until then, or instead: change the `gate`
+image line of the production stack's compose file and `docker compose up -d --no-deps gate`.
 
 ### P3 - the release deploys MiConnect's version, not its compose file; the test stack is on PostgreSQL 16
 
@@ -71,9 +84,10 @@ moved only with a reason written here). Delete this entry when the rows are gone
 ### P3 - MiConnect's unused Docker service connection (BUILT 2026-12-28, one reading owed)
 
 `apply-blueprints.py` now deletes a Docker connection no outpost uses ([authentik-blueprints](../infrastructure/authentik-blueprints.md)),
-proven on a test instance. **Lead reading, after the first stable that carries it** (read-only, on the production worker
-through the usual remote shell): the apply output of that stable holds `DELETED  docker connection 'Local Docker connection'`,
-and `docker logs --since 1h miconnect-worker-1 2>&1 | grep -c DockerException` prints `0`. Delete this entry then.
+proven on a test instance. **Read from the public release logs on 2027-01-02:** the 1.12.5 stable's apply printed neither `DELETED  docker
+connection` nor `kept` (1 change, a redirect URI), and the dry run of 1.12.5-alpha.3 read 0 changes, so production
+held no Docker connection by then. **Lead reading left** (read-only, on the production worker through the usual remote
+shell): `docker logs --since 1h miconnect-worker-1 2>&1 | grep -c DockerException` prints `0`. Delete this section then.
 
 ### P3 - the admin's overwrite notice is built and unseen
 
