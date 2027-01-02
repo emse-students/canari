@@ -39,6 +39,7 @@
     type FirstPageFailure,
     type FirstPageState,
   } from '$lib/posts/feedStore';
+  import { peerNamesSettled } from '$lib/utils/users/peerNameStore';
   import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
   import { unlockUnattendedFor } from '$lib/stores/unlockPath.svelte';
   import { progressiveCount } from '$lib/utils/progressiveMount.svelte';
@@ -566,8 +567,10 @@
     let cancelled = false;
     const askedAt = performance.now();
     storedReadPending = true;
-    void loadStoredFeed(access, params)
-      .then((posts) => {
+    // THE NAMES ARE READ WITH THE ROWS: both are local reads of one store, and a copy drawn before
+    // the directory landed named its authors from nothing (`bindPeerNames`, in the layout).
+    void Promise.all([loadStoredFeed(access, params), peerNamesSettled()])
+      .then(([posts]) => {
         if (cancelled) return;
         if (!posts) {
           Log.d('POSTS', 'no stored first page for this tab - the server draws it');

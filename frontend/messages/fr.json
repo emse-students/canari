@@ -120,6 +120,7 @@
   "user_search_placeholder": "Rechercher un utilisateur…",
   "picker_homonym_detail": "Promo {promo}",
   "user_unknown_label": "Utilisateur inconnu",
+  "user_name_pending": "...",
   "user_deleted_label": "Compte supprimé",
   "user_selector_remove_label": "Retirer cet utilisateur",
   "nav_main_landmark": "Navigation principale",

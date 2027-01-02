@@ -1484,6 +1484,15 @@ the device key, [posts](modules/posts.md)). The profile fetch still runs and ref
   ONLY by a sign-out or a change of account. Riding the feed's epoch ended it for feed reasons (an audience
   verdict, a 403: an account outside the feed audience lost its names every launch) and made the directory a
   second writer of that epoch.
+- **A first draw claims nothing (2027-01-02, iPhone).** A post or comment avatar takes its initials from the
+  row's own name columns (`nameFromColumns`); a name neither the row nor the directory holds reads
+  `user_name_pending` ("..."), with no initials, until the lookup answers - "Unknown user" is kept for an
+  answer. An association post's writer has no name columns (the server serves names for personal posts only),
+  so that line depends on the directory: the feed's stored first page is drawn with `peerNamesSettled()`,
+  never before the names: the layout binds the directory in a `$effect.pre` (`followPeerNames`), since a
+  child's `$effect` runs before its parent's and the wait found nothing started. A pending row re-reads
+  when a lookup answers ("Deleted account" included) and asks again at a reconnect
+  (`feedNames.firstDraw.svelte.test.ts`, `page.slowLinkFirstPaint.svelte.test.ts`).
 - **Reactive end to end.** Whether the directory is open is a reactive cell like the names: a row drawn before
   the layout bound it re-reads when the stored copy lands (a plain `let` tracked nothing).
 - **The exits, enumerated.** Sign-out and change of account: `clearUserLocally` / `saveUserLocally` call

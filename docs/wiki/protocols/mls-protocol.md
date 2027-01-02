@@ -1185,7 +1185,10 @@ that consumes them next.
 
 - **The contact line** is a client-written system row (`chat_system_device_added`), message id
   `device-added:<groupId>:<key>` - one per conversation, idempotent, not unread, no sound, like every
-  `system` row. It is written in EVERY 1:1 and group row whose tree (`getGroupMemberIdentities`,
+  `system` row. Its stored sentence is in the writer's language, so the reader words it again from the
+  user the id ends with (`deviceAddedLineUser`; 2027-01-02, a French line in an English UI, restored
+  rows included).
+  It is written in EVERY 1:1 and group row whose tree (`getGroupMemberIdentities`,
   read locally) holds a leaf of the device's owner, whichever group admitted the device - a
   contact's new device is often first seen in a community they share, and the line still reaches
   the private conversations. Never in a channel row or a key group. Written once per device and

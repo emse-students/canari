@@ -1,5 +1,6 @@
 import { m } from '$lib/paraglide/messages';
 import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
+import { nameFromColumns } from '$lib/utils/users/nameFromColumns';
 import type { PostEntity } from './api';
 
 /** The name a revealed writer is drawn under: "Anonyme", or an association's. */
@@ -32,17 +33,21 @@ export function postAuthorName(
   return personalPostAuthorName(post);
 }
 
-/** The author's own name, from the row's name columns, then the id's cached display name. */
+/**
+ * The author's own name, from the row's name columns, then the id's cached display name. A name
+ * nothing has answered yet reads as pending, never as an unknown user.
+ */
 function personalPostAuthorName(
   post: Pick<PostEntity, 'authorId' | 'authorFirstName' | 'authorLastName' | 'authorDisplayName'>
 ): string {
-  const first = post.authorFirstName?.trim();
-  const last = post.authorLastName?.trim();
-  if (first && last) return `${first} ${last}`;
-  if (first) return first;
-  if (last) return last;
-  if (post.authorDisplayName?.trim()) return post.authorDisplayName.trim();
-  return getUserDisplayNameSync(post.authorId ?? '');
+  const columns = nameFromColumns({
+    firstName: post.authorFirstName,
+    lastName: post.authorLastName,
+    displayName: post.authorDisplayName,
+  });
+  if (columns) return columns;
+  const id = post.authorId ?? '';
+  return getUserDisplayNameSync(id, id ? m.user_name_pending() : undefined);
 }
 
 /**

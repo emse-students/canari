@@ -23,6 +23,8 @@ export function noticeText(spec: NoticeSpec, nameOf: (userId: string) => string)
   const sender = nameOf(spec.actor);
   const targets = spec.targets ?? [];
   switch (spec.event) {
+    case 'deviceAdded':
+      return m.chat_system_device_added({ user: sender });
     case 'memberAdded':
       return m.chat_system_member_added({
         sender,

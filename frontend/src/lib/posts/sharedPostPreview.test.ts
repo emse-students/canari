@@ -9,7 +9,9 @@ vi.mock('$lib/posts/api', () => ({
 }));
 let viewer: string | null = 'viewer-1';
 vi.mock('$lib/stores/user', () => ({ currentUserId: () => viewer }));
-vi.mock('$lib/paraglide/messages', () => ({ m: { post_anonymous_label: () => 'Anonyme' } }));
+vi.mock('$lib/paraglide/messages', () => ({
+  m: { post_anonymous_label: () => 'Anonyme', user_name_pending: () => '...' },
+}));
 vi.mock('$lib/utils/users/displayName', () => ({ getUserDisplayNameSync: () => 'Utilisateur' }));
 
 import {

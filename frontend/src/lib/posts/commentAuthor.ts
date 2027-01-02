@@ -9,6 +9,7 @@
  */
 import type { PostComment } from '$lib/posts/api';
 import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
+import { nameFromColumns } from '$lib/utils/users/nameFromColumns';
 import { formatMentionToken, isMentionUserId } from '$lib/utils/mentions';
 import { m } from '$lib/paraglide/messages';
 
@@ -23,15 +24,11 @@ export function commentAuthorKind(
   return 'personal';
 }
 
-/** The personal name: "first last", then the display name, then whatever the app resolves for the id. */
+/** The personal name: the row's name columns, then whatever the app resolves for the id (or pending). */
 function personalName(comment: PostComment): string {
-  const first = comment.firstName?.trim();
-  const last = comment.lastName?.trim();
-  if (first && last) return `${first} ${last}`;
-  if (first) return first;
-  if (last) return last;
-  if (comment.displayName?.trim()) return comment.displayName.trim();
-  return comment.userId ? getUserDisplayNameSync(comment.userId) : '';
+  const columns = nameFromColumns(comment);
+  if (columns) return columns;
+  return comment.userId ? getUserDisplayNameSync(comment.userId, m.user_name_pending()) : '';
 }
 
 /** What the comment's author line reads. An anonymous comment says when its writer is the post's author. */
