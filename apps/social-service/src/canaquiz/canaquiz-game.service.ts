@@ -197,6 +197,9 @@ interface GameSnapshot {
  */
 export type GameActor = string | { guestPlayerId: string };
 
+/** How many (game, actor) pairs known to be in their game are remembered. */
+const MEMBERSHIP_CACHE_MAX = 5000;
+
 /** A short label for the logs, never the whole id. */
 function actorLabel(who: GameActor): string {
   return typeof who === 'string'
@@ -305,6 +308,12 @@ export class CanaquizGameService {
   private readonly answerWindows: AnswerWindowCache;
   /** One load of a game's data for all the screens asking at once (see {@link NextBatch}). */
   private readonly snapshots = new NextBatch<GameSnapshot>((id) => this.loadSnapshot(id));
+  /**
+   * The (game, actor) pairs seen in their game. Only a YES is kept, and it never turns false while the
+   * game lives (a host does not change, a removed player keeps its row); {@link renderState} judges
+   * the loaded rows anyway, so this only decides whether a load is worth starting. Bounded, oldest out.
+   */
+  private readonly inGame = new Set<string>();
 
   constructor(
     @InjectRepository(Quiz) private readonly quizRepo: Repository<Quiz>,
@@ -1365,8 +1374,37 @@ export class CanaquizGameService {
    */
   async stateFor(gameId: string, who: GameActor): Promise<GameState> {
     this.logger.debug(`[CANAQUIZ] state game=${gameId.slice(0, 8)} for ${actorLabel(who)}`);
+    // Before the load, not after: a stranger must not be able to make the server read a whole room.
+    if (!(await this.isInGame(gameId, who))) {
+      this.logger.log(
+        `[CANAQUIZ] state refused: ${actorLabel(who)} is neither host nor player, answered 404`
+      );
+      throw new NotFoundException(gameNotFoundBody());
+    }
     const snapshot = await this.snapshots.join(gameId.toLowerCase());
     return this.renderState(snapshot, gameId, who);
+  }
+
+  /** Whether `who` is the host or a player of the game: one cheap read, the first time only. */
+  private async isInGame(gameId: string, who: GameActor): Promise<boolean> {
+    const actor = typeof who === 'string' ? `u:${who}` : `g:${who.guestPlayerId}`;
+    const key = `${gameId.toLowerCase()}:${actor}`;
+    if (this.inGame.has(key)) return true;
+    let found = !!(await playerOf(this.dataSource.manager, gameId, who));
+    if (!found && typeof who === 'string') {
+      const game = await this.gameRepo.findOne({
+        where: { id: gameId },
+        select: { id: true, hostId: true },
+      });
+      found = game?.hostId === who;
+    }
+    if (!found) return false;
+    if (this.inGame.size >= MEMBERSHIP_CACHE_MAX) {
+      const oldest = this.inGame.values().next().value;
+      if (oldest !== undefined) this.inGame.delete(oldest);
+    }
+    this.inGame.add(key);
+    return true;
   }
 
   /**

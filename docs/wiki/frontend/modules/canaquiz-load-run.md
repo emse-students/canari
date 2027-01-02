@@ -148,7 +148,11 @@ that arrive while a game is being loaded share ONE following load, then each scr
 in memory. A reader never gets a load that started before its request, so it reads its own answer and
 the commit whose frame woke it; nothing is kept between batches, so nothing is invalidated, and no timer
 is involved. An expired question is closed by the load, once, instead of one locked transaction per
-screen. Per process: a second instance batches its own readers.
+screen. Per process: a second instance batches its own readers. Before it joins a load a caller is
+checked to be the host or a player (one row the first time that screen asks, then remembered), so a
+stranger cannot make the server read a room; the table above is a room already seen, which the lobby
+makes it. A statement that never answers would block later readers of that game on that replica until
+a restart (class doc).
 
 **Gate:** `canaquiz-state-load.integration.spec.ts` counts statements for 100 screens (at most two loads,
 8) and fails at 400 and 905 with the batching removed; `canaquiz-state-batch.spec.ts` holds the freshness

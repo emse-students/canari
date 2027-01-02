@@ -10,6 +10,7 @@
  *
  * GATED ON `SOCIAL_IT_DATABASE_URL`, like the other integration files.
  */
+import { NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -145,6 +146,21 @@ maybe('CanaQuiz state reads of a full room against PostgreSQL', () => {
     );
     return { states, cost: statements - before };
   }
+
+  it('reads one row per screen the first time it asks, and no more after', async () => {
+    const { cost } = await wholeRoomAsks();
+    expect(cost).toBeLessThanOrEqual(PLAYERS + TWO_LOADS);
+  });
+
+  it('refuses a stranger without loading the room', async () => {
+    const before = statements;
+    await expect(games.stateFor(gameId, randomUUID())).rejects.toThrow(NotFoundException);
+    await expect(games.stateFor(gameId, { guestPlayerId: randomUUID() })).rejects.toThrow(
+      NotFoundException
+    );
+    // A member is looked up as a player then as the host, a guest as a player: no load.
+    expect(statements - before).toBeLessThanOrEqual(3);
+  });
 
   it('costs two loads, not one per player, when a question opens', async () => {
     await games.start(gameId, host);

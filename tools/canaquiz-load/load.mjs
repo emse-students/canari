@@ -220,6 +220,8 @@ export async function runStep(opts, players) {
   });
   if (!next.ok) log(`step ${players}: next refused (${next.status})`);
   await sleep(Math.min(10_000, 2000 + players * 10));
+  // No more reads from here: the `end` below sends a frame too, and it is not part of this measure.
+  for (const s of open) s.onFrame = null;
   await Promise.all(stateReads);
   const fanoutMs = open.flatMap((s) => (s.frames[0] ? [s.frames[0].at - sent] : []));
 

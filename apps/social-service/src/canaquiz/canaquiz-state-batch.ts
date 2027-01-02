@@ -12,6 +12,12 @@
  * caller never gets a load that began before its own request, so it reads its own writes and the
  * commit whose signal made it ask. No timer: the window is the running load itself, and a lone caller
  * starts at once. At most one load per key runs at a time.
+ *
+ * THE PRICE OF ONE LOAD AT A TIME: a load that NEVER SETTLES blocks every later reader of that key on
+ * this replica. A load waiting for a pool connection fails after 10 s (`connectionTimeoutMillis`,
+ * app.module.ts), but a statement that never answers has no bound: the service sets neither
+ * `statement_timeout` nor `query_timeout`, so only the connection dying or a restart ends it. No timer
+ * is added here: one would only hide the statement that hangs.
  */
 export class NextBatch<T> {
   /** The load in flight per key, as a promise that settles (never rejects) when it ends. */

@@ -83,4 +83,29 @@ describe('NextBatch', () => {
     loads[1].end(2);
     await expect(second).resolves.toBe(2);
   });
+
+  it('rejects every waiter of a queued batch, once each, from one load', async () => {
+    const { batch, loads } = gate();
+    void batch.join('g');
+    const rejected = jest.fn();
+    const waiters = Array.from({ length: 3 }, () => batch.join('g').catch(rejected));
+    loads[0].end(1);
+    await tick();
+    loads[1].fail(new Error('down'));
+    await Promise.all(waiters);
+    expect(rejected).toHaveBeenCalledTimes(3);
+    expect(loads).toHaveLength(2);
+  });
+
+  it('loads afresh after a lone failure with nothing queued', async () => {
+    const { batch, loads } = gate();
+    const first = batch.join('g');
+    loads[0].fail(new Error('down'));
+    await expect(first).rejects.toThrow('down');
+    await tick();
+    const again = batch.join('g');
+    expect(loads).toHaveLength(2);
+    loads[1].end(2);
+    await expect(again).resolves.toBe(2);
+  });
 });
