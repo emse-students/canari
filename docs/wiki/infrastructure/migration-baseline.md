@@ -73,7 +73,7 @@ that release's newer files on PGlite, then compares block by block and prints bo
 - **A name or a spelling is not a difference** (`equivalence.mjs`, `compare` only; `check` stays literal): a
   constraint, index or CHECK whose definition is identical under another name, when one of the two names is
   a TypeORM hash (`PK_...`, `FK_...`, `UQ_...`, `CHK_...`, `IDX_...`, `REL_...`), each pairing once and logged as
-  `name only:`; `uuid_generate_v4()` = `gen_random_uuid()` (both random uuids); `'1'::smallint` = `1`; the name of a
+  `name only:`; `uuid_generate_v4()` = `gen_random_uuid()` (both random uuids); `'1'::smallint` and `'1'::bigint` = `1`; the name of a
   NOT NULL. Two hand-written names, a unique index against a unique constraint, and everything else stay
   differences. Column order is ignored. A later migration that drops a constraint BY NAME must allow for both.
 - A PostgreSQL 18 dump of a database built by these files compared with zero differences (2027-01-02,

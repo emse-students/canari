@@ -20,7 +20,7 @@ const NAMED_BLOCKS = {
 
 /**
  * One column default or constraint spelled two ways: `uuid_generate_v4()` and `gen_random_uuid()` both
- * make a random (v4) uuid; `'1'::smallint` is the integer literal 1; the name PostgreSQL 18 gives a
+ * make a random (v4) uuid; `'1'::smallint` and `'1'::bigint` are the integer literal 1; the name PostgreSQL 18 gives a
  * NOT NULL is only a name, the column's nullability is what is compared. Any other difference stays.
  */
 export function canonTableSpelling(sql) {

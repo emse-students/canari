@@ -337,6 +337,11 @@ END $$;`);
     expect(diffBlocks(index('"IDX_10d879ff6ab405de7a646a53e0"', ''), index('idx_t_a', ' DESC')).differences).toHaveLength(2);
     const unique = one('INDEX|uq', 'CREATE UNIQUE INDEX uq ON public.t USING btree (a);');
     expect(diffBlocks(index('"IDX_10d879ff6ab405de7a646a53e0"', ''), unique).differences).toHaveLength(2);
+    const partial = (name, where) => one(`INDEX|${name}`, `CREATE INDEX ${name} ON public.t USING btree (a)${where};`);
+    expect(diffBlocks(partial('"IDX_10d879ff6ab405de7a646a53e0"', ' WHERE (a > 0)'), partial('idx_t_a', ' WHERE (a > 1)')).differences).toHaveLength(2);
+    const fk = (name, action) => one(`CONSTRAINT|t ${name}`, `ALTER TABLE ONLY public.t${NL}    ADD CONSTRAINT ${name} FOREIGN KEY (u) REFERENCES public.u(id) ON DELETE ${action};`);
+    expect(diffBlocks(fk('"FK_0b0549fe2581e9cb57bc43f7a0e"', 'CASCADE'), fk('t_u_fkey', 'CASCADE')).differences).toEqual([]);
+    expect(diffBlocks(fk('"FK_0b0549fe2581e9cb57bc43f7a0e"', 'CASCADE'), fk('t_u_fkey', 'SET NULL')).differences).toHaveLength(2);
   });
 
   test('a second object of one definition is still reported: each name pairs once', () => {
@@ -347,8 +352,8 @@ END $$;`);
   });
 
   test('equivalent spellings of a default are equal, and every other change of a column is a difference', () => {
-    const built = table('id uuid DEFAULT public.uuid_generate_v4() NOT NULL', "n smallint DEFAULT '1'::smallint NOT NULL", 'w integer NOT NULL');
-    const live = table('id uuid DEFAULT gen_random_uuid() NOT NULL', 'n smallint DEFAULT 1 NOT NULL', 'w integer CONSTRAINT "t_old_not_null" NOT NULL');
+    const built = table('id uuid DEFAULT public.uuid_generate_v4() NOT NULL', "n smallint DEFAULT '1'::smallint NOT NULL", "b bigint DEFAULT '0'::bigint NOT NULL", 'w integer NOT NULL');
+    const live = table('id uuid DEFAULT gen_random_uuid() NOT NULL', 'n smallint DEFAULT 1 NOT NULL', 'b bigint DEFAULT 0 NOT NULL', 'w integer CONSTRAINT "t_old_not_null" NOT NULL');
     const run = (have) => diffBlocks(one('TABLE|t', built), one('TABLE|t', have)).differences;
     expect(run(live)).toEqual([]);
     for (const drift of [
