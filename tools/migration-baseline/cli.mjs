@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   REPO, SERVICES, baselinePath, buildCutReference, buildFromBaseline, buildHeadReference, cleanBuilds, compileService, cutOf, tagCommit, verifyCutCommit,
-  dumpSchema, filesAtTag, generateBaselines, newerFiles, normaliseDump, readAtTag, readBaselines, replacedFiles, ORM_SERVICES
+  dumpSchema, filesAtTag, generateBaselines, newerFiles, normaliseDump, normalisedBlocks, readAtTag, readBaselines, replacedFiles, ORM_SERVICES
 } from './lib.mjs';
 
 const LINE_BREAK = String.fromCharCode(10);
@@ -82,48 +82,53 @@ export const LIVE_ONLY = {
   'COMMENT|EXTENSION unaccent': 'created by core-service at boot'
 };
 
-/** The normalised blocks of a dump, by key line. Two objects may share a key, so each key holds a list. */
+/** The normalised blocks of a dump, by key. Two objects may share a key, so each key holds a sorted list. */
 function blocksByKey(text) {
   const out = new Map();
-  for (const block of normaliseDump(text).split(BLOCK_SEPARATOR + '-- ')) {
-    const clean = block.replace(/^-- /, '');
-    if (!clean) continue;
-    const at = clean.indexOf(LINE_BREAK);
-    const key = clean.slice(0, at);
-    out.set(key, [...(out.get(key) ?? []), clean.slice(at + 1)]);
-  }
+  for (const { key, sql } of normalisedBlocks(text)) out.set(key, [...(out.get(key) ?? []), sql].sort());
   return out;
 }
 
+/** The last comment `pg_dump` writes in plain format: without it the file stopped early. */
+const DUMP_FOOTER = /^-- PostgreSQL database dump complete$/m;
+
 /**
- * Proof 2 of the replaced files' deletion: does a live estate's `pg_dump --schema-only` hold the schema
- * the baselines + newer files build? `release` names the tag the estate RUNS, so a migration merged since
- * is not reported as missing (without it, the working tree's files are used). Returns the differing blocks
- * (with their SQL) and the live-only blocks that {@link LIVE_ONLY} excused. Throws on a dump with no
- * schema block: an unreadable input is not "every object is missing".
+ * The arguments of `compare`: one dump file and at most one `--release <tag>` (or `--release=<tag>`).
+ * Anything else throws: a misspelled flag that is ignored compares against the wrong files.
  */
-export async function compare(liveDump, { release, baselines = readBaselines() } = {}) {
-  log(`compare: ${liveDump.length} characters of live dump against ${release ?? 'the working tree'}`);
-  const live = blocksByKey(liveDump.replaceAll(String.fromCharCode(13), ''));
-  if (live.size === 0) throw new Error('the live dump holds no schema block: is it the UTF-8 output of pg_dump --schema-only?');
-  verifyCutCommit(baselines);
-  const replaced = new Set(Object.values(baselines).flatMap(replacedFiles));
-  const newer = release ? filesAtTag(release).filter((f) => !replaced.has(f)) : newerFiles(baselines);
-  const read = release ? (p) => readAtTag(release, p) : undefined;
-  const fresh = await buildFromBaseline({ baselines, newer, read, log });
-  let built;
-  try {
-    built = blocksByKey(await dumpSchema(fresh));
-  } finally {
-    await fresh.close();
+export function parseCompareArgs(args) {
+  let file;
+  let release;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--release' || arg.startsWith('--release=')) {
+      if (release !== undefined) throw new Error('--release is given twice');
+      release = arg === '--release' ? args[++i] : arg.slice('--release='.length);
+      if (!release || release.startsWith('-')) throw new Error('--release needs a tag');
+    } else if (arg.startsWith('-')) {
+      throw new Error(`unknown argument of compare: ${arg}`);
+    } else if (file !== undefined) {
+      throw new Error(`compare takes one dump file, not also ${arg}`);
+    } else {
+      file = arg;
+    }
   }
+  if (file === undefined) throw new Error('compare needs the dump file of a live estate');
+  return { file, release };
+}
+
+/**
+ * Compares two key-to-blocks maps: what baseline + newer build (`built`) and what the estate holds (`live`).
+ * A live-only block is excused only when {@link LIVE_ONLY} OWNS its key: a prototype name is not an excuse.
+ */
+export function diffBlocks(built, live) {
   const differences = [];
   const expected = [];
   for (const key of [...new Set([...built.keys(), ...live.keys()])].sort()) {
     const want = built.get(key);
     const have = live.get(key);
     if (want && have && want.join(BLOCK_SEPARATOR) === have.join(BLOCK_SEPARATOR)) continue;
-    if (!want && key in LIVE_ONLY) {
+    if (!want && Object.hasOwn(LIVE_ONLY, key)) {
       expected.push(`${key} - ${LIVE_ONLY[key]}`);
       continue;
     }
@@ -131,8 +136,40 @@ export async function compare(liveDump, { release, baselines = readBaselines() }
     const show = (label, sql) => (sql ? `${LINE_BREAK}--- ${label}${LINE_BREAK}${sql.join(BLOCK_SEPARATOR)}` : '');
     differences.push(`${key}: ${side}${show('baseline + newer', want)}${show('live', have)}`);
   }
-  log(`compare: ${differences.length} difference(s), ${expected.length} expected live-only block(s)`);
   return { differences, expected };
+}
+
+/**
+ * Proof 2 of the replaced files' deletion: does a live estate's `pg_dump --schema-only` hold the schema
+ * the baselines + newer files build? `release` names the tag the estate RUNS, so a migration merged since
+ * is not reported as missing (without it, the working tree's files are used). Returns the differing blocks
+ * (with their SQL), the live-only blocks that {@link LIVE_ONLY} excused and the commit `release` resolved
+ * to. Throws on a dump with no schema block or no final footer: an unreadable or truncated input is not
+ * "those objects are missing". `root` is the repository the tag is read from.
+ */
+export async function compare(liveDump, { release, baselines = readBaselines(), root } = {}) {
+  log(`compare: ${liveDump.length} characters of live dump against ${release ?? 'the working tree'}`);
+  const text = liveDump.replaceAll(String.fromCharCode(13), '');
+  const live = blocksByKey(text);
+  if (live.size === 0) throw new Error('the live dump holds no schema block: is it the UTF-8 output of pg_dump --schema-only?');
+  if (!DUMP_FOOTER.test(text)) throw new Error('the live dump has no "PostgreSQL database dump complete" footer: it is truncated, take it again');
+  verifyCutCommit(baselines);
+  const replaced = new Set(Object.values(baselines).flatMap(replacedFiles));
+  // The tag is resolved ONCE and the commit is what is read: `prod-released` and `dev-deployed` move.
+  const commit = release ? tagCommit(release, root) : undefined;
+  if (commit) log(`compare: ${release} is commit ${commit}`);
+  const newer = commit ? filesAtTag(commit, root).filter((f) => !replaced.has(f)) : newerFiles(baselines);
+  const read = commit ? (p) => readAtTag(commit, p, root) : undefined;
+  const fresh = await buildFromBaseline({ baselines, newer, read, log });
+  let built;
+  try {
+    built = blocksByKey(await dumpSchema(fresh));
+  } finally {
+    await fresh.close();
+  }
+  const { differences, expected } = diffBlocks(built, live);
+  log(`compare: ${differences.length} difference(s), ${expected.length} expected live-only block(s)`);
+  return { differences, expected, commit };
 }
 
 if (import.meta.main) {
@@ -144,10 +181,9 @@ if (import.meta.main) {
     } else if (cmd === 'check') {
       const diffs = await check();
       if (diffs.length) { console.error(diffs.join('\n')); process.exitCode = 1; } else log('baseline + newer files == the whole chain');
-    } else if (cmd === 'compare' && rest[0]) {
-      const i = rest.indexOf('--release');
-      if (i >= 0 && !rest[i + 1]) throw new Error('--release needs a tag');
-      const { differences, expected } = await compare(readFileSync(rest[0], 'utf8'), { release: i >= 0 ? rest[i + 1] : undefined });
+    } else if (cmd === 'compare') {
+      const { file, release } = parseCompareArgs(rest);
+      const { differences, expected } = await compare(readFileSync(file, 'utf8'), { release });
       for (const line of expected) log(`expected: ${line}`);
       if (differences.length) { console.error(differences.join(BLOCK_SEPARATOR)); process.exitCode = 1; } else log('the live schema == baseline + newer files');
     } else if (cmd === 'normalise') {

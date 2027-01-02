@@ -68,7 +68,8 @@ that release's newer files on PGlite, then compares block by block and prints bo
 
 - **Only six live-only blocks are excused, by name** (`LIVE_ONLY` in `cli.mjs`): the runner's ledger and its
   key, and the `pg_trgm` and `unaccent` extensions with their comments. A new excuse names its creator.
-- A CRLF dump is read as LF. An input with no schema block is refused, never read as an empty database.
+- A CRLF dump is read as LF. An input with no schema block, or without `pg_dump`'s final footer (truncated), is
+  refused, never read as missing objects. An unknown argument is refused, and the commit the tag resolved to is printed.
 - A PostgreSQL 18 dump of a database built by these files compared with zero differences (2027-01-02,
   throwaway container), so a difference on an estate is not the dump tool's version.
 

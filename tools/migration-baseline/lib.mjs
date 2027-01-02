@@ -413,11 +413,20 @@ export function canonArrayCasts(sql) {
  * objects were created in.
  */
 export function normaliseDump(text) {
-  return parseDump(text)
-    .filter((b) => !(b.type === 'EXTENSION' && b.name === 'plpgsql') && !(b.type === 'COMMENT' && b.name === 'EXTENSION plpgsql'))
-    .map((b) => `-- ${b.key}\n${canonArrayCasts(b.type === 'TABLE' ? sortColumns(b.sql) : b.sql)}`)
+  return normalisedBlocks(text)
+    .map((b) => `-- ${b.key}\n${b.sql}`)
     .sort()
     .join('\n\n');
+}
+
+/**
+ * {@link normaliseDump}'s blocks before they are joined, as `{ key, sql }`. A comparison by key reads THESE:
+ * a function body may hold a blank line then a `--` comment, so the joined string cannot be split again.
+ */
+export function normalisedBlocks(text) {
+  return parseDump(text)
+    .filter((b) => !(b.type === 'EXTENSION' && b.name === 'plpgsql') && !(b.type === 'COMMENT' && b.name === 'EXTENSION plpgsql'))
+    .map((b) => ({ key: b.key, sql: canonArrayCasts(b.type === 'TABLE' ? sortColumns(b.sql) : b.sql) }));
 }
 
 export const PREAMBLE = [
