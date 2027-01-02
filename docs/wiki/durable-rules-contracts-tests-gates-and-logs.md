@@ -39,3 +39,5 @@ This page holds the rules for tests that must give the same verdict everywhere, 
 
 - [development](development.md), [cicd](cicd.md), [testing-methodology](testing-methodology.md)
 - [chat-delivery](services/chat-delivery.md), [chat-delivery reports](services/chat-delivery-mls-reports.md)
+
+- **An empty rejection handler is a TAIL or it is a swallowed failure.** Before writing `.catch(() => {})`, `=> undefined` or `=> null`, ask whether it is the ONLY reader of the rejection. Another reader has it: keep it, and name that reader in a comment. A value the caller branches on: the branch logs. Nobody else reads it: `swallowed(tag, what)` (`utils/swallowed.ts`), or `readJsonBody` for a refusal's body. Do not log a tail: the failure would be said twice. `silentCatchRatchet.test.ts` holds the count per file.

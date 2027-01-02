@@ -3,7 +3,7 @@ import { relativeTo, sourceFiles } from '../../test/sourceTree';
 import { countSilentCatches } from '../../test/silentCatches';
 
 /**
- * The ratchet of the silent-catch triage (backlog entry "browser storage and frontend hygiene"):
+ * The ratchet of the silent-catch triage (durable rules, "contracts: tests, gates and logs"):
  * a rejection handler that returns nothing (`.catch(() => {})`, `=> undefined`, `=> null`) is
  * either a LEGITIMATE TAIL (another reader has the rejection), a VALUE whose caller branches and
  * logs, or a swallowed failure, which must use `swallowed(tag, what)` (`utils/swallowed.ts`).
@@ -25,7 +25,7 @@ const ALLOWED: Record<string, number> = {
   'lib/mls-client/mlsStatePersister.ts': 3,
   'lib/mls-client/progressDeadline.ts': 1,
   'lib/mobile/quickReplyDrain.ts': 1,
-  'lib/services/BaseMlsService.ts': 10,
+  'lib/services/BaseMlsService.ts': 9,
   'lib/services/callGroupCurrent.ts': 3,
   'lib/services/TauriMlsService.ts': 1,
   'lib/utils/callKeyRollover.ts': 1,

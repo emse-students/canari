@@ -956,6 +956,7 @@ closed:
 | `close` event | the system's forced close (suspension, site data cleared) | dropped; the next call opens a new one |
 | `versionchange` | another document upgrades or deletes the database | the store's hook answers `close` (default) or `keep` |
 | `db.transaction()` throws `InvalidStateError` | the close-pending flag is set, the event not yet delivered | classified AT THE THROW as `IdbConnectionClosedError`, dropped, reopened ONCE |
+| a request or commit fails with WebKit's `UnknownError` "Connection to Indexed Database server lost" | the server was lost after the transaction began | `idbConnection.serverLost`, dropped; NOT retried. `idbRequest` / `idbCommitted` reject typed, a store's own wrapper rejects raw |
 
 **Why it terminates.** `IdbConnection.transaction()` reopens exactly once: a fresh connection closed
 again before its first transaction is a store the system refuses, and the typed
