@@ -5,6 +5,7 @@ import fr.emse.canari.upload.AwayRunState
 import fr.emse.canari.upload.PartVerdict
 import fr.emse.canari.upload.awayUrlAccepted
 import fr.emse.canari.upload.isUploadId
+import fr.emse.canari.upload.keepAwayPart
 import fr.emse.canari.upload.needsAwayRun
 import fr.emse.canari.upload.partFileName
 import fr.emse.canari.upload.partIndexOf
@@ -13,9 +14,12 @@ import fr.emse.canari.upload.sendAwayParts
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -87,16 +91,16 @@ class AwayPartsTest {
     @Test
     fun `parts written while a run runs add one run behind it, not one each`() {
         val runs = mutableListOf(AwayRunState.RUNNING)
-        repeat(22) { if (needsAwayRun(runs)) runs += AwayRunState.WAITING }
-        assertEquals(listOf(AwayRunState.RUNNING, AwayRunState.WAITING), runs)
+        repeat(22) { if (needsAwayRun(runs)) runs += AwayRunState.BLOCKED }
+        assertEquals(listOf(AwayRunState.RUNNING, AwayRunState.BLOCKED), runs)
     }
 
     @Test
     fun `a run not yet started is enough for every part`() {
         val runs = mutableListOf<AwayRunState>()
-        repeat(22) { if (needsAwayRun(runs)) runs += AwayRunState.WAITING }
-        assertEquals(listOf(AwayRunState.WAITING), runs)
-        assertTrue(needsAwayRun(listOf(AwayRunState.FINISHED, AwayRunState.FINISHED)))
+        repeat(22) { if (needsAwayRun(runs)) runs += AwayRunState.BLOCKED }
+        assertEquals(listOf(AwayRunState.BLOCKED), runs)
+        assertTrue(needsAwayRun(listOf(AwayRunState.SUCCEEDED, AwayRunState.FAILED, AwayRunState.CANCELLED)))
     }
 
     @Test
@@ -106,17 +110,51 @@ class AwayPartsTest {
         val sent = mutableListOf<Int>()
         sendAwayParts(dir, { false }) { index, _ ->
             File(dir, partFileName(1)).writeBytes(byteArrayOf(1))
-            if (needsAwayRun(runs)) runs += AwayRunState.WAITING
+            if (needsAwayRun(runs)) runs += AwayRunState.BLOCKED
             sent += index
             held
         }
         assertEquals(listOf(0), sent)
-        assertEquals(listOf(AwayRunState.RUNNING, AwayRunState.WAITING), runs)
+        assertEquals(listOf(AwayRunState.RUNNING, AwayRunState.BLOCKED), runs)
         sendAwayParts(dir, { false }) { index, _ ->
             sent += index
             held
         }
         assertEquals(listOf(0, 1), sent)
+    }
+
+    private val queued = CompletableFuture.completedFuture(Unit)
+
+    @Test
+    fun `a running run gets one behind it and a waiting one none`() {
+        for (state in AwayRunState.entries) {
+            var enqueued = 0
+            keepAwayPart(dirOf(), 0, byteArrayOf(0), { listOf(state) }) {
+                enqueued++
+                queued
+            }
+            val waiting = state == AwayRunState.ENQUEUED || state == AwayRunState.BLOCKED
+            assertEquals(state.name, if (waiting) 0 else 1, enqueued)
+        }
+    }
+
+    @Test
+    fun `the runs are read once the part has its name`() {
+        val dir = dirOf()
+        var listed = emptyList<String>()
+        keepAwayPart(dir, 3, byteArrayOf(3), {
+            listed = dir.list()!!.toList()
+            emptyList()
+        }) { queued }
+        assertEquals(listOf(partFileName(3)), listed)
+    }
+
+    @Test
+    fun `the part is kept only once its run is known to be queued`() {
+        val failed = CompletableFuture<Unit>().apply { completeExceptionally(IOException("database")) }
+        assertThrows(ExecutionException::class.java) {
+            keepAwayPart(dirOf(), 0, byteArrayOf(0), { emptyList() }) { failed }
+        }
     }
 
     @Test

@@ -12,15 +12,13 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
-import androidx.work.WorkInfo
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import fr.emse.canari.upload.AwayRun
 import fr.emse.canari.upload.AwayRunState
 import fr.emse.canari.upload.awayUrlAccepted
 import fr.emse.canari.upload.isUploadId
-import fr.emse.canari.upload.needsAwayRun
-import fr.emse.canari.upload.partFileName
+import fr.emse.canari.upload.keepAwayPart
 import fr.emse.canari.upload.sendAwayParts
 import java.io.File
 import java.io.IOException
@@ -28,6 +26,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /**
@@ -113,13 +112,15 @@ class AwayUploadWorker(context: Context, params: WorkerParameters) : Worker(cont
             }
             files.execute {
                 try {
-                    val dir = sessionDir(context, id)
-                    dir.mkdirs()
-                    val partial = File(dir, "${partFileName(index)}.tmp")
-                    partial.writeBytes(Base64.decode(base64, Base64.DEFAULT))
-                    if (!partial.renameTo(File(dir, partFileName(index)))) throw IOException("rename refused")
-                    // After the rename: a run counted as waiting must be able to list this part.
-                    queueRun(context, id, url, ticket)
+                    val work = WorkManager.getInstance(context)
+                    val queued = keepAwayPart(
+                        sessionDir(context, id),
+                        index,
+                        Base64.decode(base64, Base64.DEFAULT),
+                        runs = { work.getWorkInfosForUniqueWork(workName(id)).get().map { AwayRunState.valueOf(it.state.name) } },
+                        enqueue = { enqueue(work, id, url, ticket) },
+                    )
+                    Log.d(TAG, "part: session $id, run queued=$queued (else one is waiting)") // log-safe: a random session id and a boolean
                     done(true)
                 } catch (e: IOException) {
                     Log.e(TAG, "part: not written, the app sends it on return: ${e.javaClass.simpleName}") // log-safe: class name only
@@ -128,7 +129,7 @@ class AwayUploadWorker(context: Context, params: WorkerParameters) : Worker(cont
                     Log.e(TAG, "part: not base64, not written")
                     done(false)
                 } catch (e: ExecutionException) {
-                    Log.e(TAG, "part: no run queued, the app sends it on return: ${e.javaClass.simpleName}") // log-safe: class name only
+                    Log.e(TAG, "part: no run queued, the app sends it on return: ${e.javaClass.simpleName}, cause ${e.cause?.javaClass?.simpleName}") // log-safe: class names only
                     done(false)
                 } catch (e: InterruptedException) {
                     Log.e(TAG, "part: interrupted before a run was known, the app sends it on return")
@@ -164,15 +165,8 @@ class AwayUploadWorker(context: Context, params: WorkerParameters) : Worker(cont
             }
         }
 
-        /** Queues a run over [id]'s parts unless one is already waiting to list them ([needsAwayRun]). */
-        private fun queueRun(context: Context, id: String, url: String, ticket: String) {
-            val work = WorkManager.getInstance(context)
-            val runs = work.getWorkInfosForUniqueWork(workName(id)).get().map { runState(it.state) }
-            if (!needsAwayRun(runs)) {
-                Log.d(TAG, "queueRun: session $id has a run waiting, it will send this part") // log-safe: a random session id
-                return
-            }
-            Log.d(TAG, "queueRun: session $id, a run is queued (running=${AwayRunState.RUNNING in runs})") // log-safe: a random session id and a boolean
+        /** Queues a run over [id]'s parts; when one is needed is [keepAwayPart]'s decision. */
+        private fun enqueue(work: WorkManager, id: String, url: String, ticket: String): Future<*> {
             val request = OneTimeWorkRequestBuilder<AwayUploadWorker>()
                 .setInputData(
                     Data.Builder().putString(KEY_ID, id).putString(KEY_URL, url).putString(KEY_TICKET, ticket).build()
@@ -184,15 +178,8 @@ class AwayUploadWorker(context: Context, params: WorkerParameters) : Worker(cont
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 request.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             }
-            // Appended, never kept: a running run past its listing would miss this part. Awaited, so the
-            // next part's read sees this run.
-            work.enqueueUniqueWork(workName(id), ExistingWorkPolicy.APPEND_OR_REPLACE, request.build()).result.get()
-        }
-
-        private fun runState(state: WorkInfo.State): AwayRunState = when (state) {
-            WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> AwayRunState.WAITING
-            WorkInfo.State.RUNNING -> AwayRunState.RUNNING
-            WorkInfo.State.SUCCEEDED, WorkInfo.State.FAILED, WorkInfo.State.CANCELLED -> AwayRunState.FINISHED
+            // Appended, never kept: a running run past its listing would miss this part.
+            return work.enqueueUniqueWork(workName(id), ExistingWorkPolicy.APPEND_OR_REPLACE, request.build()).result
         }
     }
 }
