@@ -194,7 +194,4 @@ L'association Rootz - EMSE
 
 - No export tooling: each export is assembled by hand from section 3; a script producing the JSON
   per service would remove the risk of a forgotten table.
-- The erasure fan-out is being made complete, with retries (see
-  [register](register-of-processing.md#2-canari)); until it ships, an erasure request also needs
-  the listed tables checked by hand.
 - The off-repository location of the request log is not recorded.

@@ -482,6 +482,7 @@ private key is held off the host and is needed only to restore.
 | --- | --- | --- |
 | `BACKUP_GPG_RECIPIENT_FILE` | the backup account's environment or crontab line; default `$HOME/.config/canari/backup-recipient.pub` (the deploy account's home) | the PUBLIC key only, armored; a file holding a private key is refused |
 | `BACKUP_GPG_RECIPIENT_PUB` | GitHub repository VARIABLE (not a secret), the armored public key | written to the path above by the `Install the backup encryption public key` step of `serve-prod.yml` on every production deploy (refused when empty, not a public key block, or naming a private one; rewritten only on a change). Rotation: replace the variable, then deploy |
+| `SKY_BACKUP_DIR`, `SKY_BACKUP_SSH_PATH`, `SKY_BACKUP_SSH_HOST` | crontab-wide lines of the deploy account (optional) | read by the daily backup report only: Sky's local archive directory, its offsite directory and, when not `BACKUP_SSH_HOST`, its offsite host; unset = not checked, with a NOTICE ([backup](../docs/wiki/infrastructure/backup.md#skys-archive-and-its-offsite-copy-2027-01-02)) |
 | the key pair | generated OFF the host by the owner | public half set as the variable above; private half stored in two off-host places, never in the repository or a GitHub secret |
 |  `canari-backup-gpg:<hash>` image | built on the host by `docker build` (stdin) from `infrastructure/backup/Dockerfile.gpg`, tag = hash of that file, automatically on first use and after a change | needs registry access once for `alpine` and its `gnupg` package; no host package |
 | `RESTORE_GPG_KEY_FILE`, `RESTORE_GPG_PASSPHRASE_FILE` | exported at restore time only, deleted after | the private key (and its passphrase) for `restore.sh` |
@@ -599,6 +600,9 @@ sudo -u canari crontab -e
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # Required, no default in the repository: <user>@<offsite-host>, or empty for no offsite copy.
 BACKUP_SSH_HOST=<backup-user>@<offsite-host>
+# Optional, so the daily report also checks Sky's backups (its own crontab line writes them).
+SKY_BACKUP_DIR=<sky-backup-dir>
+SKY_BACKUP_SSH_PATH=<sky-offsite-dir>
 30 3 * * * cd /home/canari/canari && ./infrastructure/backup/backup.sh >> /home/canari/backups/backup.log 2>&1
 0 4 * * * cd /home/canari/canari && ./infrastructure/backup/backup-objects.sh >> /home/canari/backups/backup-objects.log 2>&1
 # Egress ledger, one sample a minute - see egress-probe/README.md
