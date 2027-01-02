@@ -26,12 +26,20 @@ pub enum CustomTabOutcome {
     Dismissed,
 }
 
-/// What `open_custom_tab` answers: `{ "outcome": "completed" | "cancelled" | "handedOff" }`.
+/// What `open_custom_tab` answers: `{ "outcome": "completed" | "cancelled" | "handedOff" }`, plus
+/// `callbackUrl` when an iOS session asked for an `https` return completed.
 /// Deserialising it here is the type boundary - an outcome the native side invents and this enum
 /// does not name fails the command instead of reaching the page as a string nobody handles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenCustomTabResponse {
     pub outcome: CustomTabOutcome,
+    /// The address an `https` return came back on. It carries the authorization code: never logged.
+    #[serde(
+        default,
+        rename = "callbackUrl",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub callback_url: Option<String>,
 }
 
 #[cfg(test)]
@@ -51,6 +59,17 @@ mod tests {
             assert_eq!(parsed.outcome, outcome);
             assert_eq!(serde_json::to_string(&parsed).unwrap(), json);
         }
+    }
+
+    #[test]
+    fn the_https_callback_address_crosses_the_boundary() {
+        let json = r#"{"outcome":"completed","callbackUrl":"https://x.example/cb?code=1"}"#;
+        let parsed: OpenCustomTabResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            parsed.callback_url.as_deref(),
+            Some("https://x.example/cb?code=1")
+        );
+        assert_eq!(serde_json::to_string(&parsed).unwrap(), json);
     }
 
     #[test]

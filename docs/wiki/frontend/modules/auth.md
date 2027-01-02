@@ -56,12 +56,47 @@ that secret. What authentik refuses is measured by `infrastructure/authentik/tes
   failing with a CSRF-shaped error rather than a named one. The cost accepted: a sign-in started in
   one context and finished in another must be started again, and it says so.
 - **What it does not close.** PKCE binds a code to a verifier, not to an app: on a phone the redirect
-  is the `fr.emse.canari://callback` custom scheme, which the OS does not verify. That is the next
-  step, an `https` callback on a claimed host (in the backlog).
+  is the `fr.emse.canari://callback` custom scheme, which the OS does not verify. The step after it
+  is [the `https` return](#the-phone-sign-ins-https-return), built and switched off.
 - **No `nonce`.** The authorize request carries none, and nothing checks one: the id_token is
   fetched by core-service straight from the token endpoint over TLS, bound to the code (and now to
   the verifier), never received through the browser, so the replay a `nonce` guards against has no
   path here. The client keeps that id_token only as the sign-out's `id_token_hint`.
+
+### The phone sign-in's https return
+
+A verified `https` address can only be received by this app, which a custom scheme cannot promise
+(principle 1 of the [charter](../../../principes.md)). Built 2027-01-02 and **switched off**
+(`HTTPS_SIGN_IN_SERVED` in `lib/mobile/signInCallback.ts`).
+
+**Decisions (lead, 2027-01-02, during the owner's absence; reversible).**
+
+1. **iOS below 17.4 keeps the custom scheme**, which therefore stays registered; the minimum version
+   is not raised for this.
+2. **Only `/auth/mobile-callback` is claimed, on the production link hosts**, and the dev provider
+   registers `https://canari.emse.fr/auth/mobile-callback`. No build claims the dev host: an Android
+   older than 12 drops every App Link when one claimed host fails to verify.
+
+**Who asks for it:** dev builds only (`VITE_DEPLOY_ENVIRONMENT`), Android and iOS 17.4+, once the
+switch is on. Production builds and providers are unchanged.
+
+| Platform | How the code comes back |
+| --- | --- |
+| Android | the App Link (exact path in `tauri.conf.json`) reaches the deep-link plugin; `appLinkRouter` reads it as the callback (`isHttpsSignInCallback`) |
+| iOS 17.4+ | `ASWebAuthenticationSession` watches `.https(host:path:)` and the plugin answers the address to the page, never re-opening it through the scheme |
+
+iOS needs the host associated by `webcredentials` (entitlement and association file) as well as the
+claimed path. Apple's [callback page](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession/callback/https(host:path:))
+requires an associated domain without naming the service; `webcredentials` is what developers report
+the system asks for, so only the iPhone probe settles it.
+
+**Why a switch.** The association file ships with the web deploy and the redirect URI with the
+blueprint apply, both at a **stable**. A dev build that sent the URI before that would be answered
+"Redirect URI Error" and nobody could sign in on it. Turn the switch on in its own change, after
+the stable that carries both. **The probe is then the next alpha, on the bench phones, signed out:**
+a sign-in on the iPhone and on the Mi 9T must come back into the app, not to Safari or Chrome. On
+Android that is the unproven half: a Custom Tab may keep a redirect to itself. Production's
+providers take the URI only once both pass.
 
 ### How many `GET /api/version` a boot and a return cost (2026-12-20)
 

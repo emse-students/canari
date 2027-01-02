@@ -28,6 +28,9 @@ pub struct CustomTabs<R: Runtime>(PluginHandle<R>);
 #[derive(Serialize)]
 struct OpenCustomTabPayload {
     url: String,
+    /// The `https` return the iOS session watches for; absent for our own scheme.
+    #[serde(rename = "callbackUrl", skip_serializing_if = "Option::is_none")]
+    callback_url: Option<String>,
 }
 
 impl<R: Runtime> CustomTabs<R> {
@@ -36,9 +39,13 @@ impl<R: Runtime> CustomTabs<R> {
     ///
     /// ASYNC ON PURPOSE: on iOS the answer comes when the sheet goes away - a sign-in can hold it
     /// for minutes - and the blocking `run_mobile_plugin` would pin a runtime worker that long.
-    pub async fn open_custom_tab(&self, url: String) -> crate::Result<OpenCustomTabResponse> {
+    pub async fn open_custom_tab(
+        &self,
+        url: String,
+        callback_url: Option<String>,
+    ) -> crate::Result<OpenCustomTabResponse> {
         self.0
-            .run_mobile_plugin_async("openCustomTab", OpenCustomTabPayload { url })
+            .run_mobile_plugin_async("openCustomTab", OpenCustomTabPayload { url, callback_url })
             .await
             .map_err(Into::into)
     }
@@ -49,7 +56,13 @@ impl<R: Runtime> CustomTabs<R> {
     /// `handedOff` (Android) or `dismissed` (iOS, when the page goes away).
     pub async fn open_payment_page(&self, url: String) -> crate::Result<OpenCustomTabResponse> {
         self.0
-            .run_mobile_plugin_async("openPaymentPage", OpenCustomTabPayload { url })
+            .run_mobile_plugin_async(
+                "openPaymentPage",
+                OpenCustomTabPayload {
+                    url,
+                    callback_url: None,
+                },
+            )
             .await
             .map_err(Into::into)
     }

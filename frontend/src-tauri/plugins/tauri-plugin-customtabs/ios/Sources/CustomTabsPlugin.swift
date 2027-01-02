@@ -57,11 +57,18 @@ class CustomTabsPlugin: Plugin, ASWebAuthenticationPresentationContextProviding,
 
   class OpenCustomTabArgs: Decodable {
     let url: String
+    /// The `https` return to watch for instead of our scheme (iOS 17.4+); absent for the scheme.
+    let callbackUrl: String?
   }
 
   /// Opens `url` in an ASWebAuthenticationSession. `callbackURLScheme` is this app's own
   /// registered scheme (fr.emse.canari) - the session watches for a redirect to it and treats
   /// that as completion.
+  ///
+  /// With `callbackUrl` it watches for that `https` address instead (a host associated with the app,
+  /// `webcredentials`), and answers it back as `callbackUrl`: it is handed to the page in the invoke
+  /// answer and never re-opened through the scheme, which another app may register. The page asks for
+  /// it only from iOS 17.4 (`signInCallback.ts`), so below it this is a refusal, not a fallback.
   ///
   /// Resolves `{ outcome: "completed" }` once the callback has been handed to the shared deep-link
   /// pipeline (hooks.client.ts), `{ outcome: "cancelled" }` when the user closed the sheet, and
@@ -93,10 +100,7 @@ class CustomTabsPlugin: Plugin, ASWebAuthenticationPresentationContextProviding,
 
       // Weak: the session owns this handler, so a strong reference back would keep it alive for ever.
       weak var created: ASWebAuthenticationSession?
-      let session = ASWebAuthenticationSession(
-        url: url,
-        callbackURLScheme: "fr.emse.canari"
-      ) { [weak self] callbackURL, error in
+      let completion: (URL?, Error?) -> Void = { [weak self] callbackURL, error in
         // The completion handler's queue is not documented; the pending pair is main-queue state.
         DispatchQueue.main.async {
           guard let self, let created, let current = self.pending, current.session === created
@@ -107,6 +111,23 @@ class CustomTabsPlugin: Plugin, ASWebAuthenticationPresentationContextProviding,
           self.pending = nil
           self.settle(current.invoke, callbackURL: callbackURL, error: error)
         }
+      }
+
+      let session: ASWebAuthenticationSession
+      if let raw = args.callbackUrl {
+        guard #available(iOS 17.4, *), let callback = URL(string: raw), let host = callback.host
+        else {
+          CustomTabsLog.log.error(
+            "[CustomTabsPlugin] ERROR openCustomTab: an https callback this iOS or this address cannot take")
+          invoke.reject("https callback not available")
+          return
+        }
+        CustomTabsLog.log.notice("[CustomTabsPlugin] openCustomTab: watching for the https callback")
+        session = ASWebAuthenticationSession(
+          url: url, callback: .https(host: host, path: callback.path), completionHandler: completion)
+      } else {
+        session = ASWebAuthenticationSession(
+          url: url, callbackURLScheme: "fr.emse.canari", completionHandler: completion)
       }
       created = session
 
@@ -128,6 +149,12 @@ class CustomTabsPlugin: Plugin, ASWebAuthenticationPresentationContextProviding,
 
   /// Answers the invoke for a session that ended: the outcome the page decides its button from.
   private func settle(_ invoke: Invoke, callbackURL: URL?, error: Error?) {
+    if let callbackURL, error == nil, callbackURL.scheme == "https" {
+      // Never logged: it carries the authorization code.
+      CustomTabsLog.log.notice("[CustomTabsPlugin] session completed on the https callback - handed to the page")
+      invoke.resolve(["outcome": "completed", "callbackUrl": callbackURL.absoluteString])
+      return
+    }
     if let callbackURL, error == nil {
       CustomTabsLog.log.notice("[CustomTabsPlugin] session completed - re-dispatching the callback to the app scheme")
       // `completed` is answered only once the re-dispatch is KNOWN to have reached the app: the

@@ -65,6 +65,12 @@ export function parseCustomTabOutcome(answer: unknown): CustomTabOutcome {
   return known;
 }
 
+/** An `https` sign-in return the iOS session is asked to watch for, and who takes the address. */
+export interface HttpsCallbackRequest {
+  redirectUri: string;
+  onCallback: (callbackUrl: string) => void;
+}
+
 /** A sign-in page address the allowlist refused: a typed refusal, never read from its message. */
 export class SignInPageRefusedError extends Error {
   constructor() {
@@ -83,13 +89,32 @@ export class SignInPageRefusedError extends Error {
  * a {@link SignInPageRefusedError} without calling the plugin; the URL is never logged (it carries
  * the OIDC state).
  */
-export async function openCustomTab(url: string): Promise<CustomTabOutcome> {
+export async function openCustomTab(
+  url: string,
+  https?: HttpsCallbackRequest
+): Promise<CustomTabOutcome> {
   if (!isSignInUrl(url)) {
     console.error('[customTabs] ERROR refused a sign-in page that is not on the identity provider');
     throw new SignInPageRefusedError();
   }
   Log.d('customTabs', 'opening the sign-in page in the in-app browser');
-  return parseCustomTabOutcome(await invoke(customTabsCommand('openCustomTab'), { url }));
+  const answer = await invoke(customTabsCommand('openCustomTab'), {
+    url,
+    ...(https ? { callbackUrl: https.redirectUri } : {}),
+  });
+  const outcome = parseCustomTabOutcome(answer);
+  if (https && outcome === 'completed') {
+    // The system hands an `https` callback to the session only, never to the app's link delivery.
+    const returned = (answer as { callbackUrl?: unknown }).callbackUrl;
+    if (typeof returned !== 'string') {
+      console.error('[customTabs] ERROR the session completed and handed no callback address back');
+      throw new Error('the in-app browser completed without the https callback address');
+    }
+    // Never logged: it carries the authorization code.
+    Log.d('customTabs', 'the https callback came back through the session');
+    https.onCallback(returned);
+  }
+  return outcome;
 }
 
 /**

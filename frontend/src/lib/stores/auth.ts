@@ -31,9 +31,11 @@ import { coreUrl } from '$lib/utils/apiUrl';
 import { showToast } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
 import {
+  OIDC_MOBILE_HTTPS_REDIRECT_URI,
   OIDC_MOBILE_POST_LOGOUT_URI,
   OIDC_MOBILE_REDIRECT_URI,
 } from '$lib/mobile/appSiteAssociation';
+import { nativeHttpsCallback, usesHttpsSignInCallback } from '$lib/mobile/signInCallback';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { discardSharedOut } from '$lib/sharing/shareOutCleanup';
 import { eraseAwayUploads } from '$lib/utils/awayUpload';
@@ -44,6 +46,7 @@ import { showConfirm } from '$lib/stores/confirm.svelte';
 import { eraseFormDraftCopies } from '$lib/forms/draftCopies';
 import { eraseAnswerCopies } from '$lib/forms/answerCopyStore';
 import { eraseComposerMedia } from '$lib/posts/composerMediaStore';
+import { swallowed } from '$lib/utils/swallowed';
 import { eraseIncomingShare } from '$lib/mobile/incomingShareSignOut';
 import { endPushRegistration } from '$lib/services/PushNotificationService';
 import { pathWithoutFragment } from '$lib/utils/logSanitize';
@@ -621,9 +624,10 @@ function oidcRedirectUri(): string {
   if (configured) return configured;
   // On Tauri mobile (Android + iOS) use a custom-scheme deep link so Authentik
   // redirects back to the app via the OS URL handler (Android intent-filter /
-  // iOS CFBundleURLTypes) rather than navigating the main WebView away.
+  // iOS CFBundleURLTypes) rather than navigating the main WebView away. A dev build may ask for
+  // the verified `https` return instead (`signInCallback.ts`).
   if (isMobileTauriRuntime()) {
-    return OIDC_MOBILE_REDIRECT_URI;
+    return usesHttpsSignInCallback() ? OIDC_MOBILE_HTTPS_REDIRECT_URI : OIDC_MOBILE_REDIRECT_URI;
   }
   return `${window.location.origin}/auth/callback`;
 }
@@ -717,7 +721,19 @@ export async function startOidcLogin(
   // THE ANSWER IS THE BROWSER'S END, NOT ITS OPENING (2026-11-04): on iOS a sheet the user closed
   // raises no visibility, focus or foreground edge, so the page can only learn it from here.
   if (isMobileTauriRuntime()) {
-    const outcome = await openCustomTab(authUrl);
+    const httpsReturn = nativeHttpsCallback(redirectUri);
+    const outcome = await openCustomTab(
+      authUrl,
+      httpsReturn
+        ? {
+            redirectUri: httpsReturn,
+            onCallback: (callbackUrl) =>
+              void import('$lib/mobile/appLinkRouter')
+                .then(({ processAppLinks }) => processAppLinks([callbackUrl]))
+                .catch(swallowed('AUTH', 'routing the https sign-in callback')),
+          }
+        : undefined
+    );
     alog(`login: in-app browser ended (${outcome})`);
     return outcome;
   }

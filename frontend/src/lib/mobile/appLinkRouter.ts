@@ -1,5 +1,5 @@
 import { resolve } from '$app/paths';
-import { OIDC_SIGNED_OUT_HOST } from '$lib/mobile/appSiteAssociation';
+import { isHttpsSignInCallback, OIDC_SIGNED_OUT_HOST } from '$lib/mobile/appSiteAssociation';
 import { chatTargetOfLink } from '$lib/mobile/chatLinkTarget';
 import { appRouteForDeepLink, proposalQueueAssociationId } from '$lib/mobile/deepLinkRoutes';
 import { parseOwnLink } from '$lib/mobile/ownSchemeLink';
@@ -42,8 +42,11 @@ function routeAppLinks(urls: string[]): void {
       const web = own ? null : new URL(url);
       console.log('[hooks] Parsed link:', own ? 'own scheme' : `protocol: ${web?.protocol}`);
 
+      // A sign-in returning on a claimed host is a callback, not a page to open.
+      const httpsCallback = web !== null && isHttpsSignInCallback(web);
+
       // Public web link (App Link / universal link): https://canari.emse.fr/posts/…
-      if (web && (web.protocol === 'https:' || web.protocol === 'http:')) {
+      if (web && !httpsCallback && (web.protocol === 'https:' || web.protocol === 'http:')) {
         if (openClaimedAppLink(web.href)) continue;
       }
 
@@ -247,18 +250,19 @@ function routeAppLinks(urls: string[]): void {
         continue;
       }
 
-      // Only handle OIDC callback scheme
-      if (!own || own.name !== 'callback') {
+      // Only handle the OIDC callback: our scheme's, or the claimed `https` return
+      const callback = httpsCallback ? web : own?.name === 'callback' ? own : null;
+      if (!callback) {
         console.log('[hooks] URL is not our deep link, ignoring');
         noteOpenRoutedNowhere('a link that is not ours');
         continue;
       }
 
       // Extract OIDC parameters
-      const code = own.searchParams.get('code');
-      const state = own.searchParams.get('state');
-      const error = own.searchParams.get('error');
-      const error_description = own.searchParams.get('error_description');
+      const code = callback.searchParams.get('code');
+      const state = callback.searchParams.get('state');
+      const error = callback.searchParams.get('error');
+      const error_description = callback.searchParams.get('error_description');
 
       console.log('[hooks] Deep-link parameters:', {
         has_code: !!code,

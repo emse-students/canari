@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MOBILE_APP_PROTOCOL } from '$lib/mobile/appSiteAssociation';
+import {
+  MOBILE_APP_PROTOCOL,
+  OIDC_MOBILE_HTTPS_REDIRECT_URI,
+} from '$lib/mobile/appSiteAssociation';
 import { processAppLinks } from './appLinkRouter';
 
 const goto = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
@@ -136,5 +139,20 @@ describe('processAppLinks closes the in-app payer page on the payment return', (
     processAppLinks([`${MOBILE_APP_PROTOCOL}//notifications`], Promise.resolve());
     await vi.waitFor(() => expect(goto).toHaveBeenCalledTimes(1));
     expect(closePayerPage).not.toHaveBeenCalled();
+  });
+});
+
+describe('processAppLinks takes the https sign-in return as the callback', () => {
+  beforeEach(() => {
+    goto.mockClear();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  it('routes the code to /auth/callback, and logs no parameter', async () => {
+    const log = vi.spyOn(console, 'log');
+    processAppLinks([`${OIDC_MOBILE_HTTPS_REDIRECT_URI}?code=c-1&state=s-1`], Promise.resolve());
+    await vi.waitFor(() => expect(goto).toHaveBeenCalledTimes(1));
+    expect(goto).toHaveBeenCalledWith('/auth/callback?code=c-1&state=s-1');
+    expect(JSON.stringify(log.mock.calls)).not.toContain('c-1');
   });
 });

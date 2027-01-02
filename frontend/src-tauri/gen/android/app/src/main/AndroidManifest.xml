@@ -427,6 +427,7 @@
                 <data android:path="/shop" />
                 <data android:path="/bookings" />
                 <data android:path="/" />
+                <data android:path="/auth/mobile-callback" />
                 
                 <data android:pathPrefix="/posts/" />
                 <data android:pathPrefix="/forms/" />

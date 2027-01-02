@@ -11,17 +11,18 @@ use crate::OpenCustomTabResponse;
 pub(crate) async fn open_custom_tab<R: Runtime>(
     app: AppHandle<R>,
     url: String,
+    callback_url: Option<String>,
 ) -> crate::Result<OpenCustomTabResponse> {
     // The webview may be asked by an injected script: only the identity provider's https pages
     // open here, whatever the platform (this is the only check: native has no copy).
     crate::url_gate::check_sign_in_url(&url)?;
     #[cfg(mobile)]
     {
-        app.custom_tabs().open_custom_tab(url).await
+        app.custom_tabs().open_custom_tab(url, callback_url).await
     }
     #[cfg(not(mobile))]
     {
-        let _ = (app, url);
+        let _ = (app, url, callback_url);
         Err(crate::Error::Unsupported)
     }
 }
