@@ -14,7 +14,7 @@ mod models;
 mod url_gate;
 
 pub use error::{Error, Result};
-pub use models::{CustomTabOutcome, OpenCustomTabResponse};
+pub use models::{CustomTabOutcome, HostVerification, OpenCustomTabResponse, SignInLinkState};
 
 #[cfg(mobile)]
 use mobile::CustomTabs;
@@ -42,7 +42,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .invoke_handler(tauri::generate_handler![
             commands::open_custom_tab,
             commands::open_payment_page,
-            commands::close_payment_page
+            commands::close_payment_page,
+            commands::sign_in_link_state
         ])
         .setup(|_app, _api| {
             #[cfg(mobile)]

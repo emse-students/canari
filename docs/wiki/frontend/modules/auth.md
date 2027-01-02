@@ -77,17 +77,21 @@ A verified `https` address can only be received by this app, which a custom sche
    registers `https://canari.emse.fr/auth/mobile-callback`. No build claims the dev host: an Android
    older than 12 drops every App Link when one claimed host fails to verify.
 
-**Who asks for it**, once the switch is on, Android and iOS 17.4+, and only a build that is both:
+**Who asks for it**, once the switch is on, and only when signing in with the
+`miconnect-canari-dev` client id, the one provider that registers the URI (never
+`miconnect-canari-local`; production builds and providers are unchanged):
 
-- signed with a key the association files list: `VITE_APP_LINK_VERIFIED_BUILD=true`, written by
-  `.github/scripts/native-frontend-env.sh` for pre-releases only;
-- signing in with the `miconnect-canari-dev` client id, the one provider that registers the URI
-  (never `miconnect-canari-local`). Production builds and providers are unchanged.
+- **Android:** only an install whose sign-in host the system **verified**
+  (`DomainVerificationManager`, Android 12+, command `sign_in_link_state` of `tauri-plugin-customtabs`).
+  It is a fact of the device, not of the build: one frontend build feeds the AAB that Play re-signs
+  with a key `assetlinks.json` lists, and the GitHub release APK signed with the upload key, which it
+  does not list (nor does it list a debug key, so the rig's `--debug` APK is the same). Unverified,
+  unknown, below Android 12 or link opening turned off keeps the custom scheme, and logs why.
+  Production's `assetlinks.json` is not widened for this.
+- **iOS 17.4+:** associated domains are bound to the team-signed build, so nothing is read.
 
-The rig's `--debug` dev APK (`tools/cross-client-harness/a1plan.mjs`) keeps the custom scheme: it
-does not set the variable, and its debug-key certificate is not in `assetlinks.json` (read
-2027-01-02: production and dev list one fingerprint, not the debug one), so its App Link would not
-verify. Set the variable by hand only after adding the certificate to `VITE_ANDROID_APP_LINK_SHA256`.
+The verdict can change between the start and the return, so the URI sent is kept with the OIDC state
+and the code is redeemed with that one.
 
 | Platform | How the code comes back |
 | --- | --- |

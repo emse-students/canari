@@ -293,6 +293,13 @@ class CustomTabsPlugin: Plugin, ASWebAuthenticationPresentationContextProviding,
     }
   }
 
+  /// Android's question (is the host a verified App Link of this install). iOS binds associated
+  /// domains to the team-signed build, so nothing is read here and the page does not ask.
+  @objc public func signInLinkState(_ invoke: Invoke) {
+    CustomTabsLog.log.notice("[CustomTabsPlugin] signInLinkState: not read on iOS")
+    invoke.resolve(["state": "unknown", "reason": "not read on iOS"])
+  }
+
   /// The view controller on top of the key window's stack, to present the payer page from.
   private func topViewController() -> UIViewController? {
     let window = UIApplication.shared.connectedScenes

@@ -1,5 +1,6 @@
 import { platform, version } from '@tauri-apps/plugin-os';
 import { OIDC_MOBILE_HTTPS_REDIRECT_URI } from '$lib/mobile/appSiteAssociation';
+import { signInHostVerification, type HostVerification } from '$lib/services/customTabsCommands';
 
 /**
  * Whether the two server halves of the `https` sign-in return are live: the association file that
@@ -23,14 +24,15 @@ const IOS_HTTPS_CALLBACK: readonly [number, number] = [17, 4];
 /** What decides which return a phone sign-in asks for. */
 export interface SignInCallbackFacts {
   served: boolean;
-  /**
-   * The build is signed with a key the association files list (`VITE_APP_LINK_VERIFIED_BUILD`,
-   * written by `native-frontend-env.sh` for pre-releases). A local or `--debug` build is not, and
-   * its App Link would not open it.
-   */
-  verifiedBuild: boolean;
   /** The OIDC client id the build signs in with (`VITE_AUTHENTIK_CLIENT_ID`). */
   providerClientId: string;
+  /**
+   * Android's verdict on the sign-in host for THIS install (`signInHostVerification`), read at run
+   * time: one build is signed by Play and, for the GitHub APK, by the upload key, and only a key the
+   * association files list gets the App Link. Not read on iOS, whose associated domains are bound to
+   * the team-signed build.
+   */
+  hostVerification: HostVerification;
   os: string;
   osVersion: string;
 }
@@ -48,32 +50,40 @@ function iosTakesHttpsCallback(osVersion: string): boolean {
 }
 
 /**
- * The `https` return is asked for once served, by a build signed with a listed key against the dev
- * provider: Android, and iOS from 17.4. Below it the custom scheme stays (decision in auth.md).
+ * The `https` return is asked for once served, against the dev provider: on Android where the system
+ * verified the host for this install, on iOS from 17.4. Anything else keeps the custom scheme
+ * (decision in auth.md).
  */
 export function choosesHttpsSignInCallback(facts: SignInCallbackFacts): boolean {
-  if (!facts.served || !facts.verifiedBuild) return false;
+  if (!facts.served) return false;
   if (facts.providerClientId !== HTTPS_SIGN_IN_PROVIDER_CLIENT_ID) return false;
-  if (facts.os === 'android') return true;
+  if (facts.os === 'android') return facts.hostVerification === 'verified';
   return facts.os === 'ios' && iosTakesHttpsCallback(facts.osVersion);
 }
 
 /**
- * {@link choosesHttpsSignInCallback} on this device. Deterministic for one install, so the start of a
- * sign-in and the redemption of its code name the same redirect URI. Mobile Tauri only.
+ * {@link choosesHttpsSignInCallback} on this device. The answer can change between two calls (the
+ * member turns link opening off), so the caller keeps the redirect URI it sent and redeems with that
+ * one. Mobile Tauri only.
  *
  * @param served {@link HTTPS_SIGN_IN_SERVED}; a parameter so a test can read the device's facts.
  */
-export function usesHttpsSignInCallback(served: boolean = HTTPS_SIGN_IN_SERVED): boolean {
+export async function usesHttpsSignInCallback(
+  served: boolean = HTTPS_SIGN_IN_SERVED
+): Promise<boolean> {
   if (!served) return false;
+  const os = platform();
   const https = choosesHttpsSignInCallback({
     served,
-    verifiedBuild: import.meta.env.VITE_APP_LINK_VERIFIED_BUILD === 'true',
     providerClientId: (import.meta.env.VITE_AUTHENTIK_CLIENT_ID as string | undefined) ?? '',
-    os: platform(),
+    os,
     osVersion: version(),
+    hostVerification:
+      os === 'android'
+        ? await signInHostVerification(new URL(OIDC_MOBILE_HTTPS_REDIRECT_URI).host)
+        : 'unknown',
   });
-  console.info(`[auth] sign-in return: ${https ? 'https' : 'custom scheme'}`);
+  console.info(`[auth] sign-in return on ${os}: ${https ? 'https' : 'custom scheme'}`);
   return https;
 }
 

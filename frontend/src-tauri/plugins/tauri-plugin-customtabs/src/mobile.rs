@@ -4,7 +4,7 @@ use tauri::{
     AppHandle, Runtime,
 };
 
-use crate::OpenCustomTabResponse;
+use crate::{OpenCustomTabResponse, SignInLinkState};
 
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_customtabs);
@@ -33,7 +33,20 @@ struct OpenCustomTabPayload {
     callback_url: Option<String>,
 }
 
+#[derive(Serialize)]
+struct SignInLinkPayload {
+    host: String,
+}
+
 impl<R: Runtime> CustomTabs<R> {
+    /// Whether the system verified `host` as an App Link of this install.
+    pub async fn sign_in_link_state(&self, host: String) -> crate::Result<SignInLinkState> {
+        self.0
+            .run_mobile_plugin_async("signInLinkState", SignInLinkPayload { host })
+            .await
+            .map_err(Into::into)
+    }
+
     /// Opens `url` in a Chrome Custom Tab (Android) or an ASWebAuthenticationSession (iOS) and
     /// answers how it ended ([`crate::CustomTabOutcome`]).
     ///

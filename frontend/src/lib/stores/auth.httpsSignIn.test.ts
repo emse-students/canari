@@ -12,7 +12,7 @@ import type { HttpsCallbackRequest } from '$lib/services/customTabsCommands';
  * answers with into the deep-link pipeline.
  */
 
-const usesHttps = vi.hoisted(() => vi.fn<() => boolean>());
+const usesHttps = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
 const openCustomTab = vi.hoisted(() =>
   vi.fn<(url: string, https?: HttpsCallbackRequest) => Promise<string>>()
 );
@@ -62,7 +62,7 @@ describe("the phone sign-in's https return, as the store wires it", () => {
   });
 
   it('asks for the https return, and redeems the code with the same URI', async () => {
-    usesHttps.mockReturnValue(true);
+    usesHttps.mockResolvedValue(true);
     await startOidcLogin('/chat');
     const { url, https } = opened();
     expect(url.searchParams.get('redirect_uri')).toBe(OIDC_MOBILE_HTTPS_REDIRECT_URI);
@@ -75,13 +75,15 @@ describe("the phone sign-in's https return, as the store wires it", () => {
         })
     );
     vi.stubGlobal('fetch', fetchMock);
+    // The device's verdict changes while the browser is open: the code still goes with the URI sent.
+    usesHttps.mockResolvedValue(false);
     await handleOidcCallback('code', url.searchParams.get('state')!);
     const call = fetchMock.mock.calls.find(([to]) => String(to).includes('/oidc/callback'))!;
     expect(JSON.parse(String(call[1]!.body)).redirect_uri).toBe(OIDC_MOBILE_HTTPS_REDIRECT_URI);
   });
 
   it('routes the address the session answers with into the deep-link pipeline', async () => {
-    usesHttps.mockReturnValue(true);
+    usesHttps.mockResolvedValue(true);
     await startOidcLogin('/chat');
     const address = `${OIDC_MOBILE_HTTPS_REDIRECT_URI}?code=c&state=s`;
     opened().https!.onCallback(address);
@@ -89,7 +91,7 @@ describe("the phone sign-in's https return, as the store wires it", () => {
   });
 
   it('otherwise sends the custom scheme and asks nothing of the session', async () => {
-    usesHttps.mockReturnValue(false);
+    usesHttps.mockResolvedValue(false);
     await startOidcLogin('/chat');
     const { url, https } = opened();
     expect(url.searchParams.get('redirect_uri')).toBe(OIDC_MOBILE_REDIRECT_URI);

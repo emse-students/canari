@@ -2,7 +2,7 @@ use tauri::{command, AppHandle, Runtime};
 
 #[cfg(mobile)]
 use crate::CustomTabsExt;
-use crate::OpenCustomTabResponse;
+use crate::{OpenCustomTabResponse, SignInLinkState};
 
 /// Presents `url` in the platform's in-app browser surface and answers once the native side knows
 /// how it ended (see [`crate::CustomTabOutcome`]) - on iOS that is when the sheet goes away, which
@@ -61,6 +61,24 @@ pub(crate) async fn close_payment_page<R: Runtime>(
     #[cfg(not(mobile))]
     {
         let _ = app;
+        Err(crate::Error::Unsupported)
+    }
+}
+
+/// Whether the system verified `host` as an App Link of this install. Android only is asked: the
+/// page does not call it elsewhere. Reads the app's own state, so any host may be named.
+#[command]
+pub(crate) async fn sign_in_link_state<R: Runtime>(
+    app: AppHandle<R>,
+    host: String,
+) -> crate::Result<SignInLinkState> {
+    #[cfg(mobile)]
+    {
+        app.custom_tabs().sign_in_link_state(host).await
+    }
+    #[cfg(not(mobile))]
+    {
+        let _ = (app, host);
         Err(crate::Error::Unsupported)
     }
 }

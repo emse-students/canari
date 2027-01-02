@@ -20,6 +20,7 @@ export const CUSTOM_TABS_COMMAND_NAMES = {
   openCustomTab: 'open_custom_tab',
   openPaymentPage: 'open_payment_page',
   closePaymentPage: 'close_payment_page',
+  signInLinkState: 'sign_in_link_state',
 } as const;
 
 /** Fully-qualified `invoke()` identifier for the custom-tabs command. */
@@ -130,4 +131,35 @@ export async function openPaymentPage(url: string): Promise<CustomTabOutcome> {
 /** Closes the payer's page when the payment's own return reached the app (iOS; a no-op on Android). */
 export async function closePaymentPage(): Promise<CustomTabOutcome> {
   return parseCustomTabOutcome(await invoke(customTabsCommand('closePaymentPage')));
+}
+
+/** Whether the system verified a host as an App Link of this install; mirrors `HostVerification`. */
+export type HostVerification = 'verified' | 'unverified' | 'unknown';
+
+const HOST_VERIFICATIONS: readonly HostVerification[] = ['verified', 'unverified', 'unknown'];
+
+/**
+ * Asks Android whether `host` is a verified App Link of this install (the signing key decides, so no
+ * build-time value can). Anything but `verified` is logged with the native side's reason. A command
+ * that fails or answers no known state is `unknown`: the caller then keeps the custom scheme.
+ */
+export async function signInHostVerification(host: string): Promise<HostVerification> {
+  try {
+    const answer = (await invoke(customTabsCommand('signInLinkState'), { host })) as {
+      state?: unknown;
+      reason?: unknown;
+    };
+    const state = HOST_VERIFICATIONS.find((v) => v === answer?.state);
+    if (!state) {
+      console.error(`[customTabs] ERROR no known link state: ${JSON.stringify(answer)}`);
+      return 'unknown';
+    }
+    if (state !== 'verified') {
+      console.info(`[customTabs] ${host} is ${state} as an App Link: ${String(answer.reason)}`);
+    }
+    return state;
+  } catch (error) {
+    console.error(`[customTabs] ERROR the link state of ${host} could not be read`, error);
+    return 'unknown';
+  }
 }

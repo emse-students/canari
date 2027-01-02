@@ -42,6 +42,22 @@ pub struct OpenCustomTabResponse {
     pub callback_url: Option<String>,
 }
 
+/// Whether the system verified a host as an App Link of this install (`signInLinkState`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HostVerification {
+    Verified,
+    Unverified,
+    Unknown,
+}
+
+/// What `sign_in_link_state` answers: the verdict and why, for the page's log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInLinkState {
+    pub state: HostVerification,
+    pub reason: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,6 +86,22 @@ mod tests {
             Some("https://x.example/cb?code=1")
         );
         assert_eq!(serde_json::to_string(&parsed).unwrap(), json);
+    }
+
+    #[test]
+    fn the_link_state_reads_the_kotlin_shape_and_refuses_an_unknown_state() {
+        for (state, wire) in [
+            (HostVerification::Verified, "verified"),
+            (HostVerification::Unverified, "unverified"),
+            (HostVerification::Unknown, "unknown"),
+        ] {
+            let json = format!(r#"{{"state":"{wire}","reason":"r"}}"#);
+            let parsed: SignInLinkState = serde_json::from_str(&json).unwrap();
+            assert_eq!(parsed.state, state);
+        }
+        assert!(
+            serde_json::from_str::<SignInLinkState>(r#"{"state":"selected","reason":"r"}"#).is_err()
+        );
     }
 
     #[test]

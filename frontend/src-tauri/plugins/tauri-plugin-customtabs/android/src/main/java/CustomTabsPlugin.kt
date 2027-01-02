@@ -4,7 +4,10 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.verify.domain.DomainVerificationManager
+import android.content.pm.verify.domain.DomainVerificationUserState
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import androidx.browser.customtabs.CustomTabsIntent
 import app.tauri.annotation.Command
@@ -22,6 +25,41 @@ class CustomTabsPlugin(private val activity: Activity) : Plugin(activity) {
     @InvokeArg
     class OpenCustomTabArgs {
         lateinit var url: String
+    }
+
+    @InvokeArg
+    class SignInLinkArgs {
+        lateinit var host: String
+    }
+
+    /// Whether the system verified `host` as an App Link of THIS install ([signInLinkVerdict]):
+    /// the fact an `https` sign-in return depends on, read on the device since one build is signed
+    /// by different keys (Play, GitHub APK).
+    @Command
+    fun signInLinkState(invoke: Invoke) {
+        val host = invoke.parseArgs(SignInLinkArgs::class.java).host
+        var allowed: Boolean? = null
+        var verified: Boolean? = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                val state =
+                    activity.getSystemService(DomainVerificationManager::class.java)
+                        ?.getDomainVerificationUserState(activity.packageName)
+                allowed = state?.isLinkHandlingAllowed
+                verified =
+                    state?.hostToStateMap?.get(host)?.let {
+                        it == DomainVerificationUserState.DOMAIN_STATE_VERIFIED
+                    }
+            } catch (e: Exception) {
+                Log.e(TAG, "ERROR signInLinkState: unreadable (${e.javaClass.simpleName}), answered unknown")
+            }
+        }
+        val verdict = signInLinkVerdict(Build.VERSION.SDK_INT, allowed, verified)
+        Log.d(TAG, "signInLinkState: $host ${verdict.state} (${verdict.reason})")
+        val result = JSObject()
+        result.put("state", verdict.state)
+        result.put("reason", verdict.reason)
+        invoke.resolve(result)
     }
 
     /// Builds a Custom Tab intent pinned to an installed provider, so a default browser without

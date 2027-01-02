@@ -139,6 +139,8 @@ export const REFRESH_HELD_VALUE = '1';
 
 const OIDC_STATE_KEY = 'canari_oidc_state';
 const OIDC_RETURN_KEY = 'canari_oidc_return';
+/** The redirect URI the pending sign-in sent: its code is redeemed with the same one. */
+const OIDC_REDIRECT_KEY = 'canari_oidc_redirect';
 /**
  * The PKCE verifier of the sign-in under way, redeemed with its code - see `$lib/utils/pkce`. On the
  * web it lives in `sessionStorage`, not `localStorage`: the redirect to MiConnect and back happens in
@@ -620,7 +622,7 @@ function authentikClientId(): string {
   return (import.meta.env.VITE_AUTHENTIK_CLIENT_ID as string) || '';
 }
 
-function oidcRedirectUri(): string {
+async function oidcRedirectUri(): Promise<string> {
   const configured = (import.meta.env.VITE_AUTHENTIK_REDIRECT_URI as string | undefined)?.trim();
   if (configured) return configured;
   // On Tauri mobile (Android + iOS) use a custom-scheme deep link so Authentik
@@ -628,7 +630,9 @@ function oidcRedirectUri(): string {
   // iOS CFBundleURLTypes) rather than navigating the main WebView away. A dev build may ask for
   // the verified `https` return instead (`signInCallback.ts`).
   if (isMobileTauriRuntime()) {
-    return usesHttpsSignInCallback() ? OIDC_MOBILE_HTTPS_REDIRECT_URI : OIDC_MOBILE_REDIRECT_URI;
+    return (await usesHttpsSignInCallback())
+      ? OIDC_MOBILE_HTTPS_REDIRECT_URI
+      : OIDC_MOBILE_REDIRECT_URI;
   }
   return `${window.location.origin}/auth/callback`;
 }
@@ -685,7 +689,8 @@ export async function startOidcLogin(
   await setOidcEntry(OIDC_VERIFIER_KEY, pkce.verifier, sessionStorage);
   await setOidcEntry(OIDC_CHALLENGED_KEY, 'S256');
 
-  const redirectUri = oidcRedirectUri();
+  const redirectUri = await oidcRedirectUri();
+  await setOidcEntry(OIDC_REDIRECT_KEY, redirectUri);
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
@@ -925,7 +930,13 @@ async function handleOidcCallbackUnderway(
     throw new OidcSignInError('verifier-lost');
   }
 
-  const redirectUri = oidcRedirectUri();
+  // The one the start sent, never a second reading: what decides it can change in between.
+  let redirectUri = await getOidcEntry(OIDC_REDIRECT_KEY);
+  await removeOidcEntry(OIDC_REDIRECT_KEY);
+  if (!redirectUri) {
+    console.warn('[auth] OIDC callback with no kept redirect URI - deciding it again');
+    redirectUri = await oidcRedirectUri();
+  }
   console.debug('[auth] redirectUri:', redirectUri, 'coreUrl:', coreUrl());
 
   console.debug('[auth] POSTing to core-service /api/auth/oidc/callback…');

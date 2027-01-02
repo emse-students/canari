@@ -1,6 +1,11 @@
 // Every command reachable from JS must be listed here: the ACL is generated from this list, and a
 // command missing from it is rejected at the IPC boundary at runtime with no compile-time hint.
-const COMMANDS: &[&str] = &["open_custom_tab", "open_payment_page", "close_payment_page"];
+const COMMANDS: &[&str] = &[
+    "open_custom_tab",
+    "open_payment_page",
+    "close_payment_page",
+    "sign_in_link_state",
+];
 
 /// The build-time name of the identity provider's origin, the ONE the frontend reads too
 /// (`authentikUrl()` in `auth.ts`): the process environment first, then the `.env` the release
