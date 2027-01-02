@@ -1,6 +1,6 @@
 import { buildAggregatedCalendarIcs } from './calendar-ics.util';
 import { normaliseRecurrence, type SeriesException } from './calendar-recurrence';
-import { applySeries, seriesModeOf, type SeriesWindow } from './calendar-series-read';
+import { applySeries, type SeriesWindow } from './calendar-series-read';
 import { planOccurrenceChange, SeriesWriteError } from './calendar-series-write';
 
 const START = new Date('2026-10-19T16:00:00Z'); // Monday 18:00 Paris (CEST)
@@ -39,24 +39,13 @@ describe('applySeries', () => {
     expect(out.find((r) => r.id === 'one1')).toEqual(single);
   });
 
-  it('next: the first live session in the window, as an ordinary row (what an older build reads)', () => {
-    const out = applySeries(
-      [series],
-      none,
-      { from: new Date('2026-10-27T00:00:00Z'), to: null, notBefore: null },
-      'next'
-    );
-    expect(out).toHaveLength(1);
-    expect(out[0].startsAt).toBe('2026-11-02T17:00:00.000Z');
-  });
-
   it('a series with no session left in the window is dropped, not served empty', () => {
     expect(
       applySeries(
         [series],
         none,
         { from: new Date('2027-01-01Z'), to: null, notBefore: null },
-        'next'
+        'expand'
       )
     ).toEqual([]);
   });
@@ -110,13 +99,6 @@ describe('applySeries', () => {
     );
     expect(out).toHaveLength(1);
     expect(seen).toEqual(['ser1']);
-  });
-
-  it('only an explicit opt-in expands', () => {
-    expect(seriesModeOf('1')).toBe('expand');
-    expect(seriesModeOf('true')).toBe('expand');
-    expect(seriesModeOf(undefined)).toBe('next');
-    expect(seriesModeOf('0')).toBe('next');
   });
 });
 

@@ -3,8 +3,8 @@
  * (owner, 2026-12-24; docs/wiki/frontend/modules/calendar-recurrence.md).
  *
  * The real service and the real SQL: a series is created through `createCalendarEvent`, read back
- * through the agenda's own query as sessions (`occurrences=1`), as its next session (what an older
- * build reads) and raw (the iCal export), changed one session at a time and re-ruled. Also the
+ * through the agenda's own query as sessions (the default) and raw (the iCal export), changed one
+ * session at a time and re-ruled. Also the
  * migration itself: idempotent, the pair CHECK, the cascade of the exceptions with their event.
  *
  * GATED ON `SOCIAL_IT_DATABASE_URL`, like every integration spec here. Locally:
@@ -63,7 +63,7 @@ maybe('recurring calendar events against PostgreSQL', () => {
     );
   const validate = (id: string) =>
     q(`UPDATE association_calendar_events SET status = 'validated' WHERE id = $1`, [id]);
-  const sessions = (mode: 'expand' | 'next' | 'raw', from = WINDOW[0], to = WINDOW[1]) =>
+  const sessions = (mode?: 'raw', from = WINDOW[0], to = WINDOW[1]) =>
     service.listAggregatedCalendarFeed(from, to, undefined, {
       viewer: { userId: 'reader', isGlobalAdmin: false },
       occurrences: mode,
@@ -191,7 +191,7 @@ maybe('recurring calendar events against PostgreSQL', () => {
     ).toBe(0);
   });
 
-  it('a series is one pending row; the agenda serves it as sessions, as its next session, or raw', async () => {
+  it('a series is one pending row; the agenda serves it as sessions, or raw', async () => {
     const ev = await create({ title: 'Theatre expand' });
     expect(ev.recurrence).toEqual(RULE);
     expect(ev.status).toBe('pending');
@@ -202,7 +202,7 @@ maybe('recurring calendar events against PostgreSQL', () => {
     ).toBe(1);
     await validate(ev.id);
 
-    const expanded = (await sessions('expand')).filter((e) => e.id === ev.id);
+    const expanded = (await sessions()).filter((e) => e.id === ev.id);
     expect(expanded.map((e) => e.startsAt)).toEqual([
       '2026-10-19T16:00:00.000Z',
       // 2026-10-25 ends DST: 18:00 stays 18:00 on the wall, so the UTC hour moves.
@@ -213,7 +213,7 @@ maybe('recurring calendar events against PostgreSQL', () => {
     expect(new Set(expanded.map((e) => e.occurrenceKey)).size).toBe(4);
 
     // A window that opens AFTER the first session still finds the series (it began earlier).
-    const late = (await sessions('expand', '2026-11-01T00:00:00Z', '2026-11-30T00:00:00Z')).filter(
+    const late = (await sessions(undefined, '2026-11-01T00:00:00Z', '2026-11-30T00:00:00Z')).filter(
       (e) => e.id === ev.id
     );
     expect(late.map((e) => e.startsAt)).toEqual([
@@ -222,17 +222,10 @@ maybe('recurring calendar events against PostgreSQL', () => {
     ]);
     // ... and a window past the end date does not.
     expect(
-      (await sessions('expand', '2026-11-20T00:00:00Z', '2026-12-30T00:00:00Z')).filter(
+      (await sessions(undefined, '2026-11-20T00:00:00Z', '2026-12-30T00:00:00Z')).filter(
         (e) => e.id === ev.id
       )
     ).toEqual([]);
-
-    // An older build: ONE ordinary row of that id, the next session of its window.
-    const next = (await sessions('next', '2026-10-27T00:00:00Z', '2026-12-31T00:00:00Z')).filter(
-      (e) => e.id === ev.id
-    );
-    expect(next).toHaveLength(1);
-    expect(next[0].startsAt).toBe('2026-11-02T17:00:00.000Z');
 
     const raw = (await sessions('raw')).filter((e) => e.id === ev.id);
     expect(raw).toHaveLength(1);
@@ -243,7 +236,7 @@ maybe('recurring calendar events against PostgreSQL', () => {
     const ev = await create({ title: 'Theatre exceptions' });
     await validate(ev.id);
     const key = (iso: string) => `t${new Date(iso).getTime()}`;
-    const mine = async () => (await sessions('expand')).filter((e) => e.id === ev.id);
+    const mine = async () => (await sessions()).filter((e) => e.id === ev.id);
 
     await service.setCalendarOccurrence(
       N,
@@ -467,7 +460,7 @@ maybe('recurring calendar events against PostgreSQL', () => {
         isGlobalAdmin: true,
       })
     ).rejects.toMatchObject({ response: { code: 'OCCURRENCE_MOVE_NOT_PENDING' } });
-    const after = (await sessions('expand')).filter((e) => e.id === ev.id);
+    const after = (await sessions()).filter((e) => e.id === ev.id);
     expect(after.find((e) => e.occurrenceKey === k2)).toMatchObject({
       startsAt: '2026-10-26T17:00:00.000Z',
       moveRejected: true,

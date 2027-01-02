@@ -87,17 +87,6 @@ describe('wireUniversalSearch reads the account when a section asks', () => {
   });
 });
 
-describe('wireUniversalSearch events read', () => {
-  it('asks the agenda for SESSIONS, naming its mode (the server default is going away)', async () => {
-    const { wireUniversalSearch } = await import('./wiring');
-    const wiring = wireUniversalSearch({ onStoreChanged: () => {}, onOpenEvent: () => {} });
-    const events = wiring.providers.find((p) => p.section === 'events')!;
-    await events.search({ query: 'gala', limit: 3 });
-    expect(feed).toHaveBeenCalledWith(expect.objectContaining({ occurrences: true }));
-    wiring.close();
-  });
-});
-
 describe('wireDiscussionsSearch people: who already has a direct conversation', () => {
   const row = (id: string, peer: string, lifecycle: string, type = 'direct') => ({
     meta: { id, name: peer, lifecycle, updatedAt: 0 },

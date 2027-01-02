@@ -88,7 +88,6 @@ import { UserProfileService } from './user-profile.service';
 import { CreateRoleHistoryDto, UpdateRoleHistoryDto } from './dto/user-profile.dto';
 import { buildAggregatedCalendarIcs } from './calendar-ics.util';
 import { occurrenceScopeOf } from './occurrence-scope';
-import { seriesModeOf } from './calendar-series-read';
 import { sanitizeLog } from '../common/log.utils';
 import {
   ASSOCIATION_FIELD_PLATFORM_ADMIN_ONLY,
@@ -449,8 +448,7 @@ export class AssociationsController {
     @Headers('x-global-admin') ga?: string,
     @Query('campus') campus?: string,
     @Query('formation') formation?: string,
-    @Query('token') token?: string,
-    @Query('occurrences') occurrences?: string
+    @Query('token') token?: string
   ) {
     if (token?.trim()) {
       this.logger.warn(`${AGENDA_SUBSCRIPTION_REFUSED_TAG} a token on the JSON feed: refused`);
@@ -473,7 +471,6 @@ export class AssociationsController {
         includePending: include,
         viewer: { userId: userId?.trim(), isGlobalAdmin: ga === 'true' },
         selection,
-        occurrences: seriesModeOf(occurrences),
       })
     );
     return events;
@@ -776,8 +773,7 @@ export class AssociationsController {
     @Query('includePending') includePending?: string,
     @Query('includeRejected') includeRejected?: string,
     @Headers('x-user-id') userId?: string,
-    @Headers('x-global-admin') ga?: string,
-    @Query('occurrences') occurrences?: string
+    @Headers('x-global-admin') ga?: string
   ) {
     // A member allowed to propose (any asso), a BDE admin, or a global admin
     // can see pending events on the calendar of ALL associations.
@@ -803,7 +799,6 @@ export class AssociationsController {
         includePending: include,
         includeRejected: includeRej,
         viewer: { userId: userId?.trim(), isGlobalAdmin: ga === 'true' },
-        occurrences: seriesModeOf(occurrences),
       })
     );
   }

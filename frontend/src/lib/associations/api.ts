@@ -653,13 +653,8 @@ export async function listLinkableValidatedCalendarEvents(
   const now = new Date();
   const from = new Date(now.getFullYear(), now.getMonth() - 12, 1).toISOString();
   const to = new Date(now.getFullYear(), now.getMonth() + 24, 0, 23, 59, 59, 999).toISOString();
-  // `occurrences` read, then ONE row per series (its next session): a post links to an EVENT (the id), never a session,
-  // and the explicit mode keeps this working when the server stops defaulting to `next`.
-  const sessions = await listAssociationCalendarEvents(associationId, {
-    from,
-    to,
-    occurrences: true,
-  });
+  // Sessions are read, then ONE row per series (its next session): a post links to an EVENT (the id), never a session.
+  const sessions = await listAssociationCalendarEvents(associationId, { from, to });
   const events = nextSessionPerEvent(sessions, now.getTime());
   // A post is published in the association's name, so it never links a neutral event - the server
   // refuses one (`CALENDAR_NEUTRAL_LINKED_POST`), and offering it would be offering a refusal.
@@ -1056,15 +1051,10 @@ export async function listAssociationCalendarEvents(
     to?: string;
     includePending?: boolean;
     includeRejected?: boolean;
-    /**
-     * REQUIRED, never defaulted: one row per SESSION of a recurring event (key them by `eventKey`).
-     * Every caller names its mode so the server's default can change without breaking one.
-     */
-    occurrences: boolean;
   }
 ): Promise<AssociationCalendarFeedEvent[]> {
-  const q = new URLSearchParams();
-  if (opts.occurrences) q.set('occurrences', '1');
+  // A server before 1.12.6 serves one row per series without it (legacy-compatibility.md).
+  const q = new URLSearchParams({ occurrences: '1' });
   if (opts.from) q.set('from', opts.from);
   if (opts.to) q.set('to', opts.to);
   if (opts.includePending) q.set('includePending', 'true');
@@ -1085,14 +1075,9 @@ export async function listAggregatedCalendarFeed(opts: {
   formation?: Formation | null;
   /** Opt-in: includes pending events (honoured only for proposers/BDE/admin). Never passed for the PDF export. */
   includePending?: boolean;
-  /**
-   * REQUIRED, never defaulted: one row per SESSION of a recurring event (key them by `eventKey`).
-   * Every caller names its mode so the server's default can change without breaking one.
-   */
-  occurrences: boolean;
 }): Promise<AssociationCalendarFeedEvent[]> {
-  const q = new URLSearchParams();
-  if (opts.occurrences) q.set('occurrences', '1');
+  // A server before 1.12.6 serves one row per series without it (legacy-compatibility.md).
+  const q = new URLSearchParams({ occurrences: '1' });
   q.set('from', opts.from);
   q.set('to', opts.to);
   if (opts.associationId?.trim()) q.set('associationId', opts.associationId.trim());
@@ -4532,7 +4517,7 @@ export async function listMonthSheetEvents(
   spaceIds: string[],
   window: { from: string; to: string }
 ): Promise<AssociationCalendarFeedEvent[]> {
-  // `occurrences`: a poster draws EVERY session of a series (this client keys its rows by eventKey).
+  // A poster draws EVERY session of a series; `occurrences` is for a server before 1.12.6 (legacy-compatibility.md).
   const q = new URLSearchParams({
     spaceIds: spaceIds.join(','),
     from: window.from,
