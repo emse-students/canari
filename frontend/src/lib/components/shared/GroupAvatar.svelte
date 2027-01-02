@@ -143,9 +143,11 @@
    *
    * The empty name is the one case the shared function answers differently: it returns `?`, which
    * is right for a USER whose name is missing, where a group with no name has an icon to show. So
-   * emptiness is decided here and `?` can never reach the box.
+   * emptiness is decided here and `?` can never reach the box. An UNNAMED group draws the icon too:
+   * its `name` is the generic word ("Group") until its members are read, and its letters ("GR") said
+   * nothing about anybody.
    */
-  const initials = $derived(name.trim() ? getInitials(name) : '');
+  const initials = $derived(!unnamed && name.trim() ? getInitials(name) : '');
 
   /** The member ids to draw, in the title's order; empty when none are known (then the icon shows). */
   const faceIds = $derived(unnamed ? unnamedGroupFaceIds(id, currentUserId() ?? '') : []);

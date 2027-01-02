@@ -64,14 +64,14 @@ The client sends `createRemoteGroup(null)` (no `name` key, `dm_groups.name` NULL
 statement names the group. Every device draws the label from the current members ([sealed-names](../../protocols/sealed-names.md)).
 
 - **Who**: user ids of the ratchet tree (`getGroupMemberIdentities`), never the server roster. `groupTreeMembers.ts` keeps
-  them reactive and re-reads after every inbound commit, Welcome and own commit (`BaseMlsService.mergeAccepted`), only for a
+  them reactive and re-reads after every inbound commit, Welcome, own commit, external join and reader binding, only for a
   group a label was drawn for; the newest read wins; a group this device does not hold keeps the generic word until it does (`askedWhileUnheld` re-queues the read; `writeRowForHeldGroup` notes the tree change). The first read
   is queued by `ensureGroupTreeMembers` (a microtask later), because Svelte refuses a `SvelteMap.delete` in a derivation.
 - **Names**: first names (`getUserFirstNameSync`); a group nickname replaces one.
 - **Order**: one fixed collation, not an engine's ICU table: NFD with combining marks removed, lower-cased
   (`labelCollationKey`), by code point, then names, then ids. Names are trimmed by a listed set (`trimLabelName`,
   `is_label_space` in Rust), never a language's own `trim`. Up to three names (`UNNAMED_GROUP_SHOWN_NAMES`); past three, two
-  are named and the rest counted. The viewer is never named; alone, the group reads "Groupe".
+  are named and the rest counted. The viewer is never named; alone, the group reads "Groupe" with the group icon.
 - **Avatar**: with no image of its own, two member faces (`UNNAMED_GROUP_FACES`, `unnamedGroupFaceIds`, the first two of the list the label spells) through `GroupAvatar` (`unnamed`); a search message row shows the group's faces, never the sender's (`SearchHit.unnamedGroupId`).
 - **Everywhere a name shows** reads `resolveConversationListPresentation`, whose last resort is the members' label before
   "Groupe" (list, search, header, panel, share sheet, call peers, `notificationGroupName`).

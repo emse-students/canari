@@ -24,6 +24,7 @@ vi.mock('$lib/utils/users/displayName', () => ({
   resolveUserDisplayName: (id: string) => Promise.resolve(id.toUpperCase()),
 }));
 
+import { m } from '$lib/paraglide/messages';
 import GroupAvatar from './GroupAvatar.svelte';
 import { syncGroupImageRefs } from '$lib/utils/chat/groupImageRefs.svelte';
 import { birthdaysToday } from '$lib/birthdays/birthdaysToday.svelte';
@@ -86,6 +87,13 @@ describe('the unnamed group avatar', () => {
     await render({ unnamed: true, name: '' });
     expect(faces()).toEqual([]);
     expect(document.querySelector('svg')).not.toBeNull();
+  });
+
+  it('draws the icon, never the initials of the generic word, while nobody else is known', async () => {
+    faceIds.mockReturnValue([]);
+    await render({ unnamed: true, name: m.conversation_unnamed_group() });
+    expect(document.querySelector('svg')).not.toBeNull();
+    expect(document.body.textContent?.trim()).toBe('');
   });
 
   it('lets a group image win over the faces', async () => {

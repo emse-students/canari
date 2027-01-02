@@ -9,7 +9,10 @@
  * those are the moments it is re-read: every inbound commit and every Welcome
  * (`setupMessageHandler`), every commit of this device's own (`BaseMlsService`, the one merge both
  * the transaction and a settlement go through). A group first drawn before any of them - every
- * group, at launch - is read on sight ({@link ensureGroupTreeMembers}). No timer is involved: a
+ * group, at launch - is read on sight ({@link ensureGroupTreeMembers}), and one drawn BEFORE the
+ * session bound its reader (the read-only draw of a cold start) is read by the binding itself
+ * ({@link bindGroupTreeReader}): that draw subscribed to nothing the binding changes, so nothing else
+ * would have asked again. No timer is involved: a
  * label is stale exactly as long as a commit this device has not merged, which is the same window
  * in which it cannot read the group's messages either.
  *
@@ -62,18 +65,45 @@ const latestRead = new Map<string, number>();
  * costs no WASM read and cannot loop, unlike a failed read of a held group, which waits for an event.
  */
 const askedWhileUnheld = new Set<string>();
+/**
+ * The groups drawn while no reader was bound. The next binding reads them; a sign-out forgets them.
+ * A plain set, not a reactive one: it is written from inside `$derived` readers.
+ */
+const askedBeforeReader = new Set<string>();
+/**
+ * Whether such a draw is kept. False from a sign-out until the next login starts: what is still on
+ * screen then belongs to the account that left, and must not be read for the next one.
+ */
+let keepsEarlyDraws = true;
 let readSeq = 0;
 let reader: GroupTreeReader | null = null;
 
+/** A login has started: groups drawn from now on are read when its reader is bound. */
+export function openGroupTreeDraws(): void {
+  keepsEarlyDraws = true;
+}
+
 /**
  * Binds the session's tree reader, or unbinds it at sign-out. Either way every read so far is
- * forgotten: the trees belong to the account that read them.
+ * forgotten: the trees belong to the account that read them. A binding reads every group drawn while
+ * there was none.
  */
 export function bindGroupTreeReader(next: GroupTreeReader | null): void {
   reader = next;
   membersByGroup.clear();
   latestRead.clear();
   askedWhileUnheld.clear();
+  const drawnEarly = [...askedBeforeReader];
+  askedBeforeReader.clear();
+  if (!next) {
+    keepsEarlyDraws = false;
+    return;
+  }
+  if (drawnEarly.length === 0) return;
+  console.debug(
+    `[GROUP_LABEL] reader bound - reading the ${drawnEarly.length} group(s) drawn before it`
+  );
+  for (const groupId of drawnEarly) ensureGroupTreeMembers(groupId);
 }
 
 /** The user ids `groupId`'s tree held at the last read, or `undefined` when it was never read. */
@@ -135,7 +165,10 @@ export async function refreshGroupTreeMembers(groupId: string, why: string): Pro
 
 /** Reads `groupId`'s tree once, when no read was ever asked for it - a group drawn before any commit. */
 export function ensureGroupTreeMembers(groupId: string): void {
-  if (!reader) return;
+  if (!reader) {
+    if (keepsEarlyDraws) askedBeforeReader.add(groupId);
+    return;
+  }
   if (latestRead.has(groupId)) {
     // A GROUP ASKED WHILE NOT HELD, HELD NOW: the install that made it held told nobody (a Welcome
     // handled elsewhere, a background join, a re-add), and the label would stay generic until a

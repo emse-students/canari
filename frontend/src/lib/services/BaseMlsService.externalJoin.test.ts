@@ -82,6 +82,8 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
       }
     ).exportBaseForPublication,
     mergePendingCommit: vi.fn().mockResolvedValue(undefined),
+    // The page's ears: an accepted join tells it the tree moved.
+    environment: { groupTreeChanged: vi.fn() },
     // The key the merged commit gives this device's leaf, which the ledger names it by.
     ownLeafKey: vi.fn(async () => 'k-leaf'),
     noteOwnLeafReplaced: (BaseMlsService.prototype as unknown as Record<string, unknown>)
@@ -354,6 +356,11 @@ describe('BaseMlsService.externalJoin', () => {
     );
     expect(ctx.mergePendingCommit).toHaveBeenCalledWith('g');
     expect(ctx.forgetGroup).not.toHaveBeenCalled();
+    // The tree moved: an unnamed group's title drawn before the join is read again.
+    expect(ctx.environment.groupTreeChanged).toHaveBeenCalledExactlyOnceWith(
+      'g',
+      'an external join'
+    );
   });
 
   // ── The half the server already made durable for everybody else ─────────────
@@ -383,6 +390,9 @@ describe('BaseMlsService.externalJoin', () => {
       order.push('checkpoint');
       return true;
     });
+    ctx.environment.groupTreeChanged.mockImplementation(() => {
+      order.push('tree');
+    });
     ctx.delivery.fetchGroupInfo.mockResolvedValue({
       groupInfo: 'AA==',
       baseEpoch: 5,
@@ -393,7 +403,7 @@ describe('BaseMlsService.externalJoin', () => {
     expect(await externalJoin(ctx, 'g')).toEqual({ joined: true });
     // MERGE FIRST, THEN WRITE. Checkpointing an unmerged external commit would persist a pending
     // state that breaks every later operation on the group - the opposite fault, and a worse one.
-    expect(order).toEqual(['merge', 'checkpoint']);
+    expect(order).toEqual(['merge', 'checkpoint', 'tree']);
   });
 
   // SECOND REVIEW OF #4053: the owner's own case. A leader wakes, its watchdog starts a rejoin, the
@@ -489,6 +499,7 @@ describe('BaseMlsService.externalJoin', () => {
     // group this device is not in, and the next load would trust it.
     expect(persistMlsStructuralCheckpoint).not.toHaveBeenCalled();
     expect(ctx.forgetGroup).toHaveBeenCalledWith('g', 0);
+    expect(ctx.environment.groupTreeChanged).not.toHaveBeenCalled();
   });
 
   /**

@@ -95,6 +95,7 @@ function makeCtx(overrides: Record<string, unknown> = {}): any {
     getEpoch: vi.fn(() => 6),
     exportGroupInfo: vi.fn().mockResolvedValue(new Uint8Array([7, 7])),
     mergePendingCommit: vi.fn().mockResolvedValue(undefined),
+    environment: { groupTreeChanged: vi.fn() },
     refreshGroupInfo: vi.fn().mockResolvedValue(null),
     forgetGroup: vi.fn(),
     ...overrides,
