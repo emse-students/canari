@@ -1,4 +1,4 @@
-## P2 - App speed: notification tap, slow history restore, search index, long freeze after load and a big shared code chunk
+## P2 - App speed: notification tap, slow history restore, search index and long freeze after load
 
 target: 1.12.6
 
@@ -14,7 +14,7 @@ Goal: tap a message notification, be in the conversation, killed or backgrounded
 - `[UNLOCK_FACTS]` against `[TAP #n]` for the reads moved beside the gates ([page](../frontend/notification-to-conversation-latency.md#the-unlock-reads-run-beside-the-gates-2026-12-26-reading-owed)); the iPhone and the PIN-gate case were never run.
 - A tap on a SALON: `[LANDING_PREVIEW] ... salon copy drawn before the session`, built 2027-01-01 and not yet read.
 
-**Blocked on a reading:** the thread mount (~0.3 s of main thread) and F6 to F8 need the CDP instrument on a signed-in phone to rank them ([ranking](../frontend/notification-to-conversation-latency.md#what-is-left-after-f9-to-f13-ranked-by-evidence-2026-10-12)); F8 is high risk (durable before send). **Blocked on the owner:** F4 (the no-PIN path as the expected one). The ~150-250 ms per request behind the edge is an infrastructure question.
+**Blocked on a reading:** the thread mount (~0.3 s of main thread) and F6 to F8 need the CDP instrument on a signed-in phone to rank them ([ranking](../frontend/notification-to-conversation-latency.md#what-is-left-after-f9-to-f13-ranked-by-evidence-2026-10-12)); F8 is high risk (durable before send). The ~150-250 ms per request behind the edge is an infrastructure question.
 
 ### P2 - the leading tab's history replay takes 17-112 s after a load (owner web log `1.8.3`, 2026-11-28)
 
@@ -38,16 +38,4 @@ The bodies are revalidated (304 when unchanged, `common/revalidate.ts`).
 
 **Readings owed:** a dev boot twice in a row showing 304s on `distribution-group` and `members`, community and salon.
 
-**Blocked on the MLS deep review:** the request COUNT. Persisting the key-group version pass across a reload is a security question (a revoked device whose member stays is invisible to both answers, so a process's first pass is full); the follower tab taking the leader's answer waits on it.
-
-### P3 - the thread's render window only grows while the reader is above the bottom
-
-The window gives its rows back at the live end ([render window](../frontend/modules/chat-thread-render-window.md#the-render-window)). A reader who stays far up a very long thread still holds every row paginated through (~0.13 MB and 4 listeners per bubble, linear to 1732 bubbles = 251 MB on dev).
-
-**Blocked on a decision:** dropping the newest rows is refused by design (the end anchor). Either virtualize the thread (large, a phone and Safari to judge the scroll) or accept the bound. Recommended: accept it and delete this item, since it needs over a thousand rows read upward in one sitting.
-
-### P3 - Split the shared ~1.2 MB app chunk, then drop the raised chunk-size limit
-
-Measured 2026-12-24 ([composition](../build-warnings.md#chunk-size), `bun tools/chunk-composition/composition.mjs <built client dir> --limit 1180`). The only large separable member is `CallService` (317 kB of source of ~1,170): loading it lazily still leaves the chunk near 850 kB, so the "under 500 kB" goal is not reached by it, and an incoming ring arrives through it.
-
-**Blocked on a decision, then a Mi 9T reading:** recommended, keep the limit at the measured size and delete this item. Otherwise: load `CallService` through a dynamic import STARTED at login and awaited by the ring handler (readiness is a promise, never a timer), then ring a killed app and compare call-to-first-frame ([calls](../frontend/modules/calls.md)).
+**Refused by the MLS deep review (2027-01-01), as asked:** the request COUNT by persisting the key-group version pass across a reload, because the version does not cover a device revoked while its member stays ([verdict](../decisions/2027-01-01/the-leads-decisions-of-2027-01-01.md), item 5, with the four conditions that would make it acceptable). The follower tab taking the leader's answer waits on a design that meets them.

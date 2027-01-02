@@ -23,7 +23,7 @@ anchoring, glide and keyboard rules are in [chat-thread-scroll.md](chat-thread-s
   the growth observer follows and no `scrollTop` is compensated; the end never moves. Never during `entering`, `entryWidening` or an
   older load. Bound: a reader who came back holds at most 60 groups whatever the thread length. Pinned by `renderWindow.test.ts`
   (including the fill predicate) and `ChatArea.entryWindow.svelte.test.ts`. Not done: shrinking while the reader stays above the
-  bottom (backlog `boot-render-and-load-performance`). Reading owed on a device (Safari).
+  bottom ([backlog](../../backlog.d/chat-thread-window-reader-far-up.md), 1.12.7). Reading owed on a device (Safari).
 - **An entry mounts 20 groups, then widens**, in this order:
   1. `awaitingEntry` (entry key differs from `lastConversationKey`) makes the window the entry frame from the first render of a mount or
      switch, before the entry effect has run. The list stays hidden (`hideDuringEntry`) until pinned.
