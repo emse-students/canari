@@ -132,6 +132,26 @@ A ticketed session is held for its whole window before its first part (an untouc
 15 min): the phone may have no network when the app is left, and it cannot open a session itself.
 A suspended account's ticket can still add parts to its own open session; it cannot publish them.
 
+## The hand-off to the phone when the app is left (Android; 2027-01-02, reversible)
+
+The ticket is what the decided order ([2026-12-29](../decisions/2026-12-29/slow-links-native-send-while-away-android-first.md))
+needed a contract for. The one chosen, in `awayUpload.ts` and `resumableUpload.ts`:
+
+1. The page asks for a ticket only where the shell can take over (`window.canariUpload`, a
+   [page bridge](../frontend/mobile.md)), and keeps it in the row that already holds the CEK.
+2. When the app leaves the screen it seals every part the server does not hold, parts in flight
+   included (the page may be killed before they land), and gives each to the shell with the ticket.
+   It starts no new part while away.
+3. The shell writes the ciphertext to `cacheDir/upload-away/<session>/` and runs
+   `AwayUploadWorker` (connected network, expedited from Android 12; no notification). A part file is
+   deleted once the API says it is held; a refusal from the API deletes them all.
+4. On return the page cancels that work, then reads the session: the server is the only authority on
+   what is held. A part in flight on both sides is the same bytes and replaces itself.
+
+What the shell cannot do: `complete`. A video whose parts all left while the app was away is
+published when the app is next opened. Only the file being uploaded is handed off; files queued
+behind it wait for the app. iOS is not built (a background `URLSession` is its shape).
+
 ## How to verify
 
 - `upload-session.service.spec.ts` (two replicas over one store, caps, claims, expiry, chunk routes, erasure),

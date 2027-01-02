@@ -506,7 +506,7 @@ class MainActivity : TauriActivity() {
         val names = mutableListOf(
             "canariTheme", "canariGestures", "canariBack", "canariAudio", "canariOrientation",
             "canariIme", "canariPrivacyScreen", "canariCamera", "canariDeviceLock",
-            "canariDeepLink", "canariProcessExit", "canariWakes",
+            "canariDeepLink", "canariProcessExit", "canariWakes", "canariUpload",
         )
         if (callBridge != null) names += "canariCall"
         WebViewCompat.addDocumentStartJavaScript(webView, pageBridgeScript(source, names), origins)
@@ -610,6 +610,11 @@ class MainActivity : TauriActivity() {
             "canariTurn" -> when (c.method) {
                 "size" -> pageReportedSize(c.int(0)?.toLong() ?: return false, c.num(1) ?: return false, c.num(2) ?: return false, c.num(3) ?: return false)
                 "newDocument" -> abandonTurn(TurnAbandon.NEW_DOCUMENT)
+                else -> return false
+            }
+            "canariUpload" -> when (c.method) {
+                "part" -> AwayUploadWorker.part(applicationContext, c.str(0) ?: return false, c.int(1) ?: return false, c.str(2) ?: return false, c.str(3) ?: return false, c.str(4) ?: return false)
+                "cancel" -> AwayUploadWorker.cancel(applicationContext, c.str(0) ?: return false)
                 else -> return false
             }
             "canariAudio" -> when (c.method) {

@@ -1,5 +1,5 @@
 /*
- * THE PAGE SIDE OF THE THIRTEEN ANDROID BRIDGES (canariTheme, canariGestures, canariBack, canariAudio, canariOrientation, canariCall, canariIme, canariPrivacyScreen, canariCamera, canariDeviceLock, canariDeepLink, canariProcessExit, canariWakes) (docs/wiki/frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25).
+ * THE PAGE SIDE OF THE FOURTEEN ANDROID BRIDGES (canariTheme, canariGestures, canariBack, canariAudio, canariOrientation, canariCall, canariIme, canariPrivacyScreen, canariCamera, canariDeviceLock, canariDeepLink, canariProcessExit, canariWakes, canariUpload) (docs/wiki/frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25).
  *
  * `MainActivity` injects this file at document start for the app's own origin ONLY
  * (`WebViewCompat.addDocumentStartJavaScript` with the same origin rules as the listener), then
@@ -36,6 +36,7 @@ var CANARI_BRIDGE_SPEC = {
   canariDeepLink: { fire: ['acknowledge'], ask: ['claim'] },
   canariProcessExit: { fire: ['acknowledge'], ask: ['take'] },
   canariWakes: { ask: ['begin', 'proven'] },
+  canariUpload: { fire: ['part', 'cancel'] },
   canariCall: {
     fire: [
       'start',

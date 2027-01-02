@@ -306,6 +306,7 @@ import {
   type ResumableUploadPort,
   type ResumableUploadState,
 } from '$lib/utils/resumableUpload';
+import { awayUpload } from '$lib/utils/awayUpload';
 import { appendLog } from '$lib/utils/sessionLog';
 
 /** The ref's `type`, from the MIME type the file was uploaded under. */
@@ -1219,6 +1220,7 @@ export class MediaService {
       persist: resume.persist,
       encoding: resume.encoding,
       port: this.uploadSessionPort(token),
+      away: awayUpload(`${this.baseUrl}/api/media/upload/ticket/session`),
       transport,
       log: appendLog,
     });

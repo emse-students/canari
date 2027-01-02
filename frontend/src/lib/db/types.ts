@@ -519,6 +519,8 @@ export interface OutboxResumableUpload {
   uploadId?: string;
   /** The part size the session was opened with (the server's answer). */
   partBytes?: number;
+  /** The session's upload ticket, for the phone's hand-off (`awayUpload.ts`). Secret, as the CEK. */
+  ticket?: string;
   /**
    * `single-block` when the blob is ONE AES-GCM block (a post photo); absent for `segmented-v1`,
    * which every state written before the field existed was.

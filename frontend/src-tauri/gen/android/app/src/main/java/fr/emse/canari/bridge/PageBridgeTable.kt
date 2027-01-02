@@ -44,6 +44,10 @@ val PAGE_BRIDGE_METHODS: Map<String, Map<String, List<ArgType>>> = mapOf(
         "begin" to emptyList(),
         "proven" to listOf(ArgType.INT),
     ),
+    "canariUpload" to mapOf(
+        "part" to listOf(ArgType.STRING, ArgType.INT, ArgType.STRING, ArgType.STRING, ArgType.STRING),
+        "cancel" to listOf(ArgType.STRING),
+    ),
     // Posted by the scripts the SHELL runs in the page (turnSizeScript), never by the shim.
     "canariTurn" to mapOf(
         "size" to listOf(ArgType.INT, ArgType.NUMBER, ArgType.NUMBER, ArgType.NUMBER),
