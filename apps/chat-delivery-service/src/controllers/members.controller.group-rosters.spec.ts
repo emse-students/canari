@@ -5,6 +5,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { GROUP_ROSTERS_MAX_GROUPS, MembersController } from './members.controller';
+import { DEPARTURES_PER_GROUP } from '../utils/group-departures';
 import { UserThrottlerGuard } from '../guards/user-throttler.guard';
 import { GroupMember } from '../entities/group-member.entity';
 import { UserDismissedGroup } from '../entities/user-dismissed-group.entity';
@@ -27,7 +28,7 @@ describe('MembersController.getGroupRosters - many rosters, one read, the same r
   let controller: MembersController;
   let groupMemberRepo: { find: jest.Mock };
   let revokedRepo: { find: jest.Mock };
-  let departureFind: jest.Mock;
+  let departureQuery: jest.Mock;
 
   const ROWS = [
     { groupId: 'g-a', userId: 'alice' },
@@ -40,7 +41,7 @@ describe('MembersController.getGroupRosters - many rosters, one read, the same r
   beforeEach(async () => {
     groupMemberRepo = { find: jest.fn().mockResolvedValue(ROWS) };
     revokedRepo = { find: jest.fn().mockResolvedValue([]) };
-    departureFind = jest.fn().mockResolvedValue([]);
+    departureQuery = jest.fn().mockResolvedValue([]);
     const module: TestingModule = await Test.createTestingModule({
       controllers: [MembersController],
       providers: [
@@ -54,7 +55,7 @@ describe('MembersController.getGroupRosters - many rosters, one read, the same r
         { provide: getRepositoryToken(RevokedDeviceGroup), useValue: {} },
         { provide: getRepositoryToken(MlsGroupInfo), useValue: {} },
         { provide: 'REDIS_CLIENT', useValue: {} },
-        { provide: DataSource, useValue: { manager: { find: departureFind } } },
+        { provide: DataSource, useValue: { manager: { query: departureQuery } } },
       ],
     })
       .overrideGuard(UserThrottlerGuard)
@@ -114,28 +115,27 @@ describe('MembersController.getGroupRosters - many rosters, one read, the same r
     expect(got.refused).toEqual(['g-a']);
   });
 
-  it('names the self-leaves since the caller joined, and none from before or of the caller', async () => {
-    const joinedAt = new Date('2027-01-01T10:00:00Z');
-    groupMemberRepo.find.mockResolvedValue(ROWS.map((r) => ({ ...r, joinedAt })));
-    const row = (userId: string, noticeId: string, at: string, groupId = 'g-a') => ({
-      groupId,
-      userId,
-      noticeId,
-      leftAt: new Date(at),
-    });
-    departureFind.mockResolvedValue([
-      row('erin', 'n-after', '2027-01-01T11:00:00Z'),
-      row('frank', 'n-before', '2027-01-01T09:00:00Z'),
-      row('alice', 'n-mine', '2027-01-01T11:00:00Z'),
+  it('asks for the self-leaves since the caller joined, bounded per group, in SQL', async () => {
+    departureQuery.mockResolvedValue([
+      {
+        groupId: 'g-a',
+        userId: 'erin',
+        noticeId: 'n-1',
+        leftAt: new Date('2027-01-01T11:00:00Z'),
+      },
     ]);
 
     const got = await controller.getGroupRosters({ groupIds: ['g-a', 'g-other'] }, 'alice');
 
     expect(got.departed).toEqual({
-      'g-a': [{ userId: 'erin', noticeId: 'n-after', leftAt: Date.parse('2027-01-01T11:00:00Z') }],
+      'g-a': [{ userId: 'erin', noticeId: 'n-1', leftAt: Date.parse('2027-01-01T11:00:00Z') }],
     });
+    const [sql, params] = departureQuery.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain('d."leftAt" > m."joinedAt"');
+    expect(sql).toContain('d."userId" <> $2');
+    expect(sql).toContain('nth <= $3');
     // Never asked about a refused group.
-    expect(departureFind.mock.calls[0][1].where.groupId.value).toEqual(['g-a']);
+    expect(params).toEqual([['g-a'], 'alice', DEPARTURES_PER_GROUP]);
   });
 
   it('asks once per distinct group however often it is named', async () => {
@@ -243,7 +243,7 @@ describe('MembersController.getGroupRosters - the seats still awaiting admission
       { find: jest.fn().mockResolvedValue([]) } as never,
       {} as never,
       {} as never,
-      { manager: { find: jest.fn().mockResolvedValue([]) } } as never
+      { manager: { query: jest.fn().mockResolvedValue([]) } } as never
     );
     jest.spyOn(controller['logger'], 'log').mockImplementation(() => undefined);
 

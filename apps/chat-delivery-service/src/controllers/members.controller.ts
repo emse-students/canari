@@ -83,7 +83,8 @@ import { RepeatCounter, cutUserId } from '../utils/log-repeat';
 import { announceJoinAskSettled } from '../utils/join-ask-announce';
 import { GroupMembershipInterval } from '../entities/group-membership-interval.entity';
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
-import { GroupDeparture } from '../entities/group-departure.entity';
+import { readDeparturesFor, type ServedDeparture } from '../utils/group-departures';
+import { readLeftNoticeId } from '../utils/left-notice';
 import { RouteParams } from '../common/route-params';
 import { servedConversationName } from '../utils/sealed-group-name';
 import { servedGroupImageAt, servedGroupImageMediaId } from '../utils/served-group-image';
@@ -1031,7 +1032,7 @@ export class MembersController {
     refused: string[];
     revoked: Record<string, string[]>;
     awaiting: Record<string, string[]>;
-    departed: Record<string, { userId: string; noticeId: string; leftAt: number }[]>;
+    departed: Record<string, ServedDeparture[]>;
   }> {
     const requested = body?.groupIds;
     if (!Array.isArray(requested)) {
@@ -1046,7 +1047,7 @@ export class MembersController {
 
     const rows = await this.groupMemberRepo.find({
       where: { groupId: In(groupIds) },
-      select: { groupId: true, userId: true, awaitingAdmission: true, joinedAt: true },
+      select: { groupId: true, userId: true, awaitingAdmission: true },
     });
     const caller = sanitizeOptionalQueryValue(headerUserId, 'x-user-id');
     // A caller whose own seat still awaits a member's admission is answered as the single read
@@ -1108,28 +1109,12 @@ export class MembersController {
       (awaiting[row.groupId] ??= []).push(row.userId);
     }
 
-    // THE SELF-LEAVES OF EACH ANSWERED ROSTER (`GroupDeparture`) since the CALLER'S seat was created:
-    // a person who joined later never saw the leaver, so no line is owed to them.
-    const departed: Record<string, { userId: string; noticeId: string; leftAt: number }[]> = {};
-    const answeredGroups = Object.keys(rosters);
-    const departures =
-      answeredGroups.length === 0
-        ? []
-        : await this.dataSource.manager.find(GroupDeparture, {
-            where: { groupId: In(answeredGroups) },
-          });
-    const callerSince = new Map(
-      rows.filter((r) => r.userId === caller).map((r) => [r.groupId, r.joinedAt])
+    // The self-leaves since the caller joined (`GroupDeparture`), for the lines members draw.
+    const departed = await readDeparturesFor(
+      this.dataSource.manager,
+      Object.keys(rosters),
+      caller ?? ''
     );
-    for (const departure of departures) {
-      const since = callerSince.get(departure.groupId);
-      if (departure.userId === caller || !since || departure.leftAt <= since) continue;
-      (departed[departure.groupId] ??= []).push({
-        userId: departure.userId,
-        noticeId: departure.noticeId,
-        leftAt: departure.leftAt.getTime(),
-      });
-    }
 
     this.logger.log(
       `[GROUP_ROSTERS] asked=${groupIds.length} answered=${groupIds.length - refused.length} refused=${refused.length} rows=${rows.length} revoked=${revokedNamed} departed=${Object.values(departed).flat().length}`
@@ -1495,15 +1480,16 @@ export class MembersController {
           where: { groupId: safeGroupId, userId: safeUserId },
           select: { id: true, awaitingAdmission: true },
         });
+        // A SELF-LEAVE'S NOTICE ID IS CHECKED BEFORE ANYTHING GOES: another sender's refuses the
+        // request, the leaver's own accepted send owes no departure.
+        const notice =
+          noticeId !== undefined && caller === safeUserId
+            ? await readLeftNoticeId(manager, safeGroupId, safeUserId, noticeId)
+            : null;
         const removal = await removeSeat(manager, safeGroupId, safeUserId);
         // SELF-LEAVE ONLY, of a seat that was admitted and really ended: the fact every member draws
         // "X left" from, should the signed notice never have reached them.
-        if (
-          noticeId !== undefined &&
-          caller === safeUserId &&
-          removal.ended.deleted > 0 &&
-          seat?.awaitingAdmission !== true
-        ) {
+        if (notice === 'fresh' && removal.ended.deleted > 0 && seat?.awaitingAdmission !== true) {
           await manager.query(
             `INSERT INTO dm_group_departures ("groupId", "userId", "noticeId")
              VALUES ($1::uuid, $2::varchar, $3::uuid)

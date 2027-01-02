@@ -62,7 +62,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="01/01/2027"
+  updated="02/01/2027"
   {sections}
 >
   <!-- 1 -->
@@ -210,6 +210,7 @@
           chiffré comme un message et n'est jamais lu par le serveur : il est gardé sur les
           appareils des membres, avec qui l'a défini et quand, effacé de l'appareil à la
           déconnexion, et il n'apparaît jamais dans une notification.
+          {m.legal_privacy_group_departure()}
         </dd>
       </div>
       <div>

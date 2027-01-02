@@ -1,5 +1,7 @@
 /// <reference types="jest" />
 
+import { readFileSync, readdirSync } from 'fs';
+import { join } from 'path';
 import { Logger } from '@nestjs/common';
 import { In } from 'typeorm';
 import { InternalController } from './internal.controller';
@@ -10,7 +12,7 @@ import { KeyPackage } from '../entities/key-package.entity';
 import { Group } from '../entities/group.entity';
 import { GroupMember } from '../entities/group-member.entity';
 import { DeviceGroupMembership } from '../entities/device-group-membership.entity';
-import { DELETED_ACCOUNT } from '../utils/account-erasure-coverage';
+import { ACCOUNT_ERASURE_COVERAGE, DELETED_ACCOUNT } from '../utils/account-erasure-coverage';
 import { memoryRedis } from '../testing/memoryRedis';
 
 /**
@@ -631,6 +633,53 @@ describe('InternalController - DELETE internal/users/:userId (account erasure)',
       expect.stringMatching(/DELETE FROM dm_seat_evictions WHERE "userId" = \$1/),
       [USER]
     );
+  });
+
+  /**
+   * THE COVERAGE MAP IS A DECLARATION, AND THIS IS WHAT BACKS IT: every entity it says is deleted is
+   * reached by a delete the handler really ran - raw SQL on its table, a delete on its entity or its
+   * repository. What is deleted out of this handler's sight is named here, with who does it.
+   */
+  it('runs a delete for every entity the coverage map says it deletes', async () => {
+    const elsewhere: Record<string, string> = {
+      DeviceGroupMembership: 'eraseSeats, under the group seat lock (mocked here)',
+      PushEnvelope: 'the foreign key of push_token cascades (migration 046)',
+    };
+    const tables = new Map<string, string>();
+    const dir = join(__dirname, '..', 'entities');
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.entity.ts'))) {
+      const source = readFileSync(join(dir, file), 'utf8');
+      const m = /@Entity\((?:'(\w+)')?[\s\S]*?export class (\w+)/.exec(source);
+      // A bare `@Entity()` takes TypeORM's default name: the class in snake case.
+      if (m) tables.set(m[1] ?? m[2].replace(/(?!^)([A-Z])/g, '_$1').toLowerCase(), m[2]);
+    }
+    const { controller, repos, manager, txQuery, steps } = make();
+    await controller.deleteUserData(USER, SECRET);
+
+    const ran = new Set<string | undefined>();
+    for (const [sql] of [...manager.query.mock.calls, ...txQuery.mock.calls]) {
+      ran.add(tables.get(/DELETE FROM "?(\w+)/.exec(sql)?.[1] ?? ''));
+    }
+    for (const [entity] of manager.delete.mock.calls as unknown as Array<[{ name: string }]>) {
+      ran.add(entity.name);
+    }
+    const byRepo = {
+      otp: 'OneTimeKeyPackage',
+      interval: 'GroupMembershipInterval',
+      pin: 'PinVerifier',
+      revoked: 'RevokedDevice',
+      groupMember: 'GroupMember',
+      queued: 'QueuedMessage',
+    } as const;
+    for (const [name, entity] of Object.entries(byRepo)) {
+      if (repos[name as keyof typeof byRepo].delete.mock.calls.length > 0) ran.add(entity);
+    }
+    if (steps.includes('keyPackages')) ran.add('KeyPackage');
+
+    const declared = Object.entries(ACCOUNT_ERASURE_COVERAGE)
+      .filter(([, d]) => d.action === 'delete')
+      .map(([column]) => column.split('.')[0]);
+    expect(declared.filter((e) => !ran.has(e) && !(e in elsewhere))).toEqual([]);
   });
 
   it('cuts a group the account is named in only by an eviction row - a departure in progress', async () => {

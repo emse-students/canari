@@ -1,5 +1,6 @@
 /// <reference types="jest" />
 
+import { LeftNoticeIdInUseException } from '../utils/left-notice';
 import { MembersController } from './members.controller';
 import {
   recordingDataSource,
@@ -223,6 +224,27 @@ describe('MembersController - lock order of an add and a removal', () => {
       const { controller, statements } = await controllerOn(answer);
       await controller.removeGroupMember('g-1', 'bob', caller, notice);
       expect(departureOf(statements)).toEqual([]);
+    });
+
+    /** The receipts the server holds for the notice id: who sent a message under it. */
+    const sentBy =
+      (senderId: string) =>
+      (stmt: RecordedStatement): unknown[] =>
+        stmt.sql.includes('dm_sent_frame_receipt') ? [{ senderId }] : seatEnds(stmt);
+
+    it('is not written when the leaver own notice was accepted - its answer was lost', async () => {
+      const { controller, statements } = await controllerOn(sentBy('bob'));
+      await controller.removeGroupMember('g-1', 'bob', 'bob', NOTICE);
+      expect(departureOf(statements)).toEqual([]);
+      expect(statements.some((s) => s.sql.startsWith('DELETE FROM "dm_group_members"'))).toBe(true);
+    });
+
+    it("refuses an id naming somebody else's message, by type, and removes nothing", async () => {
+      const { controller, statements } = await controllerOn(sentBy('carol'));
+      const refused = controller.removeGroupMember('g-1', 'bob', 'bob', NOTICE);
+      await expect(refused).rejects.toBeInstanceOf(LeftNoticeIdInUseException);
+      expect(statements.some((s) => s.sql.startsWith('DELETE'))).toBe(false);
+      expect(statements.some((s) => s.sql === 'ROLLBACK')).toBe(true);
     });
 
     it('refuses a notice id that is not a uuid', async () => {

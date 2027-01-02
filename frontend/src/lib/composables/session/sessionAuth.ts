@@ -895,6 +895,8 @@ async function eraseAccountRecordsLocally(
   localStorage.removeItem(ACCOUNT_KEY.deviceId(userIdToReset));
   localStorage.removeItem(ACCOUNT_KEY.enrolmentPending(userIdToReset));
   localStorage.removeItem(ACCOUNT_KEY.syncGuideSeen(userIdToReset));
+  // With the rows gone, their lines are owed again.
+  localStorage.removeItem(ACCOUNT_KEY.departuresDrawn(userIdToReset));
   forgetConversationNicknames(userIdToReset);
   forgetConversationPins(userIdToReset);
   void forgetGroupNameMirror(userIdToReset);
