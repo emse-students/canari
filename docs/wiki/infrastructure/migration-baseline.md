@@ -59,6 +59,19 @@ Against the ledger `schema_migrations`:
 - frozen: regenerating from the cut tag reproduces every committed byte, with HEAD playing no part.
 - Limit: "current entities + chain" is proven equal to the baseline, not to production. The comparison runs on PGlite (PG 19 wasm) because CI runners have no `pg_dump` 18.
 
+## Comparing a live estate
+
+`bun cli.mjs compare <live.sql> [--release <tag>]` answers what no test here can: does production or dev hold
+the schema the baselines build? `live.sql` is that estate's `pg_dump --schema-only`; `--release` is the tag it
+runs (`prod-released`, `dev-deployed`), so a file merged since is not reported as missing. It builds baseline +
+that release's newer files on PGlite, then compares block by block and prints both SQL texts of any difference.
+
+- **Only six live-only blocks are excused, by name** (`LIVE_ONLY` in `cli.mjs`): the runner's ledger and its
+  key, and the `pg_trgm` and `unaccent` extensions with their comments. A new excuse names its creator.
+- A CRLF dump is read as LF. An input with no schema block is refused, never read as an empty database.
+- A PostgreSQL 18 dump of a database built by these files compared with zero differences (2027-01-02,
+  throwaway container), so a difference on an estate is not the dump tool's version.
+
 ## Regenerating
 
 ```sh

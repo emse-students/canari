@@ -12,10 +12,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { check } from './cli.mjs';
+import { LIVE_ONLY, check, compare } from './cli.mjs';
 import { deadCandidates, statementKinds } from './churn.mjs';
 import {
-  EMPTY_DATABASE_NOOPS, REPO, RETIRED_COLUMNS, SERVICES, buildCutReference, buildHeadReference, canonArrayCasts, cleanBuilds, compileService,
+  EMPTY_DATABASE_NOOPS, REPO, RETIRED_COLUMNS, SERVICES, buildCutReference, buildFromBaseline, buildHeadReference, dumpSchema, canonArrayCasts, cleanBuilds, compileService,
   cutOf, filesAtTag, tagCommit, verifyCutCommit, generateBaselines, listMigrations, newDb, newerFiles, normaliseDump, ORM_SERVICES, parseDump,
   readBaselines, replacedFiles, seedBlocks, splitStatements
 } from './lib.mjs';
@@ -199,6 +199,41 @@ describe('equivalence with the whole chain, and the proof the test can fail', ()
     const diffs = await check({ baselines: rest, newer: newerFiles(rest).filter((f) => !f.includes('media-service')), reference });
     expect(diffs.length).toBeGreaterThan(0);
   }, 15 * MINUTES);
+});
+
+describe('a live dump compared with the baselines (Proof 2 of the deletion)', () => {
+  // The "live" database: what a deploy of the cut built, plus what only a running estate holds.
+  let built;
+  let live;
+  const release = cutOf(baselines);
+  beforeAll(async () => {
+    built = await buildFromBaseline({ baselines, newer: [] });
+    await built.exec(`CREATE TABLE schema_migrations (filename TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now());
+      CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;`);
+    live = await dumpSchema(built);
+  }, 15 * MINUTES);
+  afterAll(async () => built?.close());
+
+  test('the ledger and the boot-time extensions are excused by name, CRLF included', async () => {
+    const { differences, expected } = await compare(live.replaceAll(NL, String.fromCharCode(13) + NL), { release });
+    expect(differences).toEqual([]);
+    expect(expected.map((e) => e.split(' - ')[0]).sort()).toEqual(Object.keys(LIVE_ONLY).sort());
+  }, 15 * MINUTES);
+
+  test('MUTATION: a forgotten column, a drifted one and an extra table are each reported with their SQL', async () => {
+    await built.exec(`CREATE TABLE smuggled (a integer);
+      ALTER TABLE users ADD COLUMN drifted integer;`);
+    const { differences } = await compare(await dumpSchema(built), { release });
+    expect(differences.find((d) => d.startsWith('TABLE|smuggled: only on the live database'))).toContain('CREATE TABLE public.smuggled');
+    expect(differences.find((d) => d.startsWith('TABLE|users: differs'))).toContain('drifted integer');
+    await built.exec('DROP TABLE smuggled; DROP TABLE mail_check_round;');
+    const after = await compare(await dumpSchema(built), { release });
+    expect(after.differences.some((d) => d.startsWith('TABLE|mail_check_round: missing on the live database'))).toBe(true);
+  }, 15 * MINUTES);
+
+  test('an input with no schema block is refused, not read as an empty database', async () => {
+    await expect(compare('pg_dump: error: connection refused', { release })).rejects.toThrow(/no schema block/);
+  });
 });
 
 describe('the baselines are frozen at their cut', () => {

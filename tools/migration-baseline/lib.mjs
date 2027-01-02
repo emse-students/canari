@@ -601,16 +601,16 @@ export function readBaselines(root = REPO) {
 
 /**
  * THE FRESH INSTALL, as the runner performs it: every baseline in service order, then the migration
- * files no baseline replaces, in deploy order.
+ * files no baseline replaces, in deploy order. `read` returns a newer file's text (default: the working tree).
  */
-export async function buildFromBaseline({ baselines, newer, log = () => {} }) {
+export async function buildFromBaseline({ baselines, newer, read = readChain, log = () => {} }) {
   const db = await newDb();
   for (const service of SERVICES) {
     if (!baselines[service]) continue;
     await applyBaselineFile(db, baselinePath(service), baselines[service]);
     log(`baseline ${service} applied`);
   }
-  for (const path of newer) await runMigrationFile(db, path, readChain(path));
+  for (const path of newer) await runMigrationFile(db, path, read(path));
   log(`${newer.length} newer file(s) applied`);
   return db;
 }
