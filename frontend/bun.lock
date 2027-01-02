@@ -10,7 +10,7 @@
         "@expo-google-fonts/leckerli-one": "^0.4.1",
         "@expo-google-fonts/nunito": "^0.4.2",
         "@fontsource-variable/fredoka": "^6.0.0",
-        "@fontsource-variable/nunito": "^5.3.1",
+        "@fontsource-variable/nunito": "^6.0.1",
         "@fontsource/chewy": "^6.0.0",
         "@fontsource/leckerli-one": "^5.3.1",
         "@huggingface/transformers": "4.3.2",
@@ -140,7 +140,7 @@
 
     "@fontsource-variable/fredoka": ["@fontsource-variable/fredoka@6.0.0", "", {}, "sha512-QZaWCyfSs/bl+kb+txg5sSknBKN5kvmN/HOI4qBuzEBt+dLiaZa8pcNzpk6UB1KMCADozGAEHWBFidGniuFmIA=="],
 
-    "@fontsource-variable/nunito": ["@fontsource-variable/nunito@5.3.1", "", {}, "sha512-u19JtI1Qw2Hn0875WF1a3ggiLj+hy5pgS+/JDuYOh/YpzK9cOa4M+DyIWXveA23BMaPKXzacelgz7RSswOXjPQ=="],
+    "@fontsource-variable/nunito": ["@fontsource-variable/nunito@6.0.1", "", {}, "sha512-F6mASrzArPyGJWAeMdOsan5cLml6bpAsDKNBCK8MwHkbB9B1f4xfJRLDh4DRL1QDTxSU1tplFIFa3bYIpcvYpg=="],
 
     "@fontsource/chewy": ["@fontsource/chewy@6.0.0", "", {}, "sha512-a/m4CB6z3IzGKLM8F779PiVvsJ12LBVWjGiNP+VwZ4VP5iDqA1cgBgmxjoq96475KvyBeYUWDTFNZGxgzDvnRw=="],
 
