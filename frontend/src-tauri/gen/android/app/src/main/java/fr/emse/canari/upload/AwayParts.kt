@@ -87,3 +87,22 @@ fun sendAwayParts(dir: File, stopped: () -> Boolean, put: (Int, ByteArray) -> Pa
     }
     return AwayRun.DONE
 }
+
+/** Where one run of a session's unique work stands, as far as queueing another cares. */
+enum class AwayRunState {
+    /** Not started (enqueued, backing off, or behind another): it has yet to list the directory. */
+    WAITING,
+
+    /** Started: its listing may be behind it, so a part written now may be missed. */
+    RUNNING,
+
+    /** Over, whatever its outcome: it sends nothing more. */
+    FINISHED,
+}
+
+/**
+ * Whether a part JUST WRITTEN needs a new run queued, given the session's [runs]. A waiting run lists
+ * the directory when it starts, so it will find the part: at most one run waits behind the running
+ * one, whatever the number of parts. Only sound when [runs] is read AFTER the part file is in place.
+ */
+fun needsAwayRun(runs: List<AwayRunState>): Boolean = runs.none { it == AwayRunState.WAITING }

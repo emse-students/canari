@@ -71,4 +71,4 @@ Built 2027-01-02 ([hand-off](../services/media-streaming-upload.md#the-hand-off-
 
 Pass, both runs: `CanariAwayUpload` in logcat shows parts answered 200 with the app gone, the reopened app
 sends only what the server does not hold, and the message or post appears once. Record whether the swipe
-run had every part handed over. Delete this section when it is taken.
+run had every part handed over, and that `doWork` runs stay few (not one per part). Delete this section when it is taken.
