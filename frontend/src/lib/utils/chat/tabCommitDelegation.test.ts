@@ -26,6 +26,7 @@ import { leadHoldsInFlight, resetLeadHoldsForTests } from '$lib/mls-client/leadH
 /** A service that reads no signing key: these handovers ask for no author proof. */
 const NO_KEYS = {
   ...keySource({}),
+  getUserId: () => 'alice',
   getDeviceId: () => 'dev-a',
   getGroupMemberIdentities: async (): Promise<string[]> => [],
 };

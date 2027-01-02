@@ -11,7 +11,7 @@ import {
   recordOwnAuthorship,
   type AuthorKeySource,
 } from '$lib/crypto/messageAuthorship';
-import { canonicalIdentity, sameDeviceIdentity } from '$lib/mls-client/leafIdentity';
+import { sameDeviceIdentity } from '$lib/mls-client/leafIdentity';
 import {
   type DelegatedCommitExecutors,
   type DelegationRefusal,
@@ -40,7 +40,7 @@ import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 /** What sends a frame here, and reads the key this device signs it with. */
 export type FrameSender = Pick<
   IMlsService,
-  'sendMessage' | 'getDeviceId' | 'getGroupMemberIdentities' | 'memberSignatureKey'
+  'sendMessage' | 'getUserId' | 'getDeviceId' | 'getGroupMemberIdentities' | 'memberSignatureKey'
 > &
   Pick<AuthorKeySource, 'graineSignatureEngine'>;
 
@@ -165,11 +165,11 @@ function proofBinding(groupId: string, messageId: string | undefined): Uint8Arra
  */
 async function signingKeyBeforeSend(mls: FrameSender, groupId: string): Promise<SigningKey | null> {
   try {
-    const deviceId = mls.getDeviceId();
-    const identity = (await mls.getGroupMemberIdentities(groupId)).find((leaf) => {
-      const canonical = canonicalIdentity(leaf);
-      return canonical !== null && canonical.slice(canonical.indexOf(':') + 1) === deviceId;
-    });
+    // The whole `user:device`: a device id alone is not unique across the users of a group.
+    const own = `${mls.getUserId()}:${mls.getDeviceId()}`;
+    const identity = (await mls.getGroupMemberIdentities(groupId)).find((leaf) =>
+      sameDeviceIdentity(leaf, own)
+    );
     const key = identity ? await mls.memberSignatureKey(groupId, identity) : null;
     if (identity && key) return { identity, key };
     console.debug(

@@ -40,6 +40,7 @@ const AUTHOR = 'alice:dev-a';
 /** A service that reads no signing key: these cases send without asking for a proof. */
 const NO_KEYS = {
   ...keySource({}),
+  getUserId: () => 'alice',
   getDeviceId: () => 'dev-a',
   getGroupMemberIdentities: async (): Promise<string[]> => [],
 };
@@ -61,6 +62,7 @@ async function signingService(tree: 'signer' | 'another-key' = 'signer') {
     authorProof,
     svc: {
       ...keySource({ tree: [held] }),
+      getUserId: () => 'alice',
       getDeviceId: () => 'dev-a',
       getGroupMemberIdentities: vi.fn(async (): Promise<string[]> => [AUTHOR]),
       sendMessage: vi.fn(async () => ({ sealed: new Uint8Array([1]), authorProof, receivedAt: 5 })),
@@ -245,6 +247,21 @@ describe("the leader half when the lead leaves it while it runs a follower's fra
     const run = frameHandoverExecutors(() => svc)['emit-frame'];
     await expect(run({ ...OP, wantsAuthorProof: true })).resolves.toEqual({ receivedAt: 5 });
     expect(error).toHaveBeenCalledWith(expect.stringContaining('is not kept'));
+  });
+
+  it("reads its own leaf, not another user's leaf of the same device id", async () => {
+    const { svc, body } = await signingService();
+    opened.bytes = body;
+    const [alice, bob] = [
+      await svc.memberSignatureKey(GROUP, AUTHOR),
+      await newTestAuthor('bob:dev-a'),
+    ];
+    svc.getGroupMemberIdentities.mockResolvedValue([bob.identity, AUTHOR]);
+    svc.memberSignatureKey = async (_group, identity) =>
+      identity === bob.identity ? bob.publicKey : alice;
+    const run = frameHandoverExecutors(() => svc)['emit-frame'];
+    await expect(run({ ...OP, wantsAuthorProof: true })).resolves.toHaveProperty('authorProof');
+    expect(error).not.toHaveBeenCalled();
   });
 
   it('keeps the proof of a frame whose group moved after the post, and says nothing', async () => {

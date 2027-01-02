@@ -23,11 +23,12 @@ import { sendVisibleNotice, type NoticeWriter } from './visibleNotices';
 const GROUP = 'group-joined-later';
 
 /** The leader tab: it holds the group, signs what it sends, and answers as its executor does. */
-async function leader() {
-  const alice = await newTestAuthor('alice:dev-a');
+async function leader(device: string) {
+  const alice = await newTestAuthor(`alice:${device}`);
   const mlsService = createMlsServiceStub();
   Object.assign(mlsService, keySource({ tree: [alice] }));
-  vi.mocked(mlsService.getDeviceId).mockReturnValue('dev-a');
+  vi.mocked(mlsService.getUserId).mockReturnValue('alice');
+  vi.mocked(mlsService.getDeviceId).mockReturnValue(device);
   vi.mocked(mlsService.getGroupMemberIdentities).mockResolvedValue([alice.identity]);
   vi.mocked(mlsService.sendMessage).mockImplementation(async (groupId, bytes) => {
     const signature = await webCryptoEngine.signWithSessionKey(
@@ -51,9 +52,17 @@ function follower() {
   return { mlsService, memberSignatureKey };
 }
 
-/** Renames from the follower tab; `answerFor` is the message id the leader seals its answer for. */
-async function rename(answerFor?: string) {
-  const run = await leader();
+interface RenameCase {
+  answerFor?: string;
+  signedBy?: string;
+}
+
+/**
+ * Renames from the follower tab, device `dev-a`; `answerFor` is the message id the leader seals its
+ * answer for, `signedBy` the device whose proof it answers.
+ */
+async function rename({ answerFor, signedBy = 'dev-a' }: RenameCase = {}) {
+  const run = await leader(signedBy);
   const { mlsService, memberSignatureKey } = follower();
   vi.spyOn(mlsGestureHost(), 'runsHere').mockReturnValue(false);
   vi.spyOn(mlsGestureHost(), 'handOver').mockImplementation(async (op) => {
@@ -88,8 +97,15 @@ describe('the own notice of a follower tab', () => {
     vi.restoreAllMocks();
   });
 
+  it('records no proof that names another device than this one, and says so at error', async () => {
+    const { authorship, error } = await rename({ signedBy: 'dev-b' });
+    expect(authorship).toBeUndefined();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('names another device'));
+    vi.restoreAllMocks();
+  });
+
   it('records no proof sealed for another message id', async () => {
-    const { authorship, error } = await rename('another-message');
+    const { authorship, error } = await rename({ answerFor: 'another-message' });
     expect(authorship).toBeUndefined();
     expect(error).toHaveBeenCalledWith(expect.stringContaining('does not open for this frame'));
     vi.restoreAllMocks();

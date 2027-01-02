@@ -2009,6 +2009,8 @@ export interface IMlsService {
   ): Promise<boolean>;
   /** Returns the unique device ID assigned to this MLS instance. */
   getDeviceId(): string;
+  /** The user this MLS instance signs for: the user half of this device's leaf identity. */
+  getUserId(): string;
   /**
    * Resolves (or generates and persists) this device's stable per-user id WITHOUT
    * decrypting MLS state. Safe to call before {@link init}, so the PIN can be verified

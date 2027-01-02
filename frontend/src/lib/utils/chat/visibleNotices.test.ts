@@ -231,6 +231,7 @@ describe("the acting device's own row carries the frame's proof", () => {
     });
     // This device, and its leaf's key as the tree holds it.
     Object.assign(mlsService, keySource({ tree: [alice] }));
+    vi.mocked(mlsService.getUserId).mockReturnValue(ALICE);
     vi.mocked(mlsService.getDeviceId).mockReturnValue('dev-a');
     vi.mocked(mlsService.getGroupMemberIdentities).mockResolvedValue([alice.identity]);
     return { alice, mlsService };
