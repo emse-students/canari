@@ -50,6 +50,7 @@ import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
 import { SentFrameReceipt } from '../entities/sent-frame-receipt.entity';
 import { UninvitedEntry } from '../entities/uninvited-entry.entity';
 import { GroupLastMessage } from '../entities/group-last-message.entity';
+import { GroupDeparture } from '../entities/group-departure.entity';
 import { InvitationsController } from '../controllers/invitations.controller';
 import { DevicesController } from '../controllers/devices.controller';
 import { InternalController } from '../controllers/internal.controller';
@@ -300,6 +301,7 @@ maybe('the seat lock orders claims, evictions, routes and queued rows (PostgreSQ
         UninvitedEntry,
         // The newest visible frame's time (migration 057), swept with a group.
         GroupLastMessage,
+        GroupDeparture,
       ],
       synchronize: false,
       uuidExtension: 'pgcrypto',

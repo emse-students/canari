@@ -41,6 +41,7 @@ import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
 import { SentFrameReceipt } from '../entities/sent-frame-receipt.entity';
 import { UninvitedEntry } from '../entities/uninvited-entry.entity';
 import { GroupLastMessage } from '../entities/group-last-message.entity';
+import { GroupDeparture } from '../entities/group-departure.entity';
 import { deleteGroupOwnedRows } from '../utils/group-purge';
 import { lockFeedExclusive, readEndedFeed } from '../utils/group-endings';
 
@@ -74,6 +75,7 @@ const BEFORE_041 = [
   UninvitedEntry,
   // Migration 057, the newest visible frame's time: also swept with the group.
   GroupLastMessage,
+  GroupDeparture,
   UserDismissedGroup,
 ];
 
