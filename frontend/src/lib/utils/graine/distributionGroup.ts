@@ -6,7 +6,7 @@ import {
   workspaceScope,
   type DistributionScope,
 } from '$lib/mls-client/distributionScope';
-import { ChannelApiError, type ChannelService } from '$lib/services/ChannelService';
+import { ChannelApiError, ChannelService } from '$lib/services/ChannelService';
 import { persistMlsStateAfterMutation } from '$lib/utils/chat/groupActions';
 import { releaseRequestsHeldForKeyGroup, requestCommunityHistory } from './repair';
 import {
@@ -730,6 +730,38 @@ async function persistDistributionTreeChange(
   }
   const { userId, deviceKey } = requireGraineRuntime('checkpoint a distribution group change');
   await persistMlsStateAfterMutation(mlsService, userId, deviceKey(), log);
+}
+
+/**
+ * What a key group's WELCOME owes once it installs: the roster reconciliation and the history
+ * request a join pass runs when it holds the group.
+ *
+ * WHY THE INSTALL OWNS THEM. A pass that found a Welcome owed answers "not held" and runs neither
+ * (`welcome_owed`), so a Welcome landing after it left both unrun until some later load. Both are
+ * idempotent (the roster is reconciled from what it reads, the ask decides for itself whether it is
+ * owed), so a pass already running them costs a repeated read.
+ *
+ * NEVER AWAITED BY THE INBOUND HANDLER: the reconciliation may commit, and the request waits for the
+ * drain. A group no scope of this session names (a salon whose community is not loaded) owes nothing
+ * here - the load that names it runs a pass.
+ */
+export async function convergeAfterWelcomeInstall(
+  mlsService: IMlsService,
+  groupId: string,
+  log: (message: string) => void
+): Promise<void> {
+  const scope = mlsService
+    .distributionScopes()
+    .find((candidate) => mlsService.distributionGroupFor(candidate) === groupId);
+  if (!scope) {
+    log(
+      `[GRAINE] key group ${groupId.slice(0, 8)}... installed, but no loaded scope names it - its reconciliation and history request wait for the load that does`
+    );
+    return;
+  }
+  log(`[GRAINE] ${scopeLabel(scope)}: Welcome installed - reconciling its roster and asking`);
+  await reconcileRoster(new ChannelService(), scope, log);
+  askForHistory(scope, log);
 }
 
 /**

@@ -58,6 +58,7 @@ describe('MessagingService - notifyWelcomeRequest wakes no phone for an ask', ()
     findOne: jest.fn().mockResolvedValue(null),
     save: jest.fn().mockImplementation(async (e: unknown) => e),
     delete: jest.fn().mockResolvedValue({ affected: 0 }),
+    update: jest.fn().mockResolvedValue({ affected: 0 }),
     create: jest.fn().mockImplementation((e: unknown) => e),
   });
 

@@ -1,3 +1,5 @@
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+
 /** The generated client, so the slice below is derived from the real contract and never restated. */
 type WasmClient = import('$lib/wasm/mls_wasm.js').WasmMlsClient;
 
@@ -173,6 +175,33 @@ export async function mintKeyPackagesInSteps(
   }
   if (pacing.cancelled()) return null;
   return { fallback, poolPackages };
+}
+
+/**
+ * The statuses a refused pool publication may carry and still prove NOTHING WAS STORED. On this
+ * route every layer that can give one sits IN FRONT of the single transactional save: the handler's
+ * own checks, the guards, the pipe and the body parser before it, and nginx's `auth_request`,
+ * `client_max_body_size` and `limit_req` before `proxy_pass` (no interceptor or exception filter
+ * answers after the save, `proxy_intercept_errors` is off, and a POST is not retried upstream). An
+ * ALLOWLIST: a 5xx, a 408 or no answer at all may follow a save that landed.
+ */
+const STATUSES_BEFORE_ANY_WRITE = new Set([400, 401, 403, 413, 429]);
+
+/**
+ * Whether a failed one-time pool publication is PROVEN to have stored nothing, so its private halves
+ * are dead and may be forgotten: it was refused with one of {@link STATUSES_BEFORE_ANY_WRITE}.
+ * `origin: 'gateway'` only says the answer was JSON, so nginx's own error pages count, which is
+ * sound for the reason above; a non-JSON page is left as unproven. Anything else keeps the pool,
+ * because a peer may be handed a package that did land.
+ *
+ * @param e What the publication threw.
+ */
+export function poolRefusedUnstored(e: unknown): boolean {
+  return (
+    e instanceof ApiRefusalError &&
+    e.origin === 'gateway' &&
+    STATUSES_BEFORE_ANY_WRITE.has(e.status)
+  );
 }
 
 /**
