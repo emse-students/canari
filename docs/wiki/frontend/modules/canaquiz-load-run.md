@@ -5,6 +5,10 @@ steps of the player ceiling, run with [`tools/canaquiz-load`](../../../../tools/
 against dev (fictional seed data), from ONE address, one run per step, a host that is a test member
 and a quiz of one 30 s multiple choice question plus a slide. Every guest answers at the same instant.
 
+**Read [reading 2](canaquiz-load-reading-2.md) before any answer figure here.** Every answer time on this page includes the
+load tool opening new connections from one machine, which dev's own log later put at seconds per burst
+against 8 ms of server time.
+
 ## The numbers
 
 | Players | Joined | Answer p50 | Answer p95 | Answer failures | Fan-out p95 (host `next` to first frame) | Verdict |
@@ -117,10 +121,7 @@ controls.
   for the next: it fails with the index and opened-at checks removed; the existing closer cases now run
   through the function).
 
-**Owed on the next alpha carrying 275 (no entry asks a human):** `bun tools/canaquiz-load/load.mjs --steps
-50,100`. If the answer p95 is still over 2 s with ONE statement per answer, the limit is not the database
-trips: read the social-service event loop (CPU, GC) and the edge during the run, and how long one `SELECT
-canaquiz_record_answer` takes on dev (`pg_stat_statements`).
+The re-run this fix asked for is [reading 2](canaquiz-load-reading-2.md).
 
 ## State reads: one load for the whole room (2027-01-02)
 
