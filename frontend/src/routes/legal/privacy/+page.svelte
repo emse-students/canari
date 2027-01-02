@@ -127,9 +127,10 @@
         <dt>Messagerie de l'École</dt>
         <dd>
           Quand l'onglet Mail est ouvert, Canari affiche votre boîte mail de l'École sans en rien
-          garder : votre appareil ouvre lui-même une connexion chiffrée avec le serveur mail de
-          l'École, et le serveur de Canari ne fait que relayer ces octets chiffrés, sans pouvoir les
-          lire (principe 1 de « Nos principes », vos messages sont à vous). Il n'en connaît que
+          garder (principe 1 de « Nos principes », vos messages sont à vous). Dans l'application
+          installée, votre appareil ouvre lui-même une connexion chiffrée avec le serveur mail de
+          l'École, sans passer par le serveur de Canari, qui n'en voit rien. Sur le site web, le
+          serveur de Canari relaie ces octets chiffrés sans pouvoir les lire, et n'en connaît que
           l'heure, la durée et le volume de chaque connexion, rattachés à votre compte. Vos mails
           restent dans la mémoire de l'application le temps de les lire et ne sont jamais copiés
           ailleurs. Seul le mail que vous êtes en train d'écrire est gardé sur votre appareil,

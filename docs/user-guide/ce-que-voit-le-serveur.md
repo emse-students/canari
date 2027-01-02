@@ -11,8 +11,8 @@ clé est gardée par le serveur, il peut ouvrir la donnée : on le dit alors cla
 chiffrement.
 
 L'application installée (Android, iPhone, ordinateur) et le site web envoient les mêmes choses au
-serveur. Sur le site web, le code de la page vient du serveur à chaque visite : l'application
-installée est la plus sûre.
+serveur, à une exception près, les mails de l'École (plus bas). Sur le site web, le code de la page
+vient du serveur à chaque visite : l'application installée est la plus sûre.
 
 ## Ce que le serveur ne peut pas lire
 
@@ -29,8 +29,10 @@ installée est la plus sûre.
 - **Tes appels audio et vidéo** : le son et l'image sont chiffrés de bout en bout entre les appareils.
 - **« Mes notes »**, ta conversation avec toi-même, et ce qui s'y range pour te suivre d'un appareil à
   l'autre (par exemple tes notes d'emploi du temps).
-- **Tes mails de l'École**, lus dans l'onglet Mail : le serveur ne fait que relayer des octets
-  chiffrés entre ton appareil et le serveur mail de l'École.
+- **Tes mails de l'École**, lus dans l'onglet Mail. Avec l'application installée, ton appareil parle
+  directement au serveur mail de l'École : Canari ne voit pas cette connexion. Sur le site web, le
+  serveur de Canari relaie des octets chiffrés qu'il ne peut pas lire ; il en voit l'heure, la durée
+  et le volume.
 - **Un témoignage déposé par le dispositif de signalement des violences sexistes et sexuelles** :
   seuls les référents le lisent. Aucun dispositif n'est ouvert pour l'instant.
 
@@ -75,10 +77,11 @@ installée est la plus sûre.
 - Ton **adresse IP**, comme tout site : le serveur et le service d'appel la voient, et elle sert à
   mettre en relation les deux appareils d'un appel. Une fois l'appel décroché, ton correspondant
   peut aussi la connaître.
-- **Qu'une réaction a été faite** : le serveur sait qui a réagi au message de qui, pour réveiller le
-  téléphone de l'auteur. Avec une appli à jour (à partir de la version 1.12.6), il ne reçoit
-  **jamais l'émoji**, qui voyage chiffré dans le message ; une appli plus ancienne le lui envoie
-  encore, et il n'en fait rien.
+- **Qu'une réaction a été faite dans une conversation ou un salon** : le serveur sait qui a réagi au
+  message de qui, pour réveiller le téléphone de l'auteur. Avec une appli à jour (à partir de la
+  version 1.12.6), il ne reçoit **jamais l'émoji** de ces réactions, qui voyage chiffré ; une appli
+  plus ancienne le lui envoie encore, et il n'en fait rien. Les réactions aux publications, aux
+  commentaires et aux directs, elles, il les lit.
 - Une **valeur de vérification de ton code PIN**, calculée par ton appareil, pour reconnaître le bon
   PIN sur un nouvel appareil. Le PIN lui-même ne lui est pas envoyé.
 - Quand tu **ouvres un lien**, ton appareil n'envoie, pour vérifier qu'il n'est pas dangereux, que
@@ -97,9 +100,16 @@ installée est la plus sûre.
 
 ## Ce que voient Google et Apple
 
-Les notifications passent par leurs services. Ils ne reçoivent qu'un signal de réveil avec un
-identifiant aléatoire, sans nom ni rien de ce que tu écris : ton téléphone va chercher le contenu auprès de
-Canari. La sonnerie d'un appel porte en plus des identifiants techniques, jamais de nom.
+Les notifications passent par leurs services. Ils ne reçoivent en général qu'un signal de réveil
+avec un identifiant aléatoire, sans nom ni rien de ce que tu écris : ton téléphone va chercher le
+contenu auprès de Canari. Les exceptions, sans jamais de nom ni de message :
+
+- la sonnerie d'un appel et sa fin : des identifiants techniques ;
+- la vérification des nouveaux mails d'un iPhone : une notification silencieuse qui ne porte que son
+  type ;
+- l'activité du dispositif de signalement pour ses référents : des mots fixes et neutres ;
+- sur une ancienne appli Android seulement, la demande d'accueil d'un nouvel appareil dans un
+  groupe : les identifiants du groupe, du compte et de l'appareil qui demandent.
 
 ## Pourquoi le reste reste visible
 

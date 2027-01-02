@@ -74,6 +74,8 @@ describe('ServerSeesDocument', () => {
     const always = listAfter('Ce que le serveur voit toujours');
     expect(always).toContain('quatre premiers octets');
     expect(always).toContain('code PIN');
+    expect(always).toContain('dans une conversation ou un salon');
+    expect(listAfter('Ce que le serveur ne peut pas lire')).toContain('Sur le site web');
     expect(listAfter('Ce que le serveur ne peut pas lire')).toContain("photo d'un groupe");
     expect(listAfter('Ce que le serveur peut lire')).not.toContain('scellé');
     const planned = [...document.querySelectorAll('[data-server-sees-document] h2')].find(

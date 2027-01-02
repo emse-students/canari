@@ -54,6 +54,16 @@ describe('the privacy policy and the wake-up push', () => {
     expect(text).not.toContain('la notification elle-même : le message chiffré, et');
   });
 
+  it('says an old Android app gets the welcome request as identifiers only', () => {
+    expect(recipients(render())).toContain("demande d'accueil d'un nouvel appareil");
+  });
+
+  it('says only the website relays the school mail', () => {
+    const text = (render().textContent ?? '').replace(/\s+/g, ' ');
+    expect(text).toContain('sans passer par le serveur de Canari');
+    expect(text).toContain('Sur le site web, le serveur de Canari relaie');
+  });
+
   it('says an app older than 1.12.0 receives no content either', () => {
     const text = recipients(render());
     expect(text).toContain('antérieure à la 1.12.0');
