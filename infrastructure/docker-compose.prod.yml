@@ -21,6 +21,25 @@ x-logging: &logging
     max-file: "3"
 
 
+# Memory ceilings, not reservations (docker-compose.dev.yml uses the same mechanism). Production had
+# none, so one leaking service could take the whole shared host, which also runs MiConnect and other
+# sites. Each is far above what the service was measured to use, because an OOM kill in production is
+# worse than no limit. Figures and reasoning: docs/wiki/infrastructure/docker.md#memory-limits-in-production.
+# Asserted by .github/scripts/tests/compose-memory-limits.test.mjs: a service without one fails CI.
+# No `memswap_limit`: Docker then allows swap on top of the ceiling, never less than it.
+x-app-limits: &app-limits
+  deploy:
+    resources:
+      limits:
+        memory: 1G
+
+# Pinned proxies and the database console: a few tens of MiB of nginx or PHP.
+x-proxy-limits: &proxy-limits
+  deploy:
+    resources:
+      limits:
+        memory: 512M
+
 services:
 
   # ─────────────────────────────────────────────────────
@@ -28,6 +47,12 @@ services:
   # ─────────────────────────────────────────────────────
   redis:
     logging: *logging
+    deploy:
+      resources:
+        limits:
+          # Above the 2gb maxmemory above, or Redis is killed before its own policy can act; the rest is
+          # the copy-on-write of an append-only rewrite.
+          memory: 3G
     labels:
       canari.deploy.replace: pinned
     # PINNED BY DIGEST TO WHAT PRODUCTION IS PROVEN TO RUN, not to whatever the tag resolved to
@@ -84,6 +109,10 @@ services:
 
   postgres:
     logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 3G
     labels:
       canari.deploy.replace: pinned
     # Same rule. The tag pinned the MAJOR only, so every patch arrived unannounced.
@@ -128,6 +157,7 @@ services:
 
   adminer:
     logging: *logging
+    <<: *proxy-limits
     # `pinned`: upstream's image, moved only with its digest (Dependabot's docker-compose ecosystem), never
     # by a release. It was built here from 2026-11-13 to 2026-12-16 only to upgrade Alpine packages upstream
     # had not shipped yet; the base now carries them all, so the build is gone.
@@ -157,6 +187,7 @@ services:
   # Chat Gateway (Rust / Axum) - port 3000
   chat-gateway:
     logging: *logging
+    <<: *app-limits
     labels:
       canari.deploy.replace: overlap
       canari.deploy.rotation: frontend:3000
@@ -217,6 +248,7 @@ services:
 
   call-service:
     logging: *logging
+    <<: *app-limits
     labels:
       canari.deploy.replace: overlap
       canari.deploy.rotation: frontend:3004
@@ -267,6 +299,7 @@ services:
   # Chat Delivery Service (NestJS) - New port 3010
   chat-delivery-service:
     logging: *logging
+    <<: *app-limits
     labels:
       canari.deploy.replace: overlap
       canari.deploy.rotation: frontend:3010,mesh:3010
@@ -373,6 +406,10 @@ services:
   # ─────────────────────────────────────────────────────
   garage:
     logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 2G
     labels:
       canari.deploy.replace: pinned
     image: dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
@@ -419,6 +456,10 @@ services:
   # ─────────────────────────────────────────────────────
   garage-live:
     logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     labels:
       canari.deploy.replace: pinned
     image: dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
@@ -447,6 +488,7 @@ services:
   # ─────────────────────────────────────────────────────
   media-service:
     logging: *logging
+    <<: *app-limits
     labels:
       canari.deploy.replace: overlap
       canari.deploy.rotation: frontend:3011,mesh:3011
@@ -533,6 +575,7 @@ services:
   # ─────────────────────────────────────────────────────
   core-service:
     logging: *logging
+    <<: *app-limits
     labels:
       canari.deploy.replace: overlap
       canari.deploy.rotation: frontend:3012,mesh:3012
@@ -649,6 +692,7 @@ services:
   # ─────────────────────────────────────────────────────
   social-service:
     logging: *logging
+    <<: *app-limits
     labels:
       canari.deploy.replace: overlap
       canari.deploy.rotation: frontend:3014,mesh:3014
@@ -756,6 +800,7 @@ services:
   # Not published: the edge is the only container binding a host port.
   frontend-ssr:
     logging: *logging
+    <<: *app-limits
     labels:
       canari.deploy.replace: overlap
       canari.deploy.rotation: frontend:3000
@@ -791,6 +836,7 @@ services:
 
   frontend:
     logging: *logging
+    <<: *app-limits
     labels:
       canari.deploy.replace: overlap
       canari.deploy.rotation: edge:80
@@ -842,6 +888,7 @@ services:
   # bump), which costs that one deploy about a second; its configuration is reloaded in place.
   edge:
     logging: *logging
+    <<: *proxy-limits
     labels:
       canari.deploy.replace: pinned
     image: nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
@@ -887,6 +934,7 @@ services:
   # docs/wiki/cicd.md#service-to-service-calls-go-through-the-mesh
   mesh:
     logging: *logging
+    <<: *proxy-limits
     labels:
       canari.deploy.replace: pinned
     image: nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
