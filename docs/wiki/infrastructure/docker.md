@@ -80,6 +80,35 @@ garage:3900/3903  media blobs (S3 API / admin API)     mesh:3010/3012/3014  serv
 - **`.env` is regenerated from `.env.example` on every deploy** and drops keys no longer in it, so a
   retired variable disappears by itself rather than needing a hand edit.
 
+## Memory limits in production
+
+Every service of `docker-compose.prod.yml` has `deploy.resources.limits.memory` (the mechanism of
+`docker-compose.dev.yml`), because the host is shared with MiConnect and other sites and one leaking
+container could take all of it. `compose-memory-limits.test.mjs` fails CI for a service without one.
+A limit is a ceiling, not a reservation, and it is set far above the measured use: an OOM kill in
+production is worse than no limit.
+
+| Service | Limit | Why |
+|---|---|---|
+| `postgres` | 3G | 471 MiB used |
+| `redis` | 4G | 85 MiB used, but `--maxmemory 2gb`: a lower ceiling would kill it before it evicts, and an append-only rewrite forks and can copy every page once under writes, hence twice `--maxmemory` |
+| `social-service`, `chat-delivery-service` | 1G | 176 and 128 MiB used |
+| `chat-gateway`, `call-service`, `media-service`, `core-service`, `frontend-ssr`, `frontend` | 1G | not measured; the floor for an app service (dev runs them at 768M) |
+| `garage` | 2G | not measured; holds the media volume (dev: 1G) |
+| `garage-live` | 1G | not measured (dev: 256M) |
+| `edge`, `mesh`, `adminer` | 512M | not measured; proxies and a database console |
+
+Measured with `docker stats` on 2027-01-02, on a 12 GB host with about 6.5 GB available. The
+limits add up to more than the host: they bound what ONE runaway service can take (4G at worst), not
+all of them at once, and an overlap replacement runs two replicas for a moment, each with its own. No
+`memswap_limit` is set, so swap is never capped below memory. MiConnect
+(`infrastructure/authentik/compose.yml`) is not limited here.
+
+The first stable carrying this recreates the `pinned` services too, because their definition changed:
+`postgres` stop-first, before the migrations, then `redis`, both Garage nodes, `edge` and `mesh` in
+place (`adminer` too). Expect a few seconds of errors, once
+([cicd](../cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)).
+
 ## Images
 
 `ghcr.io/emse-students/canari/<service>:<tag>`. `TAG` defaults to `dev`. **`:latest` is moved by a

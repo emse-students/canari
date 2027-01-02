@@ -344,6 +344,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/packed-body-copies.test.mjs
 	@bash .github/scripts/tests/compose-wiring.test.sh
 	@bash .github/scripts/tests/compose-logging.test.sh
+	@bun .github/scripts/tests/compose-memory-limits.test.mjs
 	@bash .github/scripts/tests/authentik-compose-params.test.sh
 	@bash .github/scripts/tests/apply-blueprints-deadlock-retry.test.sh
 	@bun .github/scripts/tests/image-user.test.mjs
@@ -428,6 +429,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/desktop-signing.test.sh
 	@bun .github/scripts/tests/desktop-arm.test.mjs
 	@bun .github/scripts/tests/desktop-origin.test.mjs
+	@bun .github/scripts/tests/desktop-keystore.test.mjs
 	@bash .github/scripts/tests/release-chain.test.sh
 	@bash .github/scripts/tests/release-notes-body.test.sh
 	@bash .github/scripts/tests/scheduled.test.sh

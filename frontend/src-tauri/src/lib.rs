@@ -1894,10 +1894,17 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
+    // THE KEY STORE IS REGISTERED ON EVERY PLATFORM (2027-01-02). The desktop PIN unlock keeps its key
+    // in the OS keyring through this plugin's desktop half (`patches/tauri-plugin-keystore/src/desktop.rs`);
+    // registered for the phones only, the first `app.keystore()` on Windows found no managed state and
+    // Tauri panicked inside a non-unwinding frame: the app aborted the moment a PIN was validated
+    // (1.12.5). `.github/scripts/tests/desktop-keystore.test.mjs` keeps it out of any `cfg(mobile)`.
+    log::debug!("plugins: registering the key store (every platform)");
+    let builder = builder.plugin(tauri_plugin_keystore::init());
+
     #[cfg(mobile)]
     let builder = builder
         .plugin(tauri_plugin_biometric::init())
-        .plugin(tauri_plugin_keystore::init())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_customtabs::init())
         .plugin(tauri_plugin_gallery::init())

@@ -52,6 +52,7 @@ type ServiceInternals = {
   storage: {
     put: (id: string, data: Buffer, size: number) => Promise<void>;
     get: (id: string) => Promise<NodeJS.ReadableStream | null>;
+    size: (id: string) => Promise<number | null>;
     delete: (id: string) => Promise<void>;
   };
   logger: { log: () => void; warn: () => void; debug: () => void };
@@ -78,6 +79,7 @@ function serviceWith(
       return Promise.resolve();
     },
     get: () => Promise.resolve(null),
+    size: () => Promise.resolve(8),
     delete: (id: string) => {
       if (failing.includes(id)) return Promise.reject(new Error('garage refused'));
       deleted.push(id);
@@ -120,11 +122,11 @@ describe('form-file: stored by social-service, read by nobody else', () => {
     const { service } = serviceWith({ [CV]: formFile(ALICE), [ALICES_CHAT]: entry() });
     (service as unknown as ServiceInternals).storage.get = () =>
       Promise.resolve(Readable.from([Buffer.from('%PDF-1.7')]));
-    expect(await service.download(CV)).toEqual({ status: 'not_found' });
-    expect((await service.download(CV, true)).status).toBe('ok');
+    expect(await service.openDownload(CV, undefined)).toEqual({ status: 'not_found' });
+    expect((await service.downloadFormFile(CV)).status).toBe('ok');
     // ...and the form-file read serves nothing else.
-    expect(await service.download(ALICES_CHAT, true)).toEqual({ status: 'not_found' });
-    expect((await service.download(ALICES_CHAT)).status).toBe('ok');
+    expect(await service.downloadFormFile(ALICES_CHAT)).toEqual({ status: 'not_found' });
+    expect((await service.openDownload(ALICES_CHAT, undefined)).status).toBe('ok');
   });
 
   // `DELETE /media/:id` deletes any id a service names; a form file has its own deletion paths.
