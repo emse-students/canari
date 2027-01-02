@@ -28,8 +28,9 @@ lists or names a member's photos. The service overview is [core-service](core-se
 **Who may ask** is decided first (`avatar-access.ts`): a viewer whose `?t=` avatar token verifies against
 a live session ([sessions](../sessions.md#the-avatar-token)), or a service proving `x-internal-secret` on
 the Docker network. A wrong credential is a bodyless `403` with `Cache-Control: no-store` before any
-answer about the id; a request with no token is still answered (`access=unsigned`); a session store that
-cannot answer is a `503` `no-store`. Every response carries one `[AVATAR]` line with
+answer about the id; a request with no token is answered (`access=unsigned`) unless `AVATAR_REFUSE_UNSIGNED=1`,
+which refuses it the same way and turns every `public` below into `private` for a viewer (not for a service) ([sessions](../sessions.md#the-avatar-token));
+a session store that cannot answer is a `503` `no-store`. Every response carries one `[AVATAR]` line with
 `access=internal|signed|unsigned|refused` (and the refusal `reason`). An id outside `[a-zA-Z0-9_-]{1,128}`
 is a `400`; an id of the review cohort is a `404` `no-store` for everybody.
 

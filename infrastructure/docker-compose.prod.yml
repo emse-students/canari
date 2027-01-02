@@ -560,6 +560,7 @@ services:
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-}
       # Signs the viewer-bound avatar token (docs/wiki/sessions.md, "The avatar token").
       AVATAR_TOKEN_SECRET: ${AVATAR_TOKEN_SECRET:-}
+      AVATAR_REFUSE_UNSIGNED: ${AVATAR_REFUSE_UNSIGNED:-0}
       # Keys the digest of a member's school address (docs/wiki/mail-client.md, D13). Unset: no
       # mail sender is shown with a Canari face.
       SCHOOL_MAIL_DIGEST_KEY: ${SCHOOL_MAIL_DIGEST_KEY:-}

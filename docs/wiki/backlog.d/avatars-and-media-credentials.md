@@ -2,11 +2,15 @@
 
 target: 1.12.6
 
-### P2 - signed avatar URLs, phase 2: refuse an avatar request that carries no token, once the measurement says the old builds are gone
+### P2 - signed avatar URLs, phase 2 is built behind `AVATAR_REFUSE_UNSIGNED`, off until the measurement says the old builds are gone
 
-Phase 1 shipped (`v1.6.3`, [sessions](../sessions.md#the-avatar-token)): every client builds avatar URLs through `avatarUrl(userId)` (`?t=`), core-service verifies, and a request with NO token is still answered, logged as `[AVATAR] outcome=... access=unsigned via=<nginx|direct> origin=<native|web|none>`.
+Phase 1 shipped (`v1.6.3`, [sessions](../sessions.md#the-avatar-token)). The refusal is BUILT and inert: the switch, what it refuses and why viewer answers turn `private` with it are in [sessions](../sessions.md#the-avatar-token). No clock decides it: the measurement below does.
 
-**Phase 2 is one change in `apps/core-service/src/users/avatar-access.ts`**: `unsigned` becomes a `refused` reason (bodyless `403`, `no-store`), the `via=`/`origin=` tail goes, and the tests that pin the phase-1 acceptance become refusals. No clock decides it: the measurement below does.
+**Left (the lead):**
+
+1. Read the measurement below and the AV reading ([cold-avatar cost](#the-cold-avatar-cost)).
+2. Set the variable on `development`, deploy, check that a signed-in cold start draws its faces, then set it on `production` (`gh variable set AVATAR_REFUSE_UNSIGNED --env <environment> --body 1`, then a deploy). Reading: on a signed avatar URL behind `canari-emse.fr`, `cache-control` says `private` and `cf-cache-status` is never `HIT`; a `HIT` means the edge rule overrides the origin, and the avatar path must leave the rule (owner, Cloudflare dashboard). Know before flipping: these readers have NO retry on a `403` and rely on a token being held when they draw - the carte poster (`PosterCanvas.svelte`), the trombinoscope print (`trombinoscope.ts`), the mail notification icon (`mailNotify.ts`) and the `Avatar.svelte` direct fallback.
+3. Once it has held, ONE pull request removes the switch, the `public` branch and the `via=`/`origin=` tail, and turns the phase-1 tests into refusals.
 
 #### The measurement that lifts the gate (owner, 2026-11-03)
 
@@ -28,13 +32,9 @@ The URL carries the viewer's token, so each viewer's first load of each face eac
 
 The token lives in memory, so between a cold start and the first sign-in or refresh answer (and for a session whose token is older than yesterday), `avatarUrl` builds unsigned URLs. **Phase 2 would draw initials for exactly that window.**
 
-**Decided (2026-12-24, reversible, recommended option): the faces wait for the first refresh answer; the token is NEVER persisted.** The client half is BUILT: `loadAvatar` retries a `403` on an unsigned request ONCE, on the event that adopts a token, never on a clock ([sessions](../sessions.md#the-avatar-token)). It only matters once phase 2 refuses unsigned requests; it is inert before.
+**Decided (2026-12-24, reversible, recommended option): the faces wait for the first refresh answer; the token is NEVER persisted.** The client retry is built ([sessions](../sessions.md#the-avatar-token)) and inert until the switch is on.
 
-**Measuring the window (read-only, the lead, no new code):** in the `avatar-unsigned-streak.sql` output, the `nginx_native` column of the days AFTER the store floor is the cold-start gap plus the old builds; subtract the old builds with `bun tools/play-vitals/vitals.mjs` (share of installs below the floor). What is left is the window. If it stays above 1 % of requests once the floor is served by both stores, phase 2 must ship WITH the retry above, never without.
-
-#### The edge: the trade-off phase 2 must choose
-
-`canari.emse.fr` has no CDN. `canari-emse.fr` (behind Cloudflare) caches per full URL, query included, so a refused or forged token is never served a viewer's cached photo (safe). But an entry stored for a valid URL is served until its TTL without asking core whether the session is live: ending a session stops its avatar URLs at the origin at once and at the edge only after the TTL. Phase 2 must accept that window and write its length down (read from the Cache Rule), or take this path out of the rule ([core-service](../services/core-service-avatars.md#the-proxy)).
+**Measuring the window (read-only, the lead, no new code):** in the `avatar-unsigned-streak.sql` output, the `nginx_native` column of the days AFTER the store floor is the cold-start gap plus the old builds; subtract the old builds with `bun tools/play-vitals/vitals.mjs` (share of installs below the floor). What is left is the window.
 
 ### P2 - Canari uses one MiGallery key per purpose: what is left is the lead's (decided 2026-12-28)
 

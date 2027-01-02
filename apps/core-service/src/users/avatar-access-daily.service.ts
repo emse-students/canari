@@ -6,6 +6,7 @@ import {
   type AvatarAccessCount,
   type AvatarAccessTally,
 } from './avatar-access-tally';
+import { refusesUnsignedAvatars } from './avatar-access';
 
 /** How often the in-memory tally is added to the table: the most a crash can lose. */
 export const AVATAR_ACCESS_FLUSH_MS = 60_000;
@@ -30,6 +31,9 @@ export class AvatarAccessDailyService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
+    this.logger.log(
+      `[AVATAR] unsigned requests are ${refusesUnsignedAvatars() ? 'refused' : 'accepted'} (AVATAR_REFUSE_UNSIGNED)`
+    );
     this.logger.log(`[AVATAR_COUNT] flushing every ${AVATAR_ACCESS_FLUSH_MS} ms`);
     this.timer = setInterval(() => void this.flush(), AVATAR_ACCESS_FLUSH_MS);
     this.timer.unref?.();

@@ -30,6 +30,7 @@ describe('GET /users/:id/avatar logging', () => {
     savedEnv = { ...process.env };
     process.env.INTERNAL_SECRET = INTERNAL;
     process.env.AVATAR_TOKEN_SECRET = 's'.repeat(40);
+    delete process.env.AVATAR_REFUSE_UNSIGNED;
   });
   afterEach(() => {
     info.mockRestore();
@@ -122,6 +123,60 @@ describe('GET /users/:id/avatar logging', () => {
       expect(String(info.mock.calls[0][0])).toMatch(
         /^\[AVATAR\] outcome=served status=200 ms=\d+ target=abcdef01 access=unsigned via=nginx origin=native$/
       );
+    });
+
+    it.each(['0', 'true', ''])(
+      'AVATAR_REFUSE_UNSIGNED=%j is not 1: an unsigned request is still served',
+      async (value) => {
+        process.env.AVATAR_REFUSE_UNSIGNED = value;
+        const res = await run(IMAGE_OUTCOME, undefined, {});
+        expect(res.send).toHaveBeenCalled();
+        expect(headersOf(res)['Cache-Control']).toBe('public, no-cache');
+      }
+    );
+
+    it('PHASE 2: no token is a bodyless, unstored 403 - still counted unsigned, provider never asked', async () => {
+      process.env.AVATAR_REFUSE_UNSIGNED = '1';
+      const fetchUserAvatar = jest.fn(IMAGE_OUTCOME);
+      const res = await run(fetchUserAvatar, undefined, {
+        headers: { 'x-real-ip': '203.0.113.7', origin: 'tauri://localhost' },
+      });
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.send).not.toHaveBeenCalled();
+      expect(headersOf(res)['Cache-Control']).toBe('no-store');
+      expect(fetchUserAvatar).not.toHaveBeenCalled();
+      expect(String(warn.mock.calls[0][0])).toMatch(
+        /^\[AVATAR\] outcome=refused status=403 ms=\d+ target=abcdef01 access=unsigned via=nginx origin=native$/
+      );
+      expect(avatarAccessTally.drain().map((r) => `${r.access}/${r.via}=${r.count}`)).toEqual([
+        'unsigned/nginx=1',
+      ]);
+    });
+
+    it('PHASE 2: a signed viewer and a service are still served, and nothing is publicly cacheable', async () => {
+      process.env.AVATAR_REFUSE_UNSIGNED = '1';
+      const signed = await run(IMAGE_OUTCOME, undefined, { token: mintAvatarToken(SID)! });
+      expect(signed.send).toHaveBeenCalled();
+      expect(headersOf(signed)['Cache-Control']).toBe('private, no-cache');
+      // A service's answer is what the anonymous public roster forwards: it stays public.
+      const internal = await run(IMAGE_OUTCOME);
+      expect(internal.send).toHaveBeenCalled();
+      expect(headersOf(internal)['Cache-Control']).toBe('public, no-cache');
+      for (const kind of ['absent', 'disabled'] as const) {
+        const res = await run(async () => ({ kind }), undefined, { token: mintAvatarToken(SID)! });
+        expect(headersOf(res)['Cache-Control']).toBe('private, max-age=600');
+      }
+    });
+
+    it('PHASE 2: a 304 to a signed viewer is private, to a service public', async () => {
+      process.env.AVATAR_REFUSE_UNSIGNED = '1';
+      const image = async () => IMAGE;
+      const signed = await run(image, '"asset-1"', { token: mintAvatarToken(SID)! });
+      expect(signed.status).toHaveBeenCalledWith(304);
+      expect(headersOf(signed)['Cache-Control']).toBe('private, no-cache');
+      const internal = await run(image, '"asset-1"');
+      expect(internal.status).toHaveBeenCalledWith(304);
+      expect(headersOf(internal)['Cache-Control']).toBe('public, no-cache');
     });
 
     it('every [AVATAR] line is also counted in the per-day tally, by the same classification', async () => {

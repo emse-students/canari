@@ -142,7 +142,9 @@ describe('internal link kinds: the guest form address, lists, and the answers th
     const list = await fetchCanariLinkPreview('https://canari.emse.fr/lists/promo');
     expect(list).toMatchObject({ kind: 'association', title: 'Liste Promo' });
     const profile = await fetchCanariLinkPreview('https://canari.emse.fr/profile/user-9');
-    expect(profile?.imageUrl).toContain('/api/users/user-9/avatar');
+    // The id, never a URL: a cached card must not hold a URL built before a token was held.
+    expect(profile?.avatarUserId).toBe('user-9');
+    expect(profile?.imageUrl).toBeUndefined();
   });
 });
 

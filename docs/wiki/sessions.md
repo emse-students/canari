@@ -1215,6 +1215,17 @@ URL, as `?t=<avatar token>`, decided owner 2026-11-02.
   at debug. The parked promise is shared, and each mount of that face (`Avatar.svelte`) adds one
   `then` and one `finally` closure to it until it settles: bounded by the mounts in the window, freed
   at the adoption or sign-out, and a cancelled mount's closure does nothing. A signed `403` is a refused token and is not retried, only warned. The token is never persisted.
+- **Phase 2 is a switch, off by default (`AVATAR_REFUSE_UNSIGNED`, core-service, a GitHub variable per
+  environment).** Only `1` refuses a request carrying no token: a bodyless `403`, `no-store`, logged
+  `outcome=refused access=unsigned via= origin=` and still counted as `unsigned`, so the measurement
+  keeps seeing the residue. Every other answer to a VIEWER is then `private` instead of `public`: an
+  edge entry would outlive the session behind its URL, and the URL carries one viewer's token, so
+  sharing it saves nothing. A service's answer stays `public` (the anonymous public roster forwards it).
+  Unset, nothing changes. A link card builds its photo URL at the draw and rebuilds it at a token
+  adoption. Accepted: a card drawn before the token costs one extra signed request at the adoption.
+  Accepted: that wait is one-shot, so on a skewed clock, where the adopted token already reads as too
+  old to send, the card keeps its unsigned URL until it is drawn again. The carte poster, the trombinoscope print, the mail notification icon and the
+  `Avatar.svelte` fallback have no retry on a `403`, and rely on a token being held by then.
 - **Its cost is a cold face once a day, from phase 1 on.** The token is a pure function of (session,
   UTC day) - every refresh of the day answers the same one - but it differs per viewer and per day,
   so each viewer's first load of each face each day misses the edge and the browser cache. The Mi 9T
@@ -1232,12 +1243,13 @@ URL, as `?t=<avatar token>`, decided owner 2026-11-02.
   ([core-service](services/core-service-avatars.md#the-proxy)). A session store that does not answer
   is a bodyless `503`, never a verdict.
 - **The phase-2 gate is read from a table, not a log.** The route counts every request by (UTC day, access, and via/origin when unsigned) in memory and adds it to `avatar_access_daily` every minute and at shutdown (additive rows, no user id; migration 052, `avatar-access-daily.service.ts`). `tools/read-only-sql/avatar-unsigned-streak.sql` reads the streak of completed days under 1 % (7 opens the gate) and flags any `via=direct` day ([backlog](backlog.d/avatars-and-media-credentials.md#the-measurement-that-lifts-the-gate-owner-2026-11-03)).
-- **The cold-start gap is decided (2026-12-24): faces wait for the first refresh answer, the token is never persisted.** Phase 2 retries an unsigned `403` once, on token adoption, never on a clock ([backlog](backlog.d/avatars-and-media-credentials.md#the-cold-start-no-token-until-the-first-refresh)).
-- **The rollout has two phases and no date.** Phase 1 (this release): clients send the token, and
+- **The cold-start gap is decided (2026-12-24): faces wait for the first refresh answer, the token is never persisted.** The client retries an unsigned `403` once, on token adoption, never on a clock ([backlog](backlog.d/avatars-and-media-credentials.md#the-cold-start-no-token-until-the-first-refresh)).
+- **The rollout has two phases and no date.** Phase 1: clients send the token, and
   a request carrying none is still answered, its one `[AVATAR]` line saying `access=unsigned
   via=<nginx|direct> origin=<native|web|none>` - the evidence that separates an old build from a
-  builder that bypasses the helper or a service missing its secret. Phase 2 refuses it once that count says the old builds
-  are gone ([backlog](backlog.d/avatars-and-media-credentials.md#p2---signed-avatar-urls-phase-2-refuse-an-avatar-request-that-carries-no-token-once-the-measurement-says-the-old-builds-are-gone)).
+  builder that bypasses the helper or a service missing its secret. Phase 2 (the switch above) refuses
+  it; the lead turns it on once that count says the old builds are gone
+  ([backlog](backlog.d/avatars-and-media-credentials.md#p2---signed-avatar-urls-phase-2-is-built-behind-avatar_refuse_unsigned-off-until-the-measurement-says-the-old-builds-are-gone)).
 - **One client builder, and every cache keyed by the PERSON.** `avatarUrl(userId)`
   (`frontend/src/lib/utils/avatarUrl.ts`) is the only place the URL is built; the token is in memory
   only, adopted by `auth.ts` with the access token and dropped at a sign-out or a proven-dead session
@@ -1247,7 +1259,7 @@ URL, as `?t=<avatar token>`, decided owner 2026-11-02.
   `frontend/src`.
 - **Pinned by** `avatar-access.spec.ts` and `users.avatar-log.spec.ts` (core: current and previous
   day, an older day, an ended session, a tampered token, another session's mac, the internal
-  exemption, the phase-1 count), `push.controller.avatar.spec.ts` (chat-delivery sends its secret),
+  exemption, the phase-1 count, and the phase-2 refusal behind its switch), `push.controller.avatar.spec.ts` (chat-delivery sends its secret),
   `avatarUrl.test.ts` and `userAvatarCache.test.ts` (client).
 
 ## The sign-in handoff to the MiConnect sites (2026-11-08)
