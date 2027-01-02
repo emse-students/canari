@@ -514,37 +514,53 @@ describe('LoudnessAudio - the wiring', () => {
     error.mockRestore();
   });
 
-  it('a STREAM on WebKit is never routed: attenuation only, said once', () => {
+  it('a STREAM on WebKit is never routed: a lowering by element volume, no warning', () => {
     const { contexts, mount } = setup({ webkit: true });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const { video, handle } = mount(LOUD, true);
     video.unmuteAndPlay();
     handle.setLoudness(LOUD);
     expect(contexts).toHaveLength(0);
+    // Applied once over the reader's level, not compounded by the second measurement.
     expect(video.volume).toBeCloseTo(dbToGain(-6));
-    const said = warn.mock.calls.flat().filter((l) => String(l).includes('stream on WebKit'));
-    expect(said).toHaveLength(1);
+    expect(handle.prime()).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
     handle.destroy();
+    expect(video.volume).toBeCloseTo(1);
     warn.mockRestore();
+    info.mockRestore();
   });
 
-  it('the WebKit stream sentence is said for the FIRST stream of the session, the rest counted', () => {
-    const { mount } = setup({ webkit: true });
+  it('a RAISE on a WebKit stream is not a fallback: played as is, the rule said once at info', () => {
+    const { contexts, mount } = setup({ webkit: true });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const handles = [mount(LOUD, true), mount(LOUD, true), mount(LOUD, true)];
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const handles = [mount(QUIET, true), mount(QUIET, true), mount(LOUD, true)];
     for (const { video } of handles) video.unmuteAndPlay();
-    const lines = warn.mock.calls.flat().map(String);
-    expect(lines.filter((l) => l.includes('stream on WebKit'))).toHaveLength(1);
-    expect(lines.filter((l) => l.includes('FALLBACK: a WebKit stream'))).toHaveLength(1);
+    expect(contexts).toHaveLength(0);
+    expect(handles[0].video.volume).toBe(1);
+    expect(warn).not.toHaveBeenCalled();
+    const said = info.mock.calls.flat().map(String);
+    expect(said.filter((l) => l.includes('no raise above unity'))).toHaveLength(1);
     for (const { handle } of handles) handle.destroy();
     warn.mockRestore();
+    info.mockRestore();
   });
 
-  it('a later WebKit stream that ends DIFFERENTLY from the first is said again', () => {
+  it('a WebKit stream on an engine that ignores the element volume (iOS) is quiet too', () => {
     const { audio } = setup({ webkit: true });
-    expect(audio.firstWebKitOutcome('ignores-volume')).toBe(true);
-    expect(audio.firstWebKitOutcome('ignores-volume')).toBe(false);
-    expect(audio.firstWebKitOutcome('applied')).toBe(true);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const video = new FakeVideo();
+    video.ignoresVolume = true;
+    const handle = audio.attach(video as unknown as HTMLMediaElement, { streamed: true });
+    handle.setLoudness(LOUD);
+    expect(elementVolumeFor(video as unknown as HTMLMediaElement, 0.5)).toBe(0.5);
+    expect(warn).not.toHaveBeenCalled();
+    handle.destroy();
+    warn.mockRestore();
+    info.mockRestore();
   });
 
   it('a blob on WebKit IS routed', () => {

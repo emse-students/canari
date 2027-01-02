@@ -29,7 +29,8 @@ import type {
   UserDeviceEntry,
 } from './deviceKeyPackage';
 import { toBase64, fromBase64 } from '$lib/utils/hex';
-import { createTrackedFetch } from '$lib/utils/trackedFetchCore';
+import { boundedReads, createTrackedFetch } from '$lib/utils/trackedFetchCore';
+import type { RoutedInit } from '$lib/utils/fetchRouting';
 import { sanitizeForLog } from '$lib/utils/logSanitize';
 import { routineFailure, swallowed } from '$lib/utils/swallowed';
 import { readJsonBody } from '$lib/utils/readJsonBody';
@@ -1403,7 +1404,13 @@ export class MlsDeliveryApi {
     this.trackedFetch = createTrackedFetch(() => opts.environment.connectivity);
     // Every route through `this.f` and the pending pull's `rawF` classifies a transport failure cut by
     // the app's suspension at the throw (`suspensionEpoch.ts`): none of them passes `trackedFetch`.
-    const f = guardFetchAcrossSuspension(opts.fetchImpl ?? globalThis.fetch.bind(globalThis));
+    const transport = opts.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    // EVERY READ THROUGH `this.f` IS BOUNDED (`boundedReads`): several are joined by their callers
+    // (`joinInFlight`), so one written to a socket the OS killed during a suspension would hang the
+    // sweeps that wait on it. The pull is left out: `rawF` runs it under its own progress deadline.
+    const f = guardFetchAcrossSuspension(
+      boundedReads(transport, () => !opts.environment.connectivity.isOffline)
+    );
     // A 401 on `/api/mls` is the auth guard's answer about the BEARER, given before any handler
     // runs (no handler there answers 401 today), so the request did nothing and the same bytes may go
     // again: a commit answered 401 used to end an Add with the group left at its old epoch (TOK-1).
@@ -1414,7 +1421,7 @@ export class MlsDeliveryApi {
     // leaves as `AccountSuspendedError`, before any reader can take it for the 403 of a group the caller
     // is not in (`getCommits`, `fetchGroupInfo`, `getGroupMembers`, the exit calls).
     const guarded = refusingSuspension(f);
-    this.rawF = guarded;
+    this.rawF = refusingSuspension(guardFetchAcrossSuspension(transport));
     this.renewal = opts.refreshToken
       ? {
           tokenNow: this.getToken,
@@ -1587,7 +1594,7 @@ export class MlsDeliveryApi {
           // `no-store`: the paging answer rides in HEADERS, which a conditional request (304) does not
           // carry, and a browser merges a 304's headers into the entry it stored - so a cached page
           // would hand back an old `X-Pull-End`.
-          { headers: this.headersFor(bearer), cache: 'no-store' },
+          { headers: this.headersFor(bearer), cache: 'no-store', keepOnPlugin: true } as RoutedInit,
           stallTimeoutMs
         );
       // THE LADDER, one step: what a page that did not ARRIVE changes about the next request. Shared by
@@ -1940,9 +1947,12 @@ export class MlsDeliveryApi {
   ): Promise<DeviceKeyPackageAnswer> {
     let res: Response;
     try {
+      // A CLAIM spends a one-time package: it is never replayed (`keepOnPlugin`).
+      const init: RoutedInit = { headers: await this.auth(), signal };
+      if (!peek) init.keepOnPlugin = true;
       res = await this.f(
         `${this.historyUrl}/api/mls/devices/${encodeURIComponent(userId)}/${encodeURIComponent(deviceId)}/key-package${peek ? '?peek=1' : ''}`,
-        { headers: await this.auth(), signal }
+        init
       );
     } catch (e) {
       return { kind: 'unanswered', detail: `unreachable: ${String(e).slice(0, 120)}` };
@@ -2088,9 +2098,12 @@ export class MlsDeliveryApi {
       selfConversationVersion: number;
     }>
   > {
+    // A CLAIM spends a one-time package of every device listed: never replayed (`keepOnPlugin`).
+    const init: RoutedInit = { headers: await this.auth() };
+    if (!peek) init.keepOnPlugin = true;
     const res = await this.f(
       `${this.historyUrl}/api/mls/devices/${encodeURIComponent(userId)}${peek ? '?peek=1' : ''}`,
-      { headers: await this.auth() }
+      init
     );
     if (!res.ok) {
       throw await refusalFromResponse(
@@ -3679,7 +3692,7 @@ export class MlsDeliveryApi {
       this.f,
       `${this.historyUrl}/api/mls/groups/${encodeURIComponent(groupId)}/revoked-leaves`,
       { method: 'GET', headers: await this.auth() },
-      { requestClass: 'read' }
+      { requestClass: 'read', mayResend: () => !this.environment.connectivity.isOffline }
     );
     if (res.status === 413) {
       // An answer, not a failure: the group has more rows than the server lists. Asked by POST.

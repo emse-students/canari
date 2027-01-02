@@ -163,8 +163,8 @@ describe('chat-reel: swept by AGE from upload, never by idleness', () => {
     };
     const { service } = serviceWith(items);
 
-    // `download()` judges its own entry first: this is the real path a late viewer takes.
-    expect((await service.download(UUID_REEL_OLD)).status).toBe('purged');
+    // `openDownload()` judges its own entry first: this is the real path a late viewer takes.
+    expect((await service.openDownload(UUID_REEL_OLD, undefined)).status).toBe('purged');
     expect((await service.openDownload(UUID_REEL_OLD, 'bytes=0-9')).status).toBe('purged');
   });
 });
@@ -260,7 +260,7 @@ describe("chat-reel: the sender's delete is an OWNERSHIP allowlist", () => {
 
     expect(deleted).toEqual([UUID_REEL_NEW]);
     expect(items[UUID_REEL_NEW].purgeReason).toBe('reel_deleted');
-    expect((await service.download(UUID_REEL_NEW)).status).toBe('purged');
+    expect((await service.openDownload(UUID_REEL_NEW, undefined)).status).toBe('purged');
   });
 
   it("REFUSES somebody else's chat-reel - citing an id is not owning it", async () => {

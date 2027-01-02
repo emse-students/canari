@@ -388,7 +388,7 @@ export function blockTable(block) {
 }
 
 /** pg_dump orders the columns of a CREATE TABLE as the table has them; a table grown by ALTER differs from one built whole only in that order. */
-function sortColumns(sql) {
+export function sortColumns(sql) {
   const m = /^(CREATE TABLE [^\n]*\(\n)([\s\S]*?)(\n\);?)$/m.exec(sql);
   if (!m) return sql;
   const lines = m[2].split('\n').map((l) => l.replace(/,$/, ''));

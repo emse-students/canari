@@ -10,6 +10,7 @@
  * Refresh token → HttpOnly cookie set by the backend (never accessible to JS).
  */
 
+import { clearWebViewHttpCache } from '$lib/utils/webViewHttpCache';
 import { Log } from '$lib/utils/Log';
 import { discardLocalMessageIndex } from '$lib/search/localIndexRegistry';
 import { saveUserLocally, clearUserLocally, currentUserId, getSavedUserId } from '$lib/stores/user';
@@ -2197,6 +2198,11 @@ async function clearAuthUnderway(
   void import('$lib/linkPreview/senderLinkPreview')
     .then((m) => m.resetComposePreviews())
     .catch((e: unknown) => alog(`link preview reset on sign-out failed: ${String(e)}`));
+  // And the answers the WebView's HTTP cache holds for it (Android; elsewhere left, see the helper).
+  // HERE, under every exit: the PIN gate, the overlays and an expiry never pass `signOutByChoice`.
+  void clearWebViewHttpCache(false).catch((e: unknown) =>
+    console.warn('[A] sign-out: the HTTP cache was not cleared:', e)
+  );
   // And the decrypted file the last share out of Canari left in the cache (phone apps).
   void discardSharedOut('signed out');
   // And the parts of a file the phone was still sending for the app (Android), with their worker.

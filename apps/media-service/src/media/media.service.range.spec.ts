@@ -68,12 +68,9 @@ function serviceWith(items: Record<string, MetaEntry>) {
     );
   };
   internals.meta = memoryIndex(items, {}, backend);
-  /** Runs while a whole object is read: what another request does meanwhile. */
-  const duringRead = { run: async () => {} };
   internals.storage = {
     get: async (id) => {
       reads.push({ kind: 'whole' });
-      await duringRead.run();
       return id === UUID_A ? streamOf(BLOB) : null;
     },
     size: (id) => Promise.resolve(id === UUID_A ? BLOB.length : null),
@@ -99,7 +96,6 @@ function serviceWith(items: Record<string, MetaEntry>) {
     items,
     sections,
     errored,
-    duringRead,
   };
 }
 
@@ -203,8 +199,8 @@ describe('MediaService.openDownload', () => {
         purgeReason: 'retention_expired',
       },
     });
-    expect(await service.download(UUID_PURGED)).toEqual({ status: 'purged' });
-    expect(await service.download(UUID_MISSING)).toEqual({ status: 'not_found' });
+    expect(await service.openDownload(UUID_PURGED, undefined)).toEqual({ status: 'purged' });
+    expect(await service.openDownload(UUID_MISSING, undefined)).toEqual({ status: 'not_found' });
   });
 
   it('moves the access clock on the opening part only, not on every segment', async () => {
@@ -235,9 +231,6 @@ describe('MediaService.openDownload', () => {
     sections.count = 0;
     await downloadBuffered(service, UUID_A, 'bytes=40-49');
     expect(sections.count).toBe(1);
-    sections.count = 0;
-    await service.download(UUID_A);
-    expect(sections.count).toBe(2);
   });
 
   it('serves the bytes when the access clock cannot be written, and says so at ERROR', async () => {
@@ -253,15 +246,18 @@ describe('MediaService.openDownload', () => {
     ).toBe(true);
   });
 
-  it('does not revive an entry removed while its bytes were read', async () => {
-    const { service, internals, duringRead, items } = serviceWith({
+  it('does not revive an entry removed between its judgement and its access', async () => {
+    const { service, internals, items } = serviceWith({
       [UUID_A]: { createdAt: OLD, lastAccessAt: OLD },
     });
-    duringRead.run = () =>
-      internals.meta.section(() => {
+    // The store's stat is what runs between the two: another request removes the entry there.
+    internals.storage.size = async () => {
+      await internals.meta.section(() => {
         delete internals.meta.items[UUID_A];
       });
-    expect(await service.download(UUID_A)).toMatchObject({ status: 'ok' });
+      return BLOB.length;
+    };
+    expect(await downloadBuffered(service, UUID_A, undefined)).toMatchObject({ status: 'ok' });
     expect(items[UUID_A]).toBeUndefined();
   });
 });
