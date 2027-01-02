@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/stores/user', () => ({
   currentUserId: () => 'user-1',
+  getSavedUserId: () => 'user-1',
   saveUserLocally: vi.fn(),
   clearUserLocally: vi.fn(),
 }));

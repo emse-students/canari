@@ -21,6 +21,7 @@ const hoisted = vi.hoisted(() => ({
 
 vi.mock('$lib/stores/user', () => ({
   currentUserId: () => hoisted.userId,
+  getSavedUserId: () => hoisted.userId,
   isGlobalAdmin: () => false,
 }));
 // The token-bound calls of the page loads: each stands for a request that joins the hanging refresh.

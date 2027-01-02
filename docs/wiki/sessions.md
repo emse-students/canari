@@ -91,16 +91,17 @@ cases).**
 - **`no such session` / `session expired`** adds `user=`, `tokenAge=` (since the presented token was
   signed), `ip=` and the account's five newest sessions (`createdAgo`, `usedAgo`, `sameUa`,
   `openedAfterToken`). A session of the same user agent opened AFTER the token means the browser signed
-  in again and then presented an older cookie (its jar went back). None means the session was ended
-  (grep `[PUSH_SESSION_END] ... session=<first 8 of the sid>` for the cause) or the database was
-  replaced.
+  in again and then presented an older cookie (its jar went back). With none, `no such session` means
+  the session was ended (grep `[PUSH_SESSION_END] ... session=<first 8 of the sid>` for the cause) or
+  the database was replaced; `session expired` means neither, the row is still there (and is listed)
+  with its deadline passed.
 - **An empty cookie jar** is an anonymous first visit or a lost credential, and only the client knows
   which: a refresh sent while a non-visitor user is saved carries `held=1`, and the server then says
   `Refresh refused for a client that held a signed-in user` at `warn`, with the cookie names, the
   header state, `ua`, `origin` and `ip` (a native shell's line already warns and now states nothing
   more). It does not separate a cookie that aged out (idle past 30 days) or was cleared by the user from
-  one an engine failed to send: the first two leave a cold start days apart, the third follows a
-  relaunch by seconds.
+  one an engine failed to send, so a user back after more than 30 days warns too: the client keeps no
+  age of its last refresh to send, and nothing else on that line separates them.
 
 ## The previous token is answered until the current one is proven received (2026-12-02)
 

@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const currentUserId = vi.fn<() => string | null>(() => 'user-1');
 vi.mock('$lib/stores/user', () => ({
   currentUserId: () => currentUserId(),
+  getSavedUserId: () => currentUserId(),
   saveUserLocally: vi.fn(),
   clearUserLocally: vi.fn(),
 }));

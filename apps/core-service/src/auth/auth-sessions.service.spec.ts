@@ -932,9 +932,10 @@ describe('AuthSessionsService', () => {
     it('lists the account sessions opened after a refused token was signed', async () => {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
       const { service, repo } = makeService();
-      const older = await service.create('user-1', { userAgent: 'Firefox' });
+      const account = 'abcdefgh-the-rest-of-the-id';
+      const older = await service.create(account, { userAgent: 'Firefox' });
       repo.rows[0].createdAt = new Date(Date.now() - 3600_000);
-      const newer = await service.create('user-1', { userAgent: 'Chrome' });
+      const newer = await service.create(account, { userAgent: 'Chrome' });
       await service.create('user-2');
 
       await service.rotate(
@@ -942,11 +943,12 @@ describe('AuthSessionsService', () => {
         'whatever',
         'receipt',
         { userAgent: 'Chrome', ip: '10.0.0.1' },
-        { userId: 'user-1', issuedAt: new Date(Date.now() - 60_000) }
+        { userId: account, issuedAt: new Date(Date.now() - 60_000) }
       );
 
       const line = String(warn.mock.calls.at(-1)?.[0]);
-      expect(line).toContain('no such session user=user-1 tokenAge=60s ip=10.0.0.1');
+      expect(line).toContain('no such session user=abcdefgh tokenAge=60s ip=10.0.0.1');
+      expect(line).not.toContain(account);
       expect(line).toMatch(
         new RegExp(`${newer.sessionId.slice(0, 8)}\\([^)]*sameUa=yes openedAfterToken=yes\\)`)
       );

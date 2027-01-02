@@ -410,7 +410,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
       const revoked = await this.revokedSessions.findOne({ where: { sessionId } });
       if (revoked) {
         this.logger.warn(
-          `Refresh refused sid=${sessionId} user=${revoked.userId} - the session was ended by its owner revoking device ${revoked.deviceId}`
+          `Refresh refused sid=${sessionId} user=${revoked.userId.slice(0, 8)} - the session was ended by its owner revoking device ${revoked.deviceId}`
         );
         return { status: 'device-revoked', userId: revoked.userId, deviceId: revoked.deviceId };
       }
@@ -498,7 +498,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
     // was first used, because nothing else on the server can separate them.
     const kind = row.previousTokenId === presentedTokenId ? 'previous' : 'older';
     this.logger.warn(
-      `Refresh token replay detected sid=${sessionId} user=${row.userId} presented=${kind} protocol=${protocol} rotatedAgo=${secondsSince(row.rotatedAt, now)} currentReceivedAgo=${secondsSince(row.tokenReceivedAt, now)} - session revoked`
+      `Refresh token replay detected sid=${sessionId} user=${row.userId.slice(0, 8)} presented=${kind} protocol=${protocol} rotatedAgo=${secondsSince(row.rotatedAt, now)} currentReceivedAgo=${secondsSince(row.tokenReceivedAt, now)} - session revoked`
     );
     return { status: 'replayed' };
   }
@@ -519,7 +519,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
   ): Promise<string> {
     if (!presented) return '';
     const { userId, issuedAt } = presented;
-    const head = ` user=${userId} tokenAge=${secondsSince(issuedAt, now)} ip=${client.ip ?? 'unknown'}`;
+    const head = ` user=${userId.slice(0, 8)} tokenAge=${secondsSince(issuedAt, now)} ip=${client.ip ?? 'unknown'}`;
     try {
       const rows = await this.sessions.find({
         where: { userId },
@@ -539,7 +539,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
       return `${head} userSessions=[${others.join(' ')}]`;
     } catch (e) {
       this.logger.warn(
-        `Refusal evidence unreadable user=${userId}: ${e instanceof Error ? e.message : String(e)}`
+        `Refusal evidence unreadable user=${userId.slice(0, 8)}: ${e instanceof Error ? e.message : String(e)}`
       );
       return `${head} userSessions=unread`;
     }

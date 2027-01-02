@@ -1685,8 +1685,11 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // WHO WAS SIGNED IN WHEN THIS ASKED: a sign-in completing while the request is in flight changes
   // the local identity under it, and the answer is then about the PREVIOUS credential, not a split.
   const localAtStart = currentUserId();
-  // A passing computer loses its cookie with the browser by design, so it states nothing.
-  const held = localAtStart !== null && !isVisitorAccount(localAtStart);
+  // `held` is read from STORAGE, not from `localAtStart`: that is this tab's memory, which still names
+  // an account another tab has signed out, and its empty jar is then expected. A passing computer
+  // loses its cookie with the browser by design, so it states nothing either.
+  const savedUser = getSavedUserId();
+  const held = savedUser !== null && !isVisitorAccount(savedUser);
   const endpoint =
     `${coreUrl()}/api/auth/refresh` +
     `?clientVersion=${encodeURIComponent(getClientAppVersion())}` +
