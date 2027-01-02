@@ -1,8 +1,10 @@
 package fr.emse.canari
 
+import fr.emse.canari.upload.AWAY_MAX_TRIES
 import fr.emse.canari.upload.AwayRun
 import fr.emse.canari.upload.AwayRunState
 import fr.emse.canari.upload.PartVerdict
+import fr.emse.canari.upload.awayBackoffSecs
 import fr.emse.canari.upload.awayUrlAccepted
 import fr.emse.canari.upload.isUploadId
 import fr.emse.canari.upload.keepAwayPart
@@ -78,7 +80,7 @@ class AwayPartsTest {
     fun `no answer keeps the part and what follows it`() {
         val dir = dirOf(0, 1)
         assertEquals(AwayRun.LATER, sendAwayParts(dir, { false }) { _, _ -> throw IOException("down") })
-        assertEquals(2, dir.listFiles()!!.size)
+        assertEquals(2, dir.listFiles()!!.count { partIndexOf(it.name) != null })
     }
 
     @Test
@@ -155,6 +157,62 @@ class AwayPartsTest {
         assertThrows(ExecutionException::class.java) {
             keepAwayPart(dirOf(), 0, byteArrayOf(0), { emptyList() }) { failed }
         }
+    }
+
+    private val portal = 502 to "<html>bad gateway</html>"
+
+    @Test
+    fun `an answer that is not the API's is counted and gives the part up at the cap`() {
+        val dir = dirOf(0)
+        val given = mutableListOf<Pair<Int, Int>>()
+        var calls = 0
+        fun run() = sendAwayParts(dir, { false }, gaveUp = { i, n -> given += i to n }) { _, _ ->
+            calls++
+            portal
+        }
+        repeat(AWAY_MAX_TRIES - 1) { assertEquals(AwayRun.LATER, run()) }
+        assertTrue(File(dir, partFileName(0)).exists())
+        assertEquals(AwayRun.DONE, run())
+        assertEquals(listOf(0 to AWAY_MAX_TRIES), given)
+        assertEquals(AWAY_MAX_TRIES, calls)
+        assertTrue(dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun `a part is given up when the next try would start after its ticket`() {
+        val dir = dirOf(0, 1)
+        val handed = 1_000_000L
+        dir.listFiles()!!.forEach { assertTrue(it.setLastModified(handed * 1000)) }
+        val ends = handed + 24 * 60 * 60
+        val given = mutableListOf<Int>()
+        fun run(now: Long) =
+            sendAwayParts(dir, { false }, { now }, 60, { i, _ -> given += i }) { _, _ -> throw IOException("down") }
+        assertEquals(AwayRun.LATER, run(ends - 61))
+        // The first goes, and the run carries on to the next, which is over too.
+        assertEquals(AwayRun.DONE, run(ends - 60))
+        assertEquals(listOf(0, 1), given)
+        assertTrue(dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun `a part held leaves no count, and one handed over again starts anew`() {
+        val dir = dirOf(0)
+        sendAwayParts(dir, { false }) { _, _ -> portal }
+        assertEquals("1", File(dir, "0.tries").readText())
+        File(dir, partFileName(0)).delete() // a rename over a file is refused on Windows
+        keepAwayPart(dir, 0, byteArrayOf(0), { emptyList() }) { queued }
+        assertEquals(listOf(partFileName(0)), dir.list()!!.toList())
+        sendAwayParts(dir, { false }) { _, _ -> portal }
+        sendAwayParts(dir, { false }) { _, _ -> held }
+        assertTrue(dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun `the wait before the next run doubles up to WorkManager's ceiling`() {
+        assertEquals(30L, awayBackoffSecs(0))
+        assertEquals(60L, awayBackoffSecs(1))
+        assertEquals(18_000L, awayBackoffSecs(10))
+        assertEquals(18_000L, awayBackoffSecs(1000))
     }
 
     @Test
