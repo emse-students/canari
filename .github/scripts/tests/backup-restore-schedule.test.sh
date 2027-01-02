@@ -29,6 +29,7 @@ cat >"$TMP/scripts/restore-test.sh" <<'FAKE'
 echo "BACKUP_DIR=$BACKUP_DIR MICONNECT=[${MICONNECT_PG_CONTAINER-unset}] FROM_ENV=${FROM_ENV-unset}" >"$SEEN"
 echo 'DETAIL: Key (email)=(jane.doe@example.invalid)' >&2
 echo 'a row of the restore'
+[ "${1-}" != --cleanup ] || echo CLEANUP >>"$SEEN"
 exit "${STUB_RC:-0}"
 FAKE
 cat >"$TMP/bin/crontab" <<'FAKE'
@@ -50,7 +51,7 @@ run_wrapper() {
   rm -f "$TMP/seen"
   OUT="$(env -u BACKUP_DIR -u BACKUP_SSH_HOST -u MICONNECT_PG_CONTAINER -u FROM_ENV \
     PATH="$TMP/bin:$PATH" FAKE_CRONTAB="$1" SEEN="$TMP/seen" STUB_RC="$2" \
-    bash "$TMP/scripts/run-restore-test.sh" 2>&1)"
+    bash "$TMP/scripts/run-restore-test.sh" "${@:3}" 2>&1)"
   CODE=$?
 }
 
@@ -88,6 +89,13 @@ case "$CODE/$OUT" in
   *) fail "a failed restore exited $CODE: $OUT" ;;
 esac
 
+run_wrapper "$TMP/crontab" 0 --cleanup
+if [ "$CODE" -eq 0 ] && grep -q CLEANUP "$TMP/seen" && grep -q "BACKUP_DIR=$TMP/backups" "$TMP/seen"; then
+  pass "--cleanup reaches the script with the same variables"
+else
+  fail "--cleanup exited $CODE: $OUT"
+fi
+
 run_wrapper "$TMP/no-such-crontab" 0
 if [ "$CODE" -ne 0 ] && [ ! -f "$TMP/seen" ]; then
   pass "an unreadable crontab runs nothing and is red"
@@ -97,17 +105,31 @@ fi
 
 # THE SCHEDULE: the `backups` job runs the wrapper, then the report even when the restore failed.
 JOB="$(awk '/^  backups:/ {on = 1; next} on && /^  [a-z]/ {exit} on' "$ROOT/.github/workflows/scheduled.yml")"
-RUNS="$(printf '%s\n' "$JOB" | sed -n 's/^ *run: bash infrastructure\/backup\/\(.*\)$/\1/p' | paste -sd' ' -)"
-if [ "$RUNS" = "run-restore-test.sh backup-report.sh" ]; then
-  pass "the daily backups job restores, then reports"
+RUNS="$(printf '%s\n' "$JOB" | sed -n 's/^ *run: bash infrastructure\/backup\/\(.*\)$/\1/p' | paste -sd'|' -)"
+if [ "$RUNS" = "run-restore-test.sh|run-restore-test.sh --cleanup|backup-report.sh" ]; then
+  pass "the daily backups job restores, cleans up, then reports"
 else
   fail "the backups job runs '$RUNS'"
 fi
+# `step_of SCRIPT_LINE` prints the one step that runs it, so a condition is asserted where it counts.
+step_of() {
+  printf '%s\n' "$JOB" | awk -v want="run: bash infrastructure/backup/$1" '
+    function flush() { if (index(step "\n", want "\n")) printf "%s", step; step = "" }
+    /^      - / { flush() }
+    { step = step $0 "\n" }
+    END { flush() }'
+}
 # shellcheck disable=SC2016  # the workflow expression, literally
-case "$JOB" in
-  *'if: ${{ !cancelled() }}'*) pass "the report runs after a failed restore" ;;
-  *) fail "a failed restore would skip the report" ;;
-esac
+if grep -qF 'if: ${{ !cancelled() }}' <<<"$(step_of backup-report.sh)"; then
+  pass "the report step itself runs after a failed restore"
+else
+  fail "a failed restore would skip the report"
+fi
+if grep -q 'if: always()' <<<"$(step_of 'run-restore-test.sh --cleanup')"; then
+  pass "the cleanup step runs even when the job is cancelled"
+else
+  fail "a cancel would skip the cleanup"
+fi
 
 printf '\n'
 if [ "$FAIL" -ne 0 ]; then

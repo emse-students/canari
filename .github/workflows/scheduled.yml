@@ -179,7 +179,16 @@ jobs:
       # host. Its output never reaches this public log (it may quote rows): the verdict file is read
       # by the report below (docs/wiki/infrastructure/backup.md).
       - name: Restore the newest archive into a scratch database
+        # Below the job's, so a slow restore still leaves the cleanup and the report their time.
+        timeout-minutes: 35
         run: bash infrastructure/backup/run-restore-test.sh
+
+      # A cancel or a timeout may kill the script before its own cleanup: a restored copy of the
+      # database must not stay on the disk, nor its container run.
+      - name: Remove what the restore test may have left
+        if: always()
+        timeout-minutes: 5
+        run: bash infrastructure/backup/run-restore-test.sh --cleanup
 
       - name: Read the artefacts and judge them
         # A failed restore must not silence the report, which is what says why.

@@ -5,8 +5,9 @@
 # so a backup is believed because it restored, not because it was written
 # (docs/wiki/testing-methodology.md; the design is the owner's decision of 2026-12-03).
 #
-# WHAT IT DOES, in a scratch container that has NO network, no volume and no published port, and
-# that is removed on every exit path:
+# WHAT IT DOES, in a scratch container that has NO network, no volume of the estate and no published
+# port, its data in a scratch directory of its own beside the archives, both removed on every exit
+# path (`--cleanup` removes what a killed run left, and nothing else):
 #   1. restores postgres_auth_db.sql.gz and (when the archive has one) authentik_db.sql.gz, each
 #      into its own database, stopping at the first SQL error (ON_ERROR_STOP);
 #   2. compares, table by table, the rows the dump CARRIES (its COPY blocks, counted from the
@@ -25,7 +26,10 @@
 # SCHEDULING is the `backups` job of scheduled.yml, through run-restore-test.sh (daily, before the
 # report), which also keeps this script's output on the host.
 # Variables: BACKUP_DIR (the archives), RESTORE_TEST_ARCHIVE (one named archive, else the newest),
-# RESTORE_TEST_PG_IMAGE, RESTORE_TEST_REQUIRED_TABLES, MICONNECT_PG_CONTAINER (empty = no Authentik
+# RESTORE_TEST_PG_IMAGE (default: the one docker-compose.prod.yml runs), RESTORE_TEST_SCRATCH_DIR
+# (default BACKUP_DIR: a disk, which /tmp may not be), RESTORE_TEST_MEMORY, RESTORE_TEST_CPUS,
+# RESTORE_TEST_DATA_GB, RESTORE_TEST_RESTORE_TIMEOUT_S,
+# RESTORE_TEST_REQUIRED_TABLES, MICONNECT_PG_CONTAINER (empty = no Authentik
 # member expected), the same as the other backup scripts.
 # =================================================================================================
 set -uo pipefail
@@ -34,15 +38,25 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=backup-config.sh
 . "$SCRIPT_DIR/backup-config.sh"
 
-RESTORE_TEST_PG_IMAGE="${RESTORE_TEST_PG_IMAGE:-postgres:18-alpine}"
+# THE IMAGE PRODUCTION RUNS, read from its compose file rather than copied: the host holds it by
+# digest only (no tag), and nothing is ever pulled here.
+COMPOSE_FILE="$SCRIPT_DIR/../docker-compose.prod.yml"
+RESTORE_TEST_PG_IMAGE="${RESTORE_TEST_PG_IMAGE:-$(sed -n 's/^[[:space:]]*image:[[:space:]]*\(postgres:[^[:space:]]*\).*/\1/p' "$COMPOSE_FILE" 2>/dev/null | sed -n 1p)}"
 RESTORE_TEST_REQUIRED_TABLES="${RESTORE_TEST_REQUIRED_TABLES:-users queued_message account_erasure_jobs}"
 RESTORE_TEST_MEMORY="${RESTORE_TEST_MEMORY:-1g}"
 RESTORE_TEST_CPUS="${RESTORE_TEST_CPUS:-1}"
-RESTORE_TEST_TMPFS_SIZE="${RESTORE_TEST_TMPFS_SIZE:-2g}"
+# The restored database with its indexes and WAL, on disk (auth_db measured 1706 MB, 2027-01-02).
+RESTORE_TEST_DATA_GB="${RESTORE_TEST_DATA_GB:-6}"
+# The budget of the SQL restores together, below the workflow step's own timeout.
+RESTORE_TEST_RESTORE_TIMEOUT_S="${RESTORE_TEST_RESTORE_TIMEOUT_S:-1500}"
+RESTORE_TEST_SCRATCH_DIR="${RESTORE_TEST_SCRATCH_DIR:-$BACKUP_DIR}"
 # The unpacked archive needs room: the free space of the scratch directory must be this many times
 # the archive's size (the members are already gzip, so it is a small factor).
 RESTORE_TEST_UNPACK_FACTOR="${RESTORE_TEST_UNPACK_FACTOR:-3}"
 CONTAINER_PREFIX="canari-restore-test-"
+# What proves a container or a directory is this script's own, beside its prefixed name.
+OWN_LABEL="canari.restore-test=1"
+OWN_MARKER=".canari-restore-test"
 RESULT_FILE="$BACKUP_DIR/restore-test.result"
 
 log() { printf '%s [restore-test] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
@@ -70,19 +84,50 @@ write_result() {
   fi
 }
 
-# `sweep_stale_containers` removes scratch containers a killed run left behind. The allowlist is the
-# name prefix this script owns; nothing else on the shared host is listed, let alone removed.
-sweep_stale_containers() {
-  local name
+# `remove_scratch_dir DIR` removes one scratch directory of THIS script: prefixed name, own marker,
+# owned by this account, not a link. PostgreSQL's files belong to the image's user, which this
+# account cannot delete: a throwaway container of the same image, as root, removes them.
+remove_scratch_dir() {
+  local dir="$1" name="${1##*/}"
+  case "$name" in "$CONTAINER_PREFIX"*) ;; *) return 0 ;; esac
+  if [ ! -d "$dir" ] || [ -L "$dir" ] || [ ! -O "$dir" ] || [ ! -f "$dir/$OWN_MARKER" ]; then
+    log "decision: $name is not a scratch directory of this script, left alone"
+    return 0
+  fi
+  if [ -e "$dir/pgdata" ] && ! rm -rf "$dir/pgdata" 2>/dev/null; then
+    log "decision: $name holds files of the database user, removing them from a container"
+    docker run --rm --pull=never --network none --user 0 --label "$OWN_LABEL" \
+      --name "${CONTAINER_PREFIX}rm-$$" -v "$dir:/scratch" --entrypoint rm \
+      "$RESTORE_TEST_PG_IMAGE" -rf /scratch/pgdata >/dev/null 2>&1 ||
+      log "ERROR: the removal container failed for $name"
+  fi
+  if rm -rf "$dir" 2>/dev/null && [ ! -e "$dir" ]; then
+    log "removed the scratch directory $name"
+  else
+    log "ERROR: cannot remove the scratch directory $name - it holds a restored copy of the database"
+    return 1
+  fi
+}
+
+# `sweep_stale` removes the scratch containers, then the scratch directories, a killed run left
+# behind. The allowlist is what this script created (label, marker, prefix); nothing else on the
+# shared host is removed. Non-zero when something of ours is still there. Logs names, never paths:
+# the cleanup step's output is public.
+sweep_stale() {
+  local name dir left=0
   while read -r name; do
     case "$name" in
       "$CONTAINER_PREFIX"*)
-        [ "$name" != "$CONTAINER" ] || continue
         log "sweep: removing the stale scratch container $name"
-        docker rm -f "$name" >/dev/null 2>&1 || log "sweep: cannot remove $name (left for the next run)"
+        docker rm -f "$name" >/dev/null 2>&1 || { log "sweep: cannot remove $name"; left=1; }
         ;;
     esac
-  done < <(docker ps -a --filter "name=$CONTAINER_PREFIX" --format '{{.Names}}' 2>/dev/null)
+  done < <(docker ps -a --filter "label=$OWN_LABEL" --format '{{.Names}}' 2>/dev/null)
+  for dir in "$RESTORE_TEST_SCRATCH_DIR/$CONTAINER_PREFIX"*; do
+    [ -e "$dir" ] || continue
+    remove_scratch_dir "$dir" || left=1
+  done
+  return "$left"
 }
 
 # `classify_psql_error FILE` prints a REASON safe for a public log: the first ERROR line (it carries
@@ -95,15 +140,14 @@ classify_psql_error() {
     printf 'no SQL error line (see the host cron log)'
     return 0
   fi
-  printf '%s' "$line" | sed -e 's/"[^"]*"/"?"/g' -e "s/'[^']*'/'?'/g" | tr -s ' ' | cut -c1-120
+  printf '%s' "$line" | sed -e 's/"[^"]*"/"?"/g' -e "s/'[^']*'/'?'/g" -e 's#/[^ :]*#?#g' | tr -s ' ' | cut -c1-120
 }
 
 cleanup() {
   log "cleanup: removing the scratch container and directory"
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-  [ -z "$WORK" ] || rm -rf "$WORK"
+  [ -z "$WORK" ] || remove_scratch_dir "$WORK" || true
 }
-trap cleanup EXIT
 
 # `fail DETAIL` records the failure and stops: the exit status is the cron mail's, the file is the report's.
 fail() {
@@ -139,12 +183,17 @@ restore_member() {
       log "decision: the owner role $owner was not created (already there, or refused); the restore decides"
   fi
   psql_in postgres -c "CREATE DATABASE \"$db\"" >/dev/null || fail "cannot create the scratch database $db"
-  if ! gzip -dc "$file" | psql_in "$db" >/dev/null 2>"$WORK/psql-$db.err"; then
+  local left=$((DEADLINE - SECONDS)) rc=0
+  [ "$left" -gt 0 ] || fail "$member: the restore exceeded its time budget of ${RESTORE_TEST_RESTORE_TIMEOUT_S} s"
+  gzip -dc "$file" | timeout "$left" docker exec -i "$CONTAINER" psql -X -q -v ON_ERROR_STOP=1 \
+    -v VERBOSITY=verbose -U postgres -d "$db" >/dev/null 2>"$WORK/psql-$db.err" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    [ "$rc" -ne 124 ] || fail "$member: the restore exceeded its time budget of ${RESTORE_TEST_RESTORE_TIMEOUT_S} s"
     # The full stderr may quote rows (CONTEXT, DETAIL): host-local cron log only, never the result.
     log "psql stderr for $member (host-local, never in the result):"
     cat "$WORK/psql-$db.err" >&2
     if grep -qiE 'No space left|could not extend|out of memory' "$WORK/psql-$db.err"; then
-      fail "$member: the scratch limits were exceeded (memory $RESTORE_TEST_MEMORY, data $RESTORE_TEST_TMPFS_SIZE)"
+      fail "$member: the scratch limits were exceeded (memory $RESTORE_TEST_MEMORY, or the scratch disk is full)"
     fi
     if [ -z "$(docker ps -q --filter "name=^${CONTAINER}\$" 2>/dev/null)" ]; then
       fail "$member: the scratch container died during the restore (memory limit $RESTORE_TEST_MEMORY?)"
@@ -168,24 +217,32 @@ restore_member() {
 }
 
 main() {
+  trap cleanup EXIT
+  # A cancelled job signals the step: exit, so the EXIT trap runs.
+  trap 'exit 130' INT TERM
   log "start: BACKUP_DIR=$BACKUP_DIR image=$RESTORE_TEST_PG_IMAGE"
-  sweep_stale_containers
+  sweep_stale || log "ERROR: a leftover of an earlier run could not be removed"
   local archive
   archive="${RESTORE_TEST_ARCHIVE:-$(find "$BACKUP_DIR" -maxdepth 1 -name 'canari-backup-*.tar.gz' -type f 2>/dev/null | sort | tail -1)}"
   if [ -z "$archive" ] || [ ! -r "$archive" ]; then
     log "decision: no readable archive in $BACKUP_DIR"
-    fail "no readable canari-backup-*.tar.gz in $BACKUP_DIR"
+    fail "no readable canari-backup-*.tar.gz in the backup directory"
   fi
   ARCHIVE_NAME="$(basename "$archive")"
   log "decision: testing the newest archive $ARCHIVE_NAME"
 
-  WORK="$(mktemp -d)" || fail "cannot create a scratch directory"
+  WORK="$(mktemp -d "$RESTORE_TEST_SCRATCH_DIR/${CONTAINER_PREFIX}XXXXXX" 2>/dev/null)" ||
+    fail "cannot create a scratch directory"
+  : >"$WORK/$OWN_MARKER" || fail "cannot write in the scratch directory"
   local need_kb free_kb
-  need_kb=$(( ($(stat -c %s "$archive") / 1024 + 1) * RESTORE_TEST_UNPACK_FACTOR ))
+  need_kb=$(( ($(stat -c %s "$archive") / 1024 + 1) * RESTORE_TEST_UNPACK_FACTOR + RESTORE_TEST_DATA_GB * 1048576 ))
   free_kb="$(df -Pk "$WORK" | awk 'NR==2 {print $4}')"
-  log "decision: unpacking needs ${need_kb} KB, ${free_kb:-unknown} KB free in $WORK"
-  [ "${free_kb:-0}" -ge "$need_kb" ] || fail "not enough free space to unpack the archive (${need_kb} KB needed, ${free_kb:-0} KB free)"
-  tar -xzf "$archive" -C "$WORK" 2>"$WORK/tar.err" || fail "the archive does not unpack: $(head -c 200 "$WORK/tar.err")"
+  log "decision: the restore test needs ${need_kb} KB, ${free_kb:-unknown} KB free in $WORK"
+  [ "${free_kb:-0}" -ge "$need_kb" ] || fail "not enough free disk for the restore test (${need_kb} KB needed, ${free_kb:-0} KB free)"
+  if ! tar -xzf "$archive" -C "$WORK" 2>"$WORK/tar.err"; then
+    cat "$WORK/tar.err" >&2
+    fail "the archive does not unpack (see the host log)"
+  fi
   [ -s "$WORK/postgres_auth_db.sql.gz" ] || fail "the archive has no postgres_auth_db.sql.gz"
   local want_authentik=no
   [ -n "$MICONNECT_PG_CONTAINER" ] && want_authentik=yes
@@ -193,16 +250,23 @@ main() {
     fail "the archive has no authentik_db.sql.gz"
   fi
 
-  log "starting the scratch PostgreSQL (no network, memory-backed data)"
+  log "starting the scratch PostgreSQL (no network, data on disk)"
   # The image must already be on the host: a pull on the shared host is an install, which needs the
-  # IT department's agreement. `--pull=never` makes a floating tag unable to cause one.
+  # IT department's agreement. `--pull=never` makes a reference it does not hold unable to cause one.
+  [ -n "$RESTORE_TEST_PG_IMAGE" ] || fail "no postgres image found in docker-compose.prod.yml"
   docker image inspect "$RESTORE_TEST_PG_IMAGE" >/dev/null 2>&1 ||
     fail "the scratch image $RESTORE_TEST_PG_IMAGE is not on the host (it is never pulled here)"
-  docker run -d --rm --pull=never --name "$CONTAINER" --network none \
-    --memory "$RESTORE_TEST_MEMORY" --cpus "$RESTORE_TEST_CPUS" \
-    --tmpfs "/var/lib/postgresql:size=$RESTORE_TEST_TMPFS_SIZE" \
-    -e POSTGRES_HOST_AUTH_METHOD=trust "$RESTORE_TEST_PG_IMAGE" >/dev/null 2>"$WORK/run.err" ||
-    fail "cannot start the scratch PostgreSQL (docker said: $(head -c 120 "$WORK/run.err" | tr '\n' ' '))"
+  # 755 inside a 700 directory: the image's postgres user must traverse it, no host account can reach it.
+  { mkdir "$WORK/pgdata" && chmod 755 "$WORK/pgdata"; } || fail "cannot create the scratch data directory"
+  # --memory-swap equal to --memory: no host swap. Nothing is durable, the data is thrown away.
+  if ! docker run -d --rm --pull=never --name "$CONTAINER" --label "$OWN_LABEL" --network none \
+    --memory "$RESTORE_TEST_MEMORY" --memory-swap "$RESTORE_TEST_MEMORY" --cpus "$RESTORE_TEST_CPUS" \
+    -v "$WORK/pgdata:/var/lib/postgresql" \
+    -e POSTGRES_HOST_AUTH_METHOD=trust "$RESTORE_TEST_PG_IMAGE" \
+    postgres -c fsync=off -c full_page_writes=off -c synchronous_commit=off >/dev/null 2>"$WORK/run.err"; then
+    cat "$WORK/run.err" >&2
+    fail "cannot start the scratch PostgreSQL (see the host log)"
+  fi
   local ready=no
   for _ in $(seq 1 90); do
     if docker exec "$CONTAINER" pg_isready -U postgres >/dev/null 2>&1; then ready=yes; break; fi
@@ -210,6 +274,7 @@ main() {
   done
   [ "$ready" = yes ] || fail "the scratch PostgreSQL was not ready after 90 s"
 
+  DEADLINE=$((SECONDS + RESTORE_TEST_RESTORE_TIMEOUT_S))
   restore_member postgres_auth_db.sql.gz auth_db
   local t users
   for t in $RESTORE_TEST_REQUIRED_TABLES; do
@@ -235,4 +300,10 @@ main() {
   log "done: $ARCHIVE_NAME restored and verified"
 }
 
+# `--cleanup` only sweeps (the workflow's `always()` step, after a cancel or a timeout).
+if [ "${1-}" = --cleanup ]; then
+  log "cleanup: removing what an interrupted run left"
+  sweep_stale
+  exit
+fi
 main "$@"

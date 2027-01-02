@@ -33,7 +33,9 @@ cat >"$TMP/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 echo "docker $*" >>"$STUB_LOG"
 case "$1" in
-  run) exit "${STUB_RUN_RC:-0}" ;;
+  run)
+    case "$*" in *"--entrypoint rm"*) exit 0 ;; esac
+    exit "${STUB_RUN_RC:-0}" ;;
   rm) exit 0 ;;
   image) exit "${STUB_IMAGE_RC:-0}" ;;
   ps)
@@ -51,6 +53,7 @@ case "$1" in
     for a in "$@"; do [ "$prev" = -c ] && sql="$a"; prev="$a"; done
     if [ -z "$sql" ]; then
       cat >/dev/null
+      [ -z "${STUB_HANG:-}" ] || exec sleep "$STUB_HANG"
       if [ -n "${STUB_BAD_RESTORE:-}" ]; then echo 'ERROR: syntax error at or near "xyz"' >&2; exit 3; fi
       if [ -n "${STUB_PII_RESTORE:-}" ]; then
         printf '%s\n' 'ERROR:  23505: duplicate key value violates unique constraint "users_email_key"' \
@@ -118,7 +121,7 @@ run_case() {
   : >"$CASE/docker.log"
   env PATH="$TMP/bin:$PATH" STUB_LOG="$CASE/docker.log" HOME="$CASE" BACKUP_DIR="$CASE" \
     BACKUP_SSH_HOST="" MICONNECT_PG_CONTAINER="${MICONNECT_PG_CONTAINER-authentik-db}" \
-    STUB_COUNT_users=2 STUB_COUNT_queued_message=1 STUB_COUNT_authentik_core_user=1 \
+    RESTORE_TEST_DATA_GB=0 STUB_COUNT_users=2 STUB_COUNT_queued_message=1 STUB_COUNT_authentik_core_user=1 \
     "$@" bash "$SCRIPT" >"$CASE/out.log" 2>&1
   RC=$?
 }
@@ -147,8 +150,10 @@ if grep -q -- '--network none' "$CASE/docker.log" && grep -q 'docker rm -f' "$CA
 else
   fail "the scratch container was not isolated and removed: $(cat "$CASE/docker.log")"
 fi
-if ! grep -Eq ' -v [^ ]+:|--volume|--mount|--publish| -p [0-9]' "$CASE/docker.log"; then
-  pass "it mounts no volume and publishes no port: production is out of reach"
+MOUNTS="$(grep -E ' -v [^ ]+:|--volume|--mount|--publish| -p [0-9]' "$CASE/docker.log" |
+  grep -vE " -v $CASE/canari-restore-test-[A-Za-z0-9]+/pgdata:/var/lib/postgresql ")"
+if [ -z "$MOUNTS" ]; then
+  pass "it mounts only its own scratch directory and publishes no port: production is out of reach"
 else
   fail "the scratch container mounts or publishes something: $(cat "$CASE/docker.log")"
 fi
@@ -207,11 +212,55 @@ must_fail "an absent image fails clearly and is never pulled" "is not on the hos
 if ! grep -q 'docker run' "$CASE/docker.log"; then pass "and nothing is run when the image is absent"; else fail "docker run attempted without the image"; fi
 run_case healthy2
 if grep -q -- '--pull=never' "$CASE/docker.log" && grep -q -- '--memory' "$CASE/docker.log" &&
-  grep -q -- '--cpus' "$CASE/docker.log" && grep -q 'size=' "$CASE/docker.log"; then
-  pass "the scratch container is run with --pull=never, memory, cpu and tmpfs size limits"
+  grep -q -- '--cpus 1 ' "$CASE/docker.log" && grep -q -- '--memory 1g --memory-swap 1g ' "$CASE/docker.log" &&
+  ! grep -q -- '--tmpfs' "$CASE/docker.log"; then
+  pass "the scratch container is run with --pull=never, 1 CPU, memory with no swap, and no tmpfs"
 else
   fail "limits missing: $(cat "$CASE/docker.log")"
 fi
+
+# THE IMAGE IS PRODUCTION'S, digest included: the host holds no other, and nothing is pulled.
+WANT="$(sed -n 's/^[[:space:]]*image:[[:space:]]*\(postgres:[^[:space:]]*\).*/\1/p' "$ROOT/infrastructure/docker-compose.prod.yml")"
+case "$WANT" in
+  postgres:*@sha256:*)
+    if grep -qF "image inspect $WANT" "$CASE/docker.log" && grep -qF " $WANT postgres " "$CASE/docker.log"; then
+      pass "the default image is docker-compose.prod.yml's postgres, tag and digest"
+    else
+      fail "the image drifted from docker-compose.prod.yml ($WANT): $(cat "$CASE/docker.log")"
+    fi
+    ;;
+  *) fail "docker-compose.prod.yml names no single digest-pinned postgres image: '$WANT'" ;;
+esac
+if [ -z "$(find "$CASE" -maxdepth 1 -name 'canari-restore-test-*')" ]; then
+  pass "a finished run leaves no scratch directory"
+else
+  fail "a scratch directory stayed: $(ls "$CASE")"
+fi
+
+run_case slow STUB_HANG=20 RESTORE_TEST_RESTORE_TIMEOUT_S=2
+must_fail "a restore past its time budget is stopped and says so" "exceeded its time budget"
+run_case nodisk RESTORE_TEST_DATA_GB=1000000
+must_fail "too little disk for the data is refused before anything runs" "not enough free disk"
+NO_ARCHIVE=1 run_case nopath
+if [[ "$(result detail)" != *"$CASE"* ]]; then pass "a failure detail names no host path"; else fail "path in the detail: $(result detail)"; fi
+
+# The sweep removes what this script created, and nothing that only looks like it.
+LEFT="$TMP/sweep"
+mkdir -p "$LEFT/canari-restore-test-old/pgdata" "$LEFT/canari-restore-test-notours" "$LEFT/other"
+: >"$LEFT/canari-restore-test-old/.canari-restore-test"
+: >"$LEFT/docker.log"
+RC=0
+env PATH="$TMP/bin:$PATH" STUB_LOG="$LEFT/docker.log" HOME="$LEFT" BACKUP_DIR="$LEFT" BACKUP_SSH_HOST="" \
+  STUB_STALE="canari-restore-test-9" bash "$SCRIPT" --cleanup >"$LEFT/out.log" 2>&1 || RC=$?
+if [ "$RC" -eq 0 ] && [ ! -e "$LEFT/canari-restore-test-old" ] && [ -d "$LEFT/canari-restore-test-notours" ] &&
+  [ -d "$LEFT/other" ] && grep -q 'docker rm -f canari-restore-test-9' "$LEFT/docker.log" &&
+  grep -q 'label=canari.restore-test=1' "$LEFT/docker.log" && [ ! -e "$LEFT/restore-test.result" ]; then
+  pass "--cleanup removes its leftover container and directory, by label and marker only"
+else
+  fail "--cleanup: $(cat "$LEFT/out.log") / $(cat "$LEFT/docker.log") / $(ls "$LEFT")"
+fi
+if grep -qF "$LEFT" "$LEFT/out.log"; then fail "--cleanup printed a host path"; else pass "--cleanup prints names, never paths"; fi
+
 run_case stale STUB_STALE="canari-restore-test-111 canari-restore-test-222 other-container"
 if grep -q 'docker rm -f canari-restore-test-111' "$CASE/docker.log" &&
   grep -q 'docker rm -f canari-restore-test-222' "$CASE/docker.log" &&
@@ -221,7 +270,7 @@ else
   fail "sweep scope wrong: $(cat "$CASE/docker.log")"
 fi
 run_case nofree RESTORE_TEST_UNPACK_FACTOR=1000000000
-must_fail "too little free space to unpack fails with a classified reason" "not enough free space"
+must_fail "too little free space to unpack fails with a classified reason" "not enough free disk"
 NO_COPY=1 run_case nocopy
 must_fail "a restore that compared no COPY block is no proof" "no COPY block compared"
 # an unwritable result file is a non-zero exit (the cron mail is then the only witness)
@@ -232,7 +281,7 @@ if touch "$TMP/ro/probe" 2>/dev/null && ! { chmod 555 "$TMP/ro" && touch "$TMP/r
   : >"$TMP/ro-docker.log"
   env PATH="$TMP/bin:$PATH" STUB_LOG="$TMP/ro-docker.log" HOME="$TMP" BACKUP_DIR="$TMP/ro" \
     BACKUP_SSH_HOST="" MICONNECT_PG_CONTAINER="authentik-db" \
-    STUB_COUNT_users=2 STUB_COUNT_queued_message=1 STUB_COUNT_authentik_core_user=1 \
+    RESTORE_TEST_DATA_GB=0 STUB_COUNT_users=2 STUB_COUNT_queued_message=1 STUB_COUNT_authentik_core_user=1 \
     bash "$SCRIPT" >"$TMP/ro.out" 2>&1
   RO_RC=$?
   chmod 755 "$TMP/ro"

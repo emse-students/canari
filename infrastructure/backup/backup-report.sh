@@ -643,7 +643,7 @@ judge() {
         [ $((now_epoch - ep)) -le "$rt_window" ] ||
           finding "the last successful restore test of ${ar:-an archive} on ${host} was $(at "$ep") - over 36 h ago, so the newest archive is not proven to restore"
         ;;
-      *) finding "the restore test result on ${host} is unreadable - read ${file}" ;;
+      *) finding "the restore test result on ${host} is unreadable - read ${file##*/} in its backup directory" ;;
     esac
   }
   restore_verdict "the" "$rt_state" "$rt_epoch" "$rt_archive" "$rt_detail" "${backup_dir}/restore-test.result"

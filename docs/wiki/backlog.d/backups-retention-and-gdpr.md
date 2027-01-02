@@ -6,7 +6,7 @@ target: 1.12.6
 
 One design for all, decided 2026-12-03 ([decisions](../decisions/owner-decisions-of-2026-12-03.md)); [the map](../infrastructure/every-backup-and-who-holds-its-copy.md); what is built is in [backup](../infrastructure/backup.md). Rules that stand: backups stay on campus (no third-party cloud), Immich photos are not added, backup passwords stay on the servers (owner, 2026-12-03). The Canari restore test is scheduled by the daily `backups` job. What stays is one run to read, host actions, other repositories and one design point:
 
-- **Read the first scheduled run** of Canari's restore test (dispatch `scheduled.yml`, job `backups`): never run against a real archive, so its scratch limits (1 GB of memory, 2 GB of data) are unproven.
+- **Read the first scheduled run** of Canari's restore test (dispatch `scheduled.yml`, job `backups`): never run against a real archive, so its limits (1 GB of memory, 25 min of restore, data on disk) are unproven; watch the host.
 - **Host: schedule Sky's restore test** (its `MIGRATION.md`) in its account's crontab; until then the report says it never ran. Then one decrypt drill per key holder.
 - **Host: add the lines** `SKY_BACKUP_DIR=` and `SKY_BACKUP_SSH_PATH=` (`SKY_BACKUP_SSH_HOST=` only if Sky's offsite host differs) to the crontab of the account running the `backups` job, which must be able to read Sky's directory and offsite files; then read one run of the job.
 - **Owner: Le Cercle's encryption and restore test** (built, in its repository) merges and deploys production there; then on the host: the public key for the crontab account, its `infrastructure/backup/` directory refreshed, the restore-test line at 04:45, one decrypt drill.

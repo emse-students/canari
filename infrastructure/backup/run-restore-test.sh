@@ -11,6 +11,7 @@
 #   2. its output goes to a host-local file, NEVER to the job log: this repository is public, and
 #      psql's stderr may quote restored rows. The file holds the last run only (overwritten), mode
 #      600. The public half is the verdict file, which the report prints.
+# `--cleanup` only removes what an interrupted run left (the job's `always()` step).
 # =================================================================================================
 set -uo pipefail
 
@@ -30,20 +31,25 @@ run_main() {
   fi
   load_backup_env "$tab"
   export BACKUP_DIR
+  if [ "${1-}" = --cleanup ]; then
+    # Its output names containers and directories, never paths or data.
+    bash "$SCRIPT_DIR/restore-test.sh" --cleanup
+    return
+  fi
 
   local out="$BACKUP_DIR/restore-test.log" rc=0
   # Removed first: `umask` does not tighten a file that already exists (an older, world-readable one).
   rm -f "$out"
   if ! (umask 077 && : >"$out"); then
-    log "ERROR: cannot create $out - not running, its output has nowhere private to go"
+    log "ERROR: cannot create restore-test.log in the backup directory - not running, its output has nowhere private to go"
     return 1
   fi
-  log "running restore-test.sh; its output stays on the host, in $out"
+  log "running restore-test.sh; its output stays on the host, in restore-test.log beside the archives"
   bash "$SCRIPT_DIR/restore-test.sh" >>"$out" 2>&1 || rc=$?
   if [ "$rc" -eq 0 ]; then
     log "done: the newest archive restored (the report below prints the verdict)"
   else
-    log "FAILED: exit $rc - the verdict is in the report below, the full output in $out on the host"
+    log "FAILED: exit $rc - the verdict is in the report below, the full output in restore-test.log on the host"
   fi
   return "$rc"
 }
