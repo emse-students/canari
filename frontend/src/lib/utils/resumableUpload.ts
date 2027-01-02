@@ -395,13 +395,15 @@ export async function uploadResumable(
   let returned: Promise<void> = Promise.resolve();
   let resume: () => void = () => undefined;
   /** Gives the shell every part of the round in progress that the server does not hold. */
-  let handOff: () => Promise<void> = async () => undefined;
+  let handOff: () => void = () => undefined;
+  /** Bumped by each hand-off: an older one ends at its next step, so only the latest sends. */
+  let handOffs = 0;
+  /** The hand-offs in turn: a new one starts once the older one's pending part is answered. */
+  let handing: Promise<void> = Promise.resolve();
   const stopWatching = opts.away?.watch({
     left: () => {
       returned = new Promise((resolve) => (resume = resolve));
-      void handOff().catch((e) =>
-        log(`[UPLOAD-AWAY] session ${state?.uploadId} not handed off: ${String(e)}`)
-      );
+      handOff();
     },
     back: () => {
       if (state?.uploadId) opts.away!.cancel(state.uploadId);
@@ -461,30 +463,41 @@ export async function uploadResumable(
       };
       report();
       let handed = false;
-      handOff = async () => {
-        const { uploadId, ticket } = state!;
-        if (!uploadId || !ticket) return;
-        // Parts in flight included: the page may be killed before they land.
-        const missing = Array.from({ length: parts }, (_, i) => i).filter((i) => !received.has(i));
-        log(`[UPLOAD-AWAY] session ${uploadId}: handing ${missing.length} part(s) to the phone`);
-        handed = true;
-        for (const i of missing) {
-          if (!opts.away!.isAway()) return;
-          const bytes = await sealRange(i * partBytes, Math.min(totalBytes, (i + 1) * partBytes));
-          // The app may have returned while it was sealed: its work is cancelled by then.
-          if (!opts.away!.isAway()) return;
-          // One at a time, each acknowledged: a low-memory phone never holds the file in base64.
-          if (!(await opts.away!.send(uploadId, i, ticket, bytes))) {
-            log(
-              `[UPLOAD-AWAY] session ${uploadId}: part ${i} not kept, the rest waits for the app`
-            );
-            return;
+      handOff = () => {
+        const mine = ++handOffs;
+        const over = () => handOffs !== mine || !opts.away!.isAway();
+        const run = async () => {
+          const { uploadId, ticket } = state!;
+          if (!uploadId || !ticket || over()) return;
+          // Parts in flight included: the page may be killed before they land.
+          const missing = Array.from({ length: parts }, (_, i) => i).filter(
+            (i) => !received.has(i)
+          );
+          log(`[UPLOAD-AWAY] session ${uploadId}: handing ${missing.length} part(s) to the phone`);
+          handed = true;
+          for (const i of missing) {
+            const bytes = await sealRange(i * partBytes, Math.min(totalBytes, (i + 1) * partBytes));
+            // The app may have returned, or left anew, while it was sealed.
+            if (over()) return;
+            // One at a time, each acknowledged: a low-memory phone never holds the file in base64.
+            if (!(await opts.away!.send(uploadId, i, ticket, bytes))) {
+              log(
+                `[UPLOAD-AWAY] session ${uploadId}: part ${i} not kept, the rest waits for the app`
+              );
+              return;
+            }
+            if (over()) return;
           }
-        }
+        };
+        handing = handing
+          .then(run)
+          .catch((e) =>
+            log(`[UPLOAD-AWAY] session ${state?.uploadId} not handed off: ${String(e)}`)
+          );
       };
       if (opts.away?.isAway()) {
         returned = new Promise((resolve) => (resume = resolve));
-        void handOff().catch((e) => log(`[UPLOAD-AWAY] session not handed off: ${String(e)}`));
+        handOff();
       }
       const owed = Array.from({ length: parts }, (_, i) => i).filter((i) => !received.has(i));
       let reread = false;

@@ -32,20 +32,74 @@ if (start < 0) {
   }
 }
 
+/** The string literals of a decorator's argument; `null` when it names a path this cannot read. */
+function literals(args) {
+  const text = args.trim();
+  if (text === '') return [''];
+  const path = text.startsWith('{') ? (text.match(/\bpath\s*:\s*(\[[^\]]*\]|[^,}]+)/)?.[1] ?? "''") : text;
+  const found = [...path.matchAll(/'([^']*)'|"([^"]*)"|`([^`$]*)`/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+  const rest = path.replace(/'[^']*'|"[^"]*"|`[^`$]*`/g, '').replace(/[\s,[\]]/g, '');
+  return found.length && !rest ? found : null;
+}
+
+/**
+ * Every handler of one controller source whose FULL path (the `@Controller` prefix and the method's
+ * own) is under `media/upload/ticket`, spelled as `Verb full/path`; an unreadable path is reported,
+ * never skipped.
+ */
+function ticketHandlers(source, file) {
+  const out = [];
+  let prefixes = [''];
+  const decorator =
+    /^[ \t]*@(Controller|Get|Post|Put|Patch|Delete|All|Head|Options|Search)\(((?:[^()]|\([^()]*\))*)\)/gm;
+  for (const [, verb, args] of source.matchAll(decorator)) {
+    const paths = literals(args);
+    if (!paths) {
+      failures.push(`${file}: @${verb}(${args.trim()}) names a path this gate cannot read`);
+      continue;
+    }
+    if (verb === 'Controller') {
+      prefixes = paths;
+      continue;
+    }
+    for (const prefix of prefixes) {
+      for (const path of paths) {
+        const full = `${prefix}/${path}`.split('/').filter(Boolean).join('/');
+        if (`${full}/`.startsWith('media/upload/ticket/')) out.push(`${verb} ${full}`);
+      }
+    }
+  }
+  return out;
+}
+
+// THE GATE'S OWN FIXTURE: a controller whose PREFIX carries the path, which no method spells.
+const FIXTURE = `@Controller('media/upload/ticket')
+export class Sneaky {
+  @Post('session/:id/complete')
+  complete() {}
+}
+@Controller({ path: 'media' })
+export class Plain {
+  @Delete('upload/ticket/session/:id')
+  cancel() {}
+  @Get('upload/session/:id')
+  status() {}
+}`;
+const seen = ticketHandlers(FIXTURE, 'fixture');
+const wanted = ['Post media/upload/ticket/session/:id/complete', 'Delete media/upload/ticket/session/:id'];
+if (JSON.stringify(seen) !== JSON.stringify(wanted)) {
+  failures.push(`the parser reads ${JSON.stringify(seen)} in its fixture, expected ${JSON.stringify(wanted)}`);
+}
+
 const EXPECTED = [
-  "Get('upload/ticket/session/:id')",
-  "Put('upload/ticket/session/:id/parts/:index')",
+  'Get media/upload/ticket/session/:id',
+  'Put media/upload/ticket/session/:id/parts/:index',
 ];
 const sources = join(REPO, 'apps', 'media-service', 'src');
 const handlers = readdirSync(sources, { recursive: true })
   .map(String)
   .filter((file) => file.endsWith('.controller.ts'))
-  .flatMap((file) => [
-    ...readFileSync(join(sources, file), 'utf8').matchAll(
-      /^\s*@((?:Get|Post|Put|Patch|Delete|All|Head|Options)\(\s*['"`]\/?upload\/ticket[^)]*\))/gm
-    ),
-  ])
-  .map((match) => match[1])
+  .flatMap((file) => ticketHandlers(readFileSync(join(sources, file), 'utf8'), file))
   .sort();
 if (JSON.stringify(handlers) !== JSON.stringify(EXPECTED)) {
   failures.push(

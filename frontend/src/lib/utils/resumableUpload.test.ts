@@ -1042,11 +1042,19 @@ function phone(server: FakeSessionServer) {
         s.data.set(bytes, index * s.partBytes);
         s.received.add(index);
         waiting.splice(0).forEach((r) => r());
-        await this.gate;
+        if (this.holding) {
+          this.unanswered++;
+          this.mostUnanswered = Math.max(this.mostUnanswered, this.unanswered);
+          await new Promise<void>((r) => this.acks.push(r));
+          this.unanswered--;
+        }
         return true;
       },
-      /** What an acknowledgement waits on. */
-      gate: Promise.resolve(),
+      /** While true, each part's acknowledgement waits in `acks` for the test to give it. */
+      holding: false,
+      acks: [] as Array<() => void>,
+      unanswered: 0,
+      mostUnanswered: 0,
       cancel: (id: string) => void cancelled.push(id),
     },
   };
@@ -1096,11 +1104,36 @@ describe('the hand-off to the phone when the app is left', () => {
     await decrypts(server, mediaId, keyHex, ivHex, plaintext);
   });
 
-  it('hands one part at a time, and none once the app has returned', async () => {
+  it('seals no further part until the one handed over is acknowledged', async () => {
     const server = new FakeSessionServer();
     const p = phone(server);
-    let acknowledge!: () => void;
-    p.away.gate = new Promise<void>((r) => (acknowledge = r));
+    p.away.holding = true;
+    p.leave();
+    // Sealing starts synchronously with the loop's next step, so a loop that did not wait would
+    // have sealed the next part by the time `received` resolves: no timer is needed.
+    const seal = vi.spyOn(crypto.subtle, 'encrypt');
+    const done = up({
+      plaintext,
+      retentionClass: 'chat-reel',
+      port: server.port(),
+      persist: rowStore().persist,
+      away: p.away,
+    });
+    for (let n = 1; n <= 4; n++) {
+      await p.received(n);
+      expect([p.given.length, seal.mock.calls.length]).toEqual([n, n]);
+      p.away.acks.shift()!();
+    }
+    p.come();
+    await done;
+    seal.mockRestore();
+    expect(p.given).toEqual([0, 1, 2, 3]);
+  });
+
+  it('ends an older hand-off when the app leaves again before its part was acknowledged', async () => {
+    const server = new FakeSessionServer();
+    const p = phone(server);
+    p.away.holding = true;
     p.leave();
     const done = up({
       plaintext,
@@ -1110,12 +1143,16 @@ describe('the hand-off to the phone when the app is left', () => {
       away: p.away,
     });
     await p.received(1);
-    await new Promise((r) => setTimeout(r, 0));
-    expect(p.given).toHaveLength(1);
     p.come();
-    acknowledge();
+    p.leave();
+    p.away.holding = false;
+    p.away.acks.shift()!();
+    // Part 0 was stored: the new hand-off owes three, and the old one must add none of its own.
+    await p.received(4);
+    p.come();
     await done;
-    expect(p.given).toHaveLength(1);
+    expect(p.away.mostUnanswered).toBe(1);
+    expect(p.given.filter((i) => i !== 0).sort()).toEqual([1, 2, 3]);
   });
 
   it('does not hand over a part whose sealing outlived the absence', async () => {
