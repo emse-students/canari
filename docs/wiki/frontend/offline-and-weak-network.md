@@ -963,6 +963,18 @@ again before its first transaction is a store the system refuses, and the typed
 (`[idbConnection.reopen]`, with the database name), the system close too
 (`[idbConnection.closedBySystem]`): both are signals that the primary path met a dead handle.
 
+**A database about to be deleted is DISCARDED: its running transactions are aborted (2027-01-02).**
+`IDBDatabase.close()` only marks a connection close-pending until its running transactions end, and
+a `deleteDatabase` asked meanwhile fires `blocked`, even in the same document. The in-app log could
+have a write running when the device wipe closed it, which yields
+`[CanariDBLog] is still open elsewhere - delete deferred` (2026-12-04 web readings).
+`discardAppLog()` calls `close({ discard: true })`: it aborts the transactions `IdbConnection` began
+and has not seen end, and refuses every later open (`discarded`). Measured in Chrome 159, five
+deletes each: close alone is `blocked` every time, abort then close (either order) never is.
+**`close()` never waits for a transaction**: IndexedDB gives no bound on one ending (a `close` event
+fires on the system's forced close only) and the sign-out and revocation paths run through it.
+`fake-indexeddb` fires no `blocked` for a close-pending connection, so the tests assert the abort.
+
 **Two closes that are not the system's, and never reopen.** A close by the OWNER (`close()`: a
 wipe, a sign-out, `discardAppLog`, `closeMlsDb`) is told apart from the system's by a generation
 counter read when the transaction began: a transaction that raced it is refused

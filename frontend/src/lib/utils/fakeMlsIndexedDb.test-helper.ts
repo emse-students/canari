@@ -34,17 +34,20 @@ export function installFakeMlsIndexedDb(): FakeMlsIndexedDb {
     let failed = false;
     let finished = false;
     const staged = new Map<string, unknown>();
+    const ends: Record<'complete' | 'abort', Array<() => void>> = { complete: [], abort: [] };
     const tx: {
       objectStore: () => ReturnType<typeof makeStore>;
       oncomplete: (() => void) | null;
       onerror: (() => void) | null;
       onabort: (() => void) | null;
+      addEventListener: (type: 'complete' | 'abort', listener: () => void) => void;
       error: unknown;
     } = {
       objectStore: () => makeStore(),
       oncomplete: null,
       onerror: null,
       onabort: null,
+      addEventListener: (type, listener) => void ends[type].push(listener),
       error: null,
     };
 
@@ -54,12 +57,15 @@ export function installFakeMlsIndexedDb(): FakeMlsIndexedDb {
         finished = true;
         if (failed) {
           tx.onerror?.();
+          // As a real engine: a transaction that failed ends with `abort`.
+          for (const listener of ends.abort) listener();
         } else {
           for (const [k, v] of staged) {
             if (v === undefined) store.delete(k);
             else store.set(k, v);
           }
           tx.oncomplete?.();
+          for (const listener of ends.complete) listener();
         }
         release();
       }, 0);
