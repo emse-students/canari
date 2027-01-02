@@ -108,6 +108,7 @@ Then, in this order, with the switches set on dev:
    and `overdueBytes` equal the announced due count (floor by the unmeasured entries), no cited id is overdue.
 6. For 14 days: watch the `[SWEEP]` lines and any 404 or 410 on a member read. A report of a missing file is answered from
    the quarantine copy and the `\copy` snapshot.
+7. **Once `MEDIA_DELETE_OUTBOX_APPLY=1`, do not deploy during a drain** (at :41, or an on-demand one): an apply chunk holds a transaction across the reserve call and the re-scan, and a migration touching `media_delete_outbox` would hit its 5 s `lock_timeout` and abort the deploy (fails closed; a rerun fixes it).
 
 ## Rollback
 

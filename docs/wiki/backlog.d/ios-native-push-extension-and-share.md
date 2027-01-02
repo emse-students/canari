@@ -128,3 +128,7 @@ device repeats.
 
 _Context, from the former backlog section "The harness itself":_ Open findings about the instrument; the reasoning is on
 [cross-client-harness-findings](../cross-client-harness-findings.md). **DECIDED 2026-10-18: the whole test tooling is reformed NOW, not after a wholesale rig change** (user: "on est a un nombre de test aberrant") - [WP-TEST-TOOLING-REFORM](../decisions/decided-by-the-user-on-2026-10-18-every-design-question-answered.md); the "waits for a wholesale rig change" lines below are that reform's scope.
+
+### P3 - the throttle of `mls/push/blind-banner` and `mls/push/channel-read` is the module default (2027-01-02)
+
+Both take the default (10 per minute per user). **Measure** whether a burst exceeds it before changing anything.

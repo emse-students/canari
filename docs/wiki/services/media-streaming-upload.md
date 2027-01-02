@@ -159,6 +159,10 @@ What the shell cannot do: `complete`. A video whose parts all left while the app
 published when the app is next opened. Only the file being uploaded is handed off; files queued
 behind it wait for the app. iOS is not built (a background `URLSession` is its shape).
 
+## Read on the Mi 9T (2027-01-02)
+
+`1.12.6-alpha.6`, dev. **Run 1** (Home pressed about 2 s after the send, a 40 MB source transcoded to 14.6 MB): `CanariAwayUpload` logged `put HTTP 200` ten times with the app gone, three `doWork` runs for ten parts (not one per part), one `Worker result SUCCESS`, and the reopened app showed the video once. **Swipe from recents** (two runs): the wifi link was fast and unthrottled, so the upload ended in the foreground before the swipe; nothing needed handing over, no duplicate, the video appeared once each time. A throttled swipe run was not possible on the bench (no link shaper): a recorded limit, not owed.
+
 ## How to verify
 
 - `upload-session.service.spec.ts` (two replicas over one store, caps, claims, expiry, chunk routes, erasure),

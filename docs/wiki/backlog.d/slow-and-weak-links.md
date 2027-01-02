@@ -14,7 +14,7 @@ The server is not the cost (110 `POST /api/media/upload` at 0.08 s on average); 
 
 **Left:**
 
-1. **Send while the app is AWAY: Android built (2027-01-02), iOS left** ([contract](../services/media-streaming-upload.md#the-hand-off-to-the-phone-when-the-app-is-left-android-2027-01-02-reversible)): a background `URLSession` upload task over the same ticketed routes. Only the file in flight is handed off; files queued behind it wait for the app until the reading below passes (lead, 2027-01-02).
+1. **Send while the app is AWAY: Android built (2027-01-02), iOS left** ([contract](../services/media-streaming-upload.md#the-hand-off-to-the-phone-when-the-app-is-left-android-2027-01-02-reversible)): a background `URLSession` upload task over the same ticketed routes. Only the file in flight is handed off; files queued behind it wait for the app (lead, 2027-01-02); the Android reading passed the same day ([as read](../services/media-streaming-upload.md#read-on-the-mi-9t-2027-01-02)).
 2. **The feed thumbnail (WP-W7)**, the one reduction left: it waits for a measurement of what a feed screen weighs now that a photo is ~150-250 KB. The photo setting stays at 1600 px / 0.85 (owner, 2026-12-28, [decision](../decisions/2026-12-29/slow-links-closures-photo-size-c4-video-rendition.md)).
 3. **Readings** (Mi 9T and iPhone 12 on a weak link, app backgrounded mid-send and brought back): the production rate of `[POST-CREATE] post <id> sent again` and `[COMMENT-CREATE] comment <id> sent again` and of `410` on a comment; an edit that adds media (banner "Modifications en attente", second edit refused while the first is queued, delete mid-upload leaves the post untouched); a comment with a picture appears once, Delete in the banner leaves none; on an estate without `queuedWrites` the direct way still works (logged `queuedWrites not served`).
 4. **The stall detector after a reload on a throttled link** (decided 2026-12-24, reversible): the 45 s bound STAYS. It bounds silence, never transfer; the loss of a stall is one part of at most 1 MiB (resume is part-level) and the retry healed. What was missing is evidence: the stall now carries `movedBytes` and the log says `after N of M`, so the next reading tells a link that died mid-part from one starved before its first byte. Raise the bound only if that line shows parts stalling after moving bytes on a link that was still alive (a reading owed on the next throttled-reload run, in prose here, no separate entry).
@@ -40,10 +40,6 @@ Goal: on a slow link no screen waits for the network to draw; every screen rende
 
 The 200 ms on every row is several weeks of work, not one pull request.
 
-### Reading owed - iPhone: the first drawn Discussions list names its groups
-
-On the bench iPhone, signed in: cold start, then screenshot the Discussions list at about 1 s and at about 3 s. PASS if no named group shows "Group" or "GR" in the first drawn list. On `1.12.6-alpha.4` named groups read "Group" with "GR" in that first draw and had their names minutes later: the list draws from the local store before the MLS tree reader is bound, and the binding now reads every group drawn before it ([naming](../frontend/modules/chat-new-conversations.md#unnamed-groups-no-name-stored-members-first-names-drawn)).
-
 ### P2 - the app is slow everywhere on a weak link (owner, 2026-11-10): five serial chains cut, the rest designed
 
 The weak-network audit ([weak-network-audit-2026-11-10](../frontend/weak-network-audit-2026-11-10.md)) found the boot holding the link for 15 serial levels (~12 s) and profiles, association pages, Pour toi and bookings chaining reads that need nothing from each other. Built across three PRs: status reads batched, C1-C3, C8, C2's follow statuses, the restore stopping on a known-down link, `push/register` and `mls/*` reports off the shared rate-limit bucket, `revoked-leaves` as a `GET` (dated shim in [legacy-compatibility](../legacy-compatibility.md)); C3's association page as ONE read, `GET associations/slug/:slug/page` (2026-12-27, [audit 3.9](../frontend/weak-network-audit-2026-11-10.md#39-built-2026-12-27---c3-the-association-page-is-one-read)).
@@ -60,14 +56,4 @@ The weak-network audit ([weak-network-audit-2026-11-10](../frontend/weak-network
 
 Built 2026-12-29 ([chat-gateway-presence](../services/chat-gateway-presence.md#presence-push-decision-2026-12-29-lead-reversible)): a socket that declares `presence-push-1` is told of a user's online and offline edges, and the 10 s poll runs only until the first proving snapshot. **Reading owed, in prose here (no separate entry), on dev with two accounts (the Mi 9T and a web tab):** a dot turns offline within seconds of the other device leaving and online within seconds of its return, a user with two devices stays online when one leaves, and the Network panel shows no `POST /api/presence` every 10 s once proven; against a gateway without the capability the poll still runs.
 
-### Reading owed - an upload goes on after the app is left, on the Mi 9T (1.12.6)
-
-Built 2027-01-02 ([hand-off](../services/media-streaming-upload.md#the-hand-off-to-the-phone-when-the-app-is-left-android-2027-01-02-reversible)); nothing ran on a phone.
-**The lead's, on the first pre-release carrying it, on a throttled link, with a file of several parts:**
-
-1. Start the send, leave the app, wait, open it again.
-2. Start another, swipe the app away from recents, wait, open it again.
-
-Pass, both runs: `CanariAwayUpload` in logcat shows parts answered 200 with the app gone, the reopened app
-sends only what the server does not hold, and the message or post appears once. Record whether the swipe
-run had every part handed over, and that `doWork` runs stay few (not one per part). Delete this section when it is taken.
+**Readings owed (prose) on the first build carrying #5669, on the iPhone and the Mi 9T:** cold start and screenshot the Feed at about 1 s and 3 s: no author or commenter reads "Unknown user" or "UU" (seen on the iPhone on 2027-01-02, before the fix). The first drawn Discussions list naming its groups PASSED on the iPhone on 2027-01-02 (dev): every named group shows its name at 1 s; one changed group photo is blank at 1 s and drawn at 3 s.

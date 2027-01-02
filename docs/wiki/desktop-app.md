@@ -81,17 +81,24 @@ updater nobody can verify.
   (`windows-x86_64`, `linux-x86_64`, `darwin-*`) in the stable's `desktop-attach-stable` job, uploaded
   AFTER the installers it points at. Windows and Linux are required in it, macOS may be absent. Clients
   read `releases/latest/download/latest.json`, the newest stable.
-- **Pre-releases do not self-update (decided here, reversible).** GitHub has no "latest including
-  pre-releases" URL, and following the stable channel would move a dev-estate alpha onto production.
-  `desktop_updater::disabled_reason` keeps any version with a pre-release part off, with the reason at
-  INFO. Likewise a Linux `.deb` install (only an AppImage can replace itself) and a build with no public key.
+- **A pre-release carries its full version and follows the stable channel** (2027-01-02).
+  `tauri.conf.json` holds the numeric core for the phones, and the desktop build overrode nothing: the
+  `1.12.5-alpha.3` app (the broken window origin) reported `1.12.5`, compared itself with the stable
+  `1.12.5`, answered "already on the latest version" and could only be reinstalled by hand.
+  `desktop-version-conf.sh` now writes the release's full version into the desktop build's configuration
+  (`desktop-version-conf.test.sh`), and `X.Y.Z-alpha.N` orders below `X.Y.Z`. The updater only moves up,
+  so an alpha of the NEXT version is never moved back; no manifest lists an alpha, so an alpha never
+  updates to a later alpha. **Accepted**: taking the stable moves a dev alpha onto production, by a click, as a store
+  update does. NSIS compares with semver, the macOS bundle takes the suffix unchecked; for `apt` an alpha
+  `.deb` sorts ABOVE its stable (a Debian revision). Not self-updating: a Linux `.deb` install (only an AppImage can replace itself) and a build
+  with no public key. Alphas built before this change keep their bare core version.
 - **The client** (`src/desktop_updater.rs`): a check 60 s after launch and every 6 h downloads the update
   in the background and verifies the signature (inside the plugin's `download`), then arms the tray item
   "Installer la version X et redémarrer". **Nothing installs behind the user's back**: installing closes
   the app (the Windows installer exits the process), and a closed app drops the chat socket and the
   notifications. The tray label is a Rust literal like the other tray labels (the tray has no Paraglide).
-- **What CI proves**: the pure decision (`disabled_reason`, mutation: dropping the pre-release test fails
-  two cases), the script shapes (`desktop-collect.test.sh`, `desktop-update-manifest.test.sh`,
+- **What CI proves**: the pure decision (`disabled_reason`), the script shapes
+  (`desktop-version-conf.test.sh`, `desktop-collect.test.sh`, `desktop-update-manifest.test.sh`,
   `desktop-arm.test.mjs`), and that the crate compiles with the plugin. **It does not prove** a real
   signed update installing: that is a reading, below.
 
@@ -109,10 +116,10 @@ or the Authentik clients, so **`v1.12.5-alpha.3` opened on "cannot reach Canari 
 `http://localhost` origin is shared with any local software and the refresh cookie would be third-party.
 
 `.github/scripts/tests/desktop-origin.test.mjs` fails if the localhost plugin or an external window URL returns, or if a server
-list loses a desktop origin or the dev MiConnect provider loses the desktop callback. **The sign-in needed its own fix**: the
-callback `<origin>/auth/callback` was registered for no desktop origin, so the dev provider now lists `http://tauri.localhost` and
-`tauri://localhost` (login and logout). **Production's provider does not yet** (the owner-sensitive MiConnect client; the lead adds the
-same four entries with the desktop line). **Read on a real machine, not proven by CI**: the Windows sign-in end to end; on Linux, that
+list loses a desktop origin or a MiConnect provider loses a desktop URL. **The sign-in needed its own fix**: the
+callback `<origin>/auth/callback` was registered for no desktop origin. The dev provider lists `http://tauri.localhost` and
+`tauri://localhost` (login and logout) since 2026-12-30, **production's since 2027-01-02** (owner): the stable `1.12.5`
+desktop app answered "Redirect URI Error" there; the lead added the four entries live and the blueprint keeps them. **Read on a real machine, not proven by CI**: the Windows sign-in end to end; on Linux, that
 the redirect back to `tauri://localhost/auth/callback` is not blocked by WebKitGTK (the reason the plugin existed; if it is, Linux
 needs the system browser and a deep link instead); and the app's CSP, which a tauri-served window now enforces (it did not on a
 remote localhost page).
@@ -186,9 +193,8 @@ first stable after that sends its setup; approve the request on SignPath, then r
    so CI builds the AppImage and `.deb`; a launch under a virtual display is the reading, and the Secret
    Service leg (a running keyring daemon) is read on a real Linux desktop. macOS: later, same checks,
    plus the Gatekeeper path, and the keychain: the unsigned app's code identity changes with each build, so macOS may re-prompt for the keychain item at every new version (an unlock, or the stored MLS key reads as lost): read it across two alphas.
-3. **The first CI run of `desktop.yml` is itself a reading.** Nothing here has ever been compiled for a
-   desktop bundle on a runner: dispatch it by hand (`workflow_dispatch`) before the first
-   alpha that carries it, and fix what the three legs say.
+3. **A change to `desktop.yml` is read on a runner**: dispatch it by hand (`workflow_dispatch`) before
+   the alpha that carries it.
 
 ## Why it matters beyond itself
 

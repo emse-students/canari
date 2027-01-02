@@ -1,7 +1,8 @@
 ## P2 - Reading owed - Android: a request kept in the background ends admitted, and a clean burst of pushes
 
 target: 1.12.6
-deferred: 2026-12-27 waits-on-entry:mls-background-admission-of-a-stranded-new-device.md: the admission end cannot be shown before the stale-base slice lands.
+
+The stale-base slice landed on 2026-12-24, so the reading is taken on the next alpha.
 
 Kept/replayed half PASSED on 2026-12-23 (evidence in [chat-delivery-mls-background-welcome.md](../services/chat-delivery-mls-background-welcome.md#a-request-that-could-not-run-is-kept-never-dropped-2026-12-19)); the admission end waits on the stale-base slice ([entry](mls-background-admission-of-a-stranded-new-device.md)); not a regression.
 

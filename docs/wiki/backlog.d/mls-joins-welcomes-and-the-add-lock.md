@@ -2,6 +2,8 @@
 
 target: 1.12.6
 
+_Lead decisions of 2027-01-02 ([record](../decisions/2027-01-02/the-leads-decisions-of-2027-01-02.md)), reversible, on the items below: bulk Add inline Welcome as one `welcome` with a target list and one payload behind a second client switch; the add-lock release event gets an Opus design and security review before any code; the RM-5 stale leaf is left (the user-facing shape was refuted); an unnamed key-group Welcome is held unacknowledged until its row is readable; two sibling devices joining a community at once get a server join claim like D1 (design first); a 1:1 creation records an owed invitation for the contact._
+
 ### P3 - A bulk Add of several devices still sends its Welcome in a second request
 
 **Wrong:** the inline Welcome of `POST mls/commit` (built, client switch-off: [switch-on entry](mls-inline-welcome-client-switch-on.md)) covers an Add of ONE device. A bulk Add shares ONE Welcome among several, so it still makes the second request, and a lost answer or a kill between the two leaves the Welcome owed.

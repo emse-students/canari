@@ -867,3 +867,19 @@ The legacy media index import is gone and nothing mounts the `media_meta` named 
 ## DECISION OWED - how a reading that waits on absent hardware counts against the reading ceiling (parked 2027-01-01)
 
 `READING_CEILING` in `tools/backlog-plan/plan.mjs` is 6 and is full. Four ready-to-push pull requests each add a reading (iPhone share and theme, iPhone push hand-off, the iPhone decline of a call, and the native TinyASR engine whose Mi 9T reading can only be taken once an alpha carries it). The owner plugs the bench iPhone back in on 2027-01-02, so most of the iPhone readings are taken that day and free their slots; the lead does not change the ceiling. **Recommended if slots still lack afterwards: count a reading that carries a `deferred: ... hardware-absent` line separately from the ceiling, or allow a reading whose build is not yet shipped.** The owner decides; changing the ceiling is never a worker's or the lead's call.
+
+## DECISION OWED - should a release copy the identity provider's `compose.yml` to the stacks? (parked 2027-01-02)
+
+It needs a host permission and the owner-only `deploy-stack.sh` ([entry](backlog.d/authentik-and-identity-provider-operations.md)). **Recommended: yes, once the test stack is on PostgreSQL 18.**
+
+## DECISION OWED - delete the `users_pre_wp3` table? (parked 2027-01-02)
+
+An old backup of user rows on both estates; irreversible to delete. **Recommended: yes** (data minimisation).
+
+## DECISION OWED - null the sealed nicknames' plaintext (N4, parked 2027-01-02)
+
+Irreversible. **Recommended:** first a moderator heal labelled `mirrored`, counted to 0 ([design](protocols/sealed-nicknames.md)).
+
+## DECISION OWED - raise the production floor to 1.12.5? (parked 2027-01-02)
+
+Both stores serve it and dev is raised; production was refused by the auto-mode check. **Recommended: yes.**

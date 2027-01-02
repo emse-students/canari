@@ -12,9 +12,7 @@ retired earlier). Nothing is left to BUILD today.
 The look at the hub and two sections passed in light and dark on the Mi 9T on 2027-01-02. The doubled-font look
 (Android `font_scale` 2.0) failed there: the header icon tile of /admin and /admin/platform was squashed into a
 sliver, and row descriptions and breadcrumbs were cut. Fixed since
-([as built](../frontend/admin-platform-redesign.md#3-as-built)). The lead's reading on the next pre-release: at
-`font_scale` 2.0, /admin, /admin/platform and one section, plus one desktop look at the hub and two sections (not yet
-taken). PASS: square icon tile, nothing cut, and the desktop layout holds.
+([as built](../frontend/admin-platform-redesign.md#3-as-built)). **Read 2027-01-02, `1.12.6-alpha.5`, Mi 9T at `font_scale` 2.0: PASS** on /admin, /admin/platform and the maintenance section (square icon tiles, rows and breadcrumb wrap, middle fold kept, nothing cut). **Left:** one desktop look at the hub and two sections (the lead, on the web).
 
 ### The one rollout switch left
 

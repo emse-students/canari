@@ -204,10 +204,19 @@ jobs:
           IS_PRERELEASE: ${{ format('{0}', inputs.prerelease) }}
         run: bash .github/scripts/desktop-signing.sh windows "$IS_PRERELEASE"
 
+      # THE DESKTOP BUILD CARRIES THE FULL VERSION: the manifest's `version` is the numeric core (Apple
+      # requires it on iOS), and an alpha built with it reported "1.12.5" and was never offered the 1.12.5
+      # stable (2027-01-02). The override orders `-alpha.N` below its stable; the phones never read it.
+      - name: Write the desktop build configuration
+        working-directory: frontend
+        env:
+          VERSION: ${{ inputs.version }}
+        run: bash ../.github/scripts/desktop-version-conf.sh src-tauri/tauri.updater.conf.json "$VERSION" src-tauri/tauri.desktop-build.conf.json
+
       # NAMED BUNDLES, never `all`: a bundler that cannot run on this OS (rpm, msi, a pre-release
-      # version string) would fail a build whose other formats are fine. `tauri.updater.conf.json`
-      # turns the updater artefacts (and their signatures) on for this build only: the phones' builds
-      # never read it.
+      # version string) would fail a build whose other formats are fine. The configuration written above
+      # (`tauri.updater.conf.json` plus the version) turns the updater artefacts (and their signatures)
+      # on for this build only: the phones' builds never read it.
       - name: Build the desktop bundles
         working-directory: frontend
         env:
@@ -218,7 +227,7 @@ jobs:
         run: |
           # EXTRA_ARGS is empty or one trusted matrix flag pair: unquoted on purpose, to split.
           # shellcheck disable=SC2086
-          bun tauri build --bundles "$BUNDLES" --config src-tauri/tauri.updater.conf.json $EXTRA_ARGS
+          bun tauri build --bundles "$BUNDLES" --config src-tauri/tauri.desktop-build.conf.json $EXTRA_ARGS
 
       # WINDOWS: A STABLE'S NSIS SETUP IS SIGNED BY SIGNPATH FOUNDATION WHEN ITS SECRETS EXIST (and the
       # warning names them when they do not). The Authenticode signature changes the file's bytes, so

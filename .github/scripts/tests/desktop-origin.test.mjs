@@ -14,7 +14,8 @@
  *   origin to one only Android uses);
  * - every server's `TAURI_WEBVIEW_ORIGINS` (core, social, media, chat-delivery) holds the two
  *   desktop origins, and so does the chat gateway's and call service's default upgrade list;
- * - the Authentik DEV blueprint registers the desktop callback (alphas read dev).
+ * - the Authentik DEV and PRODUCTION providers register the desktop callback and sign-out URL
+ *   (alphas read dev, the stable reads production).
  *
  * Usage: bun .github/scripts/tests/desktop-origin.test.mjs   (no arguments, no network)
  */
@@ -62,10 +63,20 @@ check(/tauri:\/\/localhost/.test(read('apps/chat-gateway/src/main.rs')) && /http
 
 console.log('MiConnect registers the desktop callback:');
 const all = read('infrastructure/authentik/blueprints/50-providers.yaml');
-// The DEV provider's block (alphas point at dev); production's is a lead decision, taken with the desktop line.
-const bp = all.slice(all.indexOf('name: "miconnect-canari-dev"'), all.indexOf('name: "miconnect-canari-local"'));
-for (const o of DESKTOP_ORIGINS) {
-  check(bp.includes(`url: "${o}/auth/callback"`), `${o}/auth/callback is a registered redirect URI of the dev provider`, `${o}/auth/callback is not registered: the desktop sign-in would be refused`);
+// Each provider's own block: alphas point at dev, the stable at production.
+const providerBlock = (name, next) => all.slice(all.indexOf(`name: "${name}"`), all.indexOf(`name: "${next}"`));
+const providers = {
+  production: providerBlock('miconnect-canari', 'miconnect-canari-dev'),
+  dev: providerBlock('miconnect-canari-dev', 'miconnect-canari-local'),
+};
+for (const [estate, bp] of Object.entries(providers)) {
+  for (const o of DESKTOP_ORIGINS) {
+    for (const [path, type] of [['auth/callback', 'authorization'], ['login', 'logout']]) {
+      const url = `${o}/${path}`;
+      const entry = new RegExp(`url: "${url}"\\r?\\n\\s*redirect_uri_type: "${type}"`);
+      check(entry.test(bp), `${url} is a registered ${type} URI of the ${estate} provider`, `${url} is not registered (${type}) on the ${estate} provider: the desktop sign-in or sign-out would be refused`);
+    }
+  }
 }
 
 console.log(failures ? `\n${failures} failure(s)` : '\nall passed');

@@ -1824,7 +1824,7 @@ Production runs the app and PostgreSQL in UTC and keeps instants as bare timesta
 
 ### Fixed - the iPhone's header pill draws a named group's picture
 
-A named group's picture is another origin on the native apps, so its pixels tainted the canvas the glass pill is drawn from and only the name showed. The picture is now loaded in CORS mode, which makes it readable as it is ([backlog](docs/wiki/backlog.d/reading-owed-ios-named-group-pill-picture.md)). The leftover tile of a signed-out account in the iPhone share sheet was audited: no donation path remains that could create it, and its reading is owed ([backlog](docs/wiki/backlog.d/reading-owed-ios-share-sheet-stale-alpha-tile.md)).
+A named group's picture is another origin on the native apps, so its pixels tainted the canvas the glass pill is drawn from and only the name showed. The picture is now loaded in CORS mode, which makes it readable as it is ([read 2027-01-02](docs/wiki/device-traps-ios.md)). The leftover tile of a signed-out account in the iPhone share sheet was audited: no donation path remains that could create it, and its reading is owed ([read 2027-01-02](docs/wiki/device-traps-ios.md)).
 
 ### Added - the chat of a live is kept with its replay (switched off for now)
 

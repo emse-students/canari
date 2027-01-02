@@ -12,7 +12,6 @@ Goal: tap a message notification, be in the conversation, killed or backgrounded
 
 **Readings owed** (Mi 9T and iPhone, killed app, `am start` of `fr.emse.canari://chat/<groupId>`):
 - `[UNLOCK_FACTS]` against `[TAP #n]` for the reads moved beside the gates ([page](../frontend/notification-to-conversation-latency.md#the-unlock-reads-run-beside-the-gates-2026-12-26-reading-owed)); the iPhone and the PIN-gate case were never run.
-- A tap on a SALON: `[LANDING_PREVIEW] ... salon copy drawn before the session`, built 2027-01-01 and not yet read.
 
 **Blocked on a reading:** the thread mount (~0.3 s of main thread) and F6 to F8 need the CDP instrument on a signed-in phone to rank them ([ranking](../frontend/notification-to-conversation-latency.md#what-is-left-after-f9-to-f13-ranked-by-evidence-2026-10-12)); F8 is high risk (durable before send). **Blocked on the owner:** F4 (the no-PIN path as the expected one). The ~150-250 ms per request behind the edge is an infrastructure question.
 

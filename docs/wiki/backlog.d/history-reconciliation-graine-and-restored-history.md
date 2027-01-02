@@ -31,7 +31,7 @@ a digest over something the diff does not compare, and each costs a describe rou
 **Built 2026-12-29:** both sides log the inputs of their key (counts) on the exchange, and the mutation-state
 hypothesis is written up ([history-reconciliation](../protocols/history-reconciliation.md#a-keys-differ-line-now-carries-the-inputs-of-both-keys-2026-12-29)).
 **Owed:** the dev reading of an idle account naming the differing count; then the owner's choice, recommended
-the diff carrying mutation state (narrowing the key would stop repairing deletions). The 162-frame burst is
+the diff carrying mutation state (narrowing the key would stop repairing deletions). **Decided 2027-01-02 ([record](../decisions/2027-01-02/the-leads-decisions-of-2027-01-02.md)):** the diff carries mutation state (edits, deletions, reactions); build after the idle-account dev log. The 162-frame burst is
 unexplained.
 
 Waiting for that dev log, so not decided: the key-versus-diff choice above. (The join epoch kept in the
@@ -95,7 +95,7 @@ Owed:
   proving every stored external commit's path leaf names its committer (the server now refuses one that does
   not);
 - one rig run of a paged history answer ([channel-encryption §4.4](../protocols/channel-encryption.md#44-joining-and-what-a-share-link-is-worth));
-- the shared-payload writer is on for dev only (2027-01-02). Play the GAP-4 rig row there with the writer
+- the shared-payload writer is on for dev only (2027-01-02). Production only after it passes (lead, 2027-01-02). Play the GAP-4 rig row there with the writer
   on; once it passes, a pull request turns `compute_queued_payload_shared_writes` on for production, and
   the queue's bytes are measured again after that has run for a while
   ([key-group frames](../services/chat-delivery-mls-key-group-frames.md)).

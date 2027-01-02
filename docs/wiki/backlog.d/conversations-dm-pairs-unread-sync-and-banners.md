@@ -28,3 +28,7 @@ The duplicate-start fix is in ([chat-delivery](../services/chat-delivery-convers
 
 - **One locked-out pair** (measured 2026-12-09; the lone 1:1 with another member count in the 2026-12-20 measure above is this case): a row whose creator is seated and peer is NOT; that creator starting again answers `409` toward a room the peer is not in. Recommended: ignore, in the server count and the client lookup, a group whose peer holds no seat, so a new start creates a seated room.
 - **228 unseated-creator rows** will produce a second thread when that creator starts again; measure first, then consider opening the peer-seated existing group instead.
+
+### P3 - a chat deep link naming nothing lands on the Discussions list without a word (read 2027-01-02)
+
+A salon tap is `fr.emse.canari://chat/channel_<channels.id>` (`CanariFirebaseMessagingService.kt`). A bare `chat/<channelId>` lands on Discussions silently. **Check:** whether the router should log an accusing line for an unknown target (noise rule: expected and necessary, or the visible end of something upstream).
