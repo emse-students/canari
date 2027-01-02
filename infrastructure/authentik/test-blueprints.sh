@@ -367,7 +367,9 @@ fi
 echo "the grid survives a re-apply of the blueprints"
 # THE ENROLMENT'S STORED EXPRESSIONS ARE EVALUATED BY THIS AUTHENTIK: green above means the three answered the
 # grid; a policy that accepts every couple (a hand edit) must turn it red, and the blueprints restore it.
-if ! bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" 2>&1 | grep -q '^Enrolment expressions answer the grid: 2 campus choice(s), 2 couple(s) accepted, 2 refused'; then
+drift_output="$(bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" 2>&1)" || true
+if ! grep -q '^Enrolment expressions answer the grid: 2 campus choice(s), 2 couple(s) accepted, 2 refused' <<<"$drift_output"; then
+  printf '%s\n' "$drift_output"
   echo "::error::campus-grid-drift.sh did not evaluate the enrolment's expressions against the grid"
   exit 1
 fi
