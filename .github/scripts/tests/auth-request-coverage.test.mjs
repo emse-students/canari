@@ -92,6 +92,14 @@ const PUBLIC_BY_INTENT = [
     why: "Lydia's business/create webhook: Lydia, not a signed-in user, is the caller, and it signs nothing (docs/wiki/lydia-api.md 5b); so the route WRITES NOTHING - it reads which association holds the vendor_token and logs the event for a global admin, pinned by webhook.controller.spec.ts; rate-limited by the lydia_callback zone",
   },
   {
+    route: "PUT /media/upload/ticket/session/:id/parts/:index",
+    why: "served by its own nginx location with no auth_request (`/api/media/upload/ticket/`), for a phone whose app was left: the handler refuses a caller without the upload ticket of that one session (upload-ticket.ts, 401), pinned by upload-session.service.spec.ts",
+  },
+  {
+    route: "GET /media/upload/ticket/session/:id",
+    why: "served by its own nginx location with no auth_request (`/api/media/upload/ticket/`), for a phone whose app was left: the handler refuses a caller without the upload ticket of that one session (upload-ticket.ts, 401), pinned by upload-session.service.spec.ts",
+  },
+  {
     route: "GET /media/limits",
     why: "the upload ceiling - global platform config, never user-specific, and a number anybody discovers by attempting one upload; it exists so a client stops carrying a BUILD-TIME copy of it, and a guard here would put it behind a token the size check runs before",
   },

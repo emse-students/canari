@@ -113,6 +113,25 @@ is not held, the session is kept, the next attempt re-reads the server's list an
 again. Tests: `resumableUpload.test.ts` (captive portal block) and `media.chunkLifecycle.test.ts`;
 each fails without the change. No clock is involved: the discriminator is the content type.
 
+## The upload ticket: parts sent while the app is away (owner, 2027-01-01)
+
+The access token lives in memory only and expires within minutes, so a native uploader cannot show
+it once the app is left. A session opened with `ticket: true` answers a `ticket`: 32 random bytes,
+of which only the SHA-256 is kept, on the session row (migration 005; no new secret).
+
+| | |
+| --- | --- |
+| Header | `X-Upload-Ticket` (never the URL: an access log records URLs) |
+| Opens | `PUT upload/ticket/session/:id/parts/:index` and `GET upload/ticket/session/:id`, of that session only |
+| Never opens | `init`, `complete`, `DELETE`: publishing stays with the account's token |
+| Lifetime | the session's window, capped at 24 h from its opening; the ticket goes with the row |
+| Refusals | 401 missing, wrong or lapsed ticket; 404 session gone |
+| Edge | nginx `^~ /api/media/upload/ticket/`: no `auth_request`, identity headers cleared, 10m body |
+
+A ticketed session is held for its whole window before its first part (an untouched one lapses after
+15 min): the phone may have no network when the app is left, and it cannot open a session itself.
+A suspended account's ticket can still add parts to its own open session; it cannot publish them.
+
 ## How to verify
 
 - `upload-session.service.spec.ts` (two replicas over one store, caps, claims, expiry, chunk routes, erasure),

@@ -43,6 +43,7 @@ const OUTSIDE_VERIFY = [
   { location: '/api/public/', kind: 'public', why: 'the signed-out showcase (docs/wiki/anonymous-surface.md): nothing of an account' },
   { location: '^~ /api/public/vss/', kind: 'public', why: 'the signed-out showcase of a public dossier: nothing of an account' },
   { location: '/api/media/public/', kind: 'public', why: 'public assets (logos, event images) a signed-out page shows' },
+  { location: '^~ /api/media/upload/ticket/', kind: 'public', why: 'a signed capability: the ticket of ONE upload session, which only adds parts to it and reads them; `complete`, which publishes, stays behind `/api/media`, where verify refuses a suspended account' },
   { location: '/api/associations/calendar/feed.ics', kind: 'public', why: 'a calendar app subscribes with a signed selection and carries no session' },
   { location: '/api/external', kind: 'public', why: 'machine callers with their own API keys (Sky, MiGallery, the Cercle); no member session exists on this path' },
   { location: '/api/external/gallery/notices', kind: 'public', why: 'a machine caller with its own API key' },
