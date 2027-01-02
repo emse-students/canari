@@ -209,6 +209,8 @@ export const ACCOUNT_KEY = {
   stateWriteIntents: (userId: string) => `canari_graine_state_write_intents:v1:${userId}`,
   /** `graine/stateIntentJournal.ts`: sessions of ended state writes still owed a drop (ids only). */
   stateSessionDrops: (userId: string) => `canari_graine_state_session_drops:v1:${userId}`,
+  /** `wantedNicknames.ts`: the nicknames still owed a sealed record, each sealed under the device key. */
+  stateWantedNicknames: (userId: string) => `canari_graine_state_wanted_nicknames:v1:${userId}`,
   /**
    * `chat/joinPush.ts`: the Welcomes this device has already sent its join push for - group, device
    * and a fingerprint of the Welcome's bytes, a bounded FIFO.
@@ -556,6 +558,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.stateSeedNotes(userId),
     ACCOUNT_KEY.stateWriteIntents(userId),
     ACCOUNT_KEY.stateSessionDrops(userId),
+    ACCOUNT_KEY.stateWantedNicknames(userId),
     ACCOUNT_KEY.joinPushesSent(userId),
     ACCOUNT_KEY.registerOwed(userId),
     ACCOUNT_KEY.historyJoinAsks(userId),

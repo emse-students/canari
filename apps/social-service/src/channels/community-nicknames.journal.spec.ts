@@ -4,7 +4,7 @@ import { CommunityNicknamesService } from './community-nicknames.service';
  * WHEN A MODERATOR'S CLEAR IS JOURNALED, over a fake transaction: only when the write updated a row AND
  * a nickname was there to clear (the real PostgreSQL run is `community-journal.integration.spec.ts`).
  */
-function build(prior: { nickname: string | null }[], updated: unknown[]) {
+function build(prior: { stands: boolean }[], updated: unknown[]) {
   const statements: string[] = [];
   const tx = {
     query: jest.fn(async (sql: string) => {
@@ -48,7 +48,7 @@ const ROW = {
 
 describe('a community nickname clear is journaled only when it cleared something', () => {
   it('journals a clear that updated a row holding a nickname', async () => {
-    const t = build([{ nickname: 'Capitaine' }], [ROW]);
+    const t = build([{ stands: true }], [ROW]);
     await t.clear();
     expect(t.journaled()).toBe(true);
   });
@@ -59,8 +59,8 @@ describe('a community nickname clear is journaled only when it cleared something
     expect(t.journaled()).toBe(false);
   });
 
-  it('writes no row when the nickname was already null', async () => {
-    const t = build([{ nickname: null }], [ROW]);
+  it('writes no row when no nickname stood, in plaintext or sealed', async () => {
+    const t = build([{ stands: false }], [ROW]);
     await t.clear();
     expect(t.journaled()).toBe(false);
   });
