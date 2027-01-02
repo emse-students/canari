@@ -166,6 +166,26 @@ cron_var() {
     END { if (has) print val; else print "<unset>" }'
 }
 
+# `load_backup_env TAB` gives this shell the variables the backup line runs with: the crontab-wide
+# ones applied as cron applies them, then the shared defaults, then the .env of the checkout that
+# line `cd`s into - the order backup.sh itself reads them in. Shared with run-restore-test.sh.
+load_backup_env() {
+  local tab="$1" line dir=""
+  while IFS= read -r line; do
+    [ -n "$line" ] && export "${line?}"
+  done <<<"$(cron_env "$tab")"
+  # shellcheck source=backup-config.sh
+  . "$SCRIPT_DIR/backup-config.sh"
+
+  read -r _ _ _ dir <<<"$(cron_of "$tab" infrastructure/backup/backup.sh)"
+  if [ -n "$dir" ] && [ -r "$dir/infrastructure/.env" ]; then
+    set -a
+    # shellcheck disable=SC1090,SC1091  # the production checkout's .env: secrets, never in the tree
+    . "$dir/infrastructure/.env"
+    set +a
+  fi
+}
+
 # `verdict_facts PREFIX FILE` prints the facts of a restore-test verdict file (key=value: epoch,
 # archive, status, detail): state is absent (no file), ok, failed or unreadable (any other status, or
 # a file that is there and cannot be read: that is not a test that never ran).
@@ -303,24 +323,11 @@ gather() {
   now="$(date +%s)"
   tab="$(crontab -l 2>/dev/null)"
 
-  # THE VARIABLES THE CRONTAB SETS, applied as cron applies them, then the shared defaults, then the
-  # checkout's .env - the order backup.sh itself reads them in, so this checks where it WRITES.
-  local line
-  while IFS= read -r line; do
-    [ -n "$line" ] && export "${line?}"
-  done <<<"$(cron_env "$tab")"
-  # shellcheck source=backup-config.sh
-  . "$SCRIPT_DIR/backup-config.sh"
+  load_backup_env "$tab"
 
-  local b_min="" b_hour="" b_daily="" b_dir="" o_min="" o_hour="" o_daily=""
-  read -r b_min b_hour b_daily b_dir <<<"$(cron_of "$tab" infrastructure/backup/backup.sh)"
+  local b_min="" b_hour="" b_daily="" o_min="" o_hour="" o_daily=""
+  read -r b_min b_hour b_daily _ <<<"$(cron_of "$tab" infrastructure/backup/backup.sh)"
   read -r o_min o_hour o_daily _ <<<"$(cron_of "$tab" infrastructure/backup/backup-objects.sh)"
-  if [ -n "$b_dir" ] && [ -r "$b_dir/infrastructure/.env" ]; then
-    set -a
-    # shellcheck disable=SC1090,SC1091  # the production checkout's .env: secrets, never in the tree
-    . "$b_dir/infrastructure/.env"
-    set +a
-  fi
 
   local backup_expected=0 objects_expected=0
   [ "$b_daily" = "yes" ] && backup_expected="$(last_fire "$b_min" "$b_hour" "$now")"
@@ -446,6 +453,10 @@ gather() {
   } >>"$out"
 }
 
+# scrub_paths TEXT replaces every absolute path in text this script did not write (a find error, a
+# restore test's detail) with "?": the annotations it reaches are public.
+scrub_paths() { printf '%s' "$1" | sed -E "s#(^|[[:space:]'\"(=:])/[^[:space:]'\":]*#\1?#g"; }
+
 # -------------------------------------------------------------------------------------------------
 # JUDGE - reads facts, prints the report, decides. Touches no host, so it is testable.
 # -------------------------------------------------------------------------------------------------
@@ -499,9 +510,9 @@ judge() {
   elif [ "$backup_daily" != "yes" ]; then
     finding "backup.sh is scheduled '${backup_cron}' but not daily on ${host} - this report only knows how to judge a daily run"
   elif [ -z "$archive" ]; then
-    finding "no canari-backup-*.tar.gz at all in ${backup_dir} on ${host}"
+    finding "no canari-backup-*.tar.gz at all in Canari's backup directory on ${host}"
   elif [ "$archive_epoch" -lt "$backup_expected" ]; then
-    finding "no archive since the run due $(at "$backup_expected") on ${host} - the newest is ${archive}; read ${backup_dir}/backup.log"
+    finding "no archive since the run due $(at "$backup_expected") on ${host} - the newest is ${archive}; read backup.log in Canari's backup directory"
   fi
 
   if [ -n "$archive" ]; then
@@ -560,9 +571,9 @@ judge() {
   elif [ "$cercle_daily" != "yes" ]; then
     finding "Le Cercle's backup.sh is scheduled '${cercle_cron}' but not daily on ${host} - this report only knows how to judge a daily run"
   elif [ -z "$cercle_archive" ]; then
-    finding "no cercle-backup-*.tar.gz at all in ${cercle_dir} on ${host}"
+    finding "no cercle-backup-*.tar.gz at all in Le Cercle's backup directory on ${host}"
   elif [ "$cercle_archive_epoch" -lt "$cercle_expected" ]; then
-    finding "no Le Cercle archive since the run due $(at "$cercle_expected") on ${host} - the newest is ${cercle_archive}; read ${cercle_dir}/backup.log"
+    finding "no Le Cercle archive since the run due $(at "$cercle_expected") on ${host} - the newest is ${cercle_archive}; read backup.log in Le Cercle's backup directory"
   fi
   if [ -n "$cercle_archive" ]; then
     case " $cercle_members " in
@@ -626,7 +637,7 @@ judge() {
     local who="$1" st="$2" ep="$3" ar="$4" de="$5" file="$6" rt_window=$((36 * 3600))
     case "$st" in
       absent) printf 'NOTICE: %s nightly restore test has never run on %s - no archive is yet PROVEN to restore.\n' "$who" "${host}" ;;
-      failed) finding "the restore test of ${ar:-an archive} FAILED at $(at "$ep") on ${host}: ${de:-no detail} - that archive does not restore" ;;
+      failed) finding "the restore test of ${ar:-an archive} FAILED at $(at "$ep") on ${host}: $(scrub_paths "${de:-no detail}") - that archive does not restore" ;;
       ok)
         printf '    restore test: %s restored at %s\n' "${ar:-?}" "$(at "$ep")"
         if [ "$ep" -gt "$now_epoch" ]; then
@@ -636,7 +647,7 @@ judge() {
         [ $((now_epoch - ep)) -le "$rt_window" ] ||
           finding "the last successful restore test of ${ar:-an archive} on ${host} was $(at "$ep") - over 36 h ago, so the newest archive is not proven to restore"
         ;;
-      *) finding "the restore test result on ${host} is unreadable - read ${file}" ;;
+      *) finding "the restore test result on ${host} is unreadable - read ${file##*/} in its backup directory" ;;
     esac
   }
   restore_verdict "the" "$rt_state" "$rt_epoch" "$rt_archive" "$rt_detail" "${backup_dir}/restore-test.result"
@@ -657,7 +668,7 @@ judge() {
     skipped) printf 'NOTICE: HYPERVISOR_MIRROR_DIR is empty - the hypervisor dump mirror is NOT checked.\n' ;;
     no-host) finding "HYPERVISOR_MIRROR_DIR is set but BACKUP_SSH_HOST is empty on ${host} - there is no offsite host to read the hypervisor dump mirror from" ;;
     bad-dir) finding "HYPERVISOR_MIRROR_DIR is not an absolute path - the hypervisor dump mirror cannot be read" ;;
-    unreadable) finding "the hypervisor dump mirror directory is unreadable on the offsite host: ${hv_error}" ;;
+    unreadable) finding "the hypervisor dump mirror directory is unreadable on the offsite host: $(scrub_paths "$hv_error")" ;;
     unreachable) finding "the offsite host cannot be reached from ${host} - the hypervisor dump mirror cannot be read" ;;
     *)
       printf '    hypervisor  : %s file(s), oldest %s, newest %s\n' "$hv_count" "$(at "$hv_oldest")" "$(at "$hv_newest")"

@@ -443,6 +443,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/host-update-report.test.sh
 	@bash .github/scripts/tests/backup-report.test.sh
 	@bash .github/scripts/tests/backup-restore-test.test.sh
+	@bash .github/scripts/tests/backup-restore-schedule.test.sh
 	@bash .github/scripts/tests/backup-encryption.test.sh
 	@bash .github/scripts/tests/backup-recipient-install.test.sh
 	@bash .github/scripts/tests/backup-retention.test.sh

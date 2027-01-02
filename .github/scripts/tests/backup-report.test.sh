@@ -135,6 +135,22 @@ else
   fail "a disabled offsite was reported as a failure"
 fi
 
+# THE ANNOTATIONS ARE PUBLIC: no `::error::` line may carry an absolute path, whatever the finding.
+printf '\nno annotation carries a host path\n'
+annotations() { text_of "$(facts_for "$@")" | grep '^::error::'; }
+ANNOTATIONS="$(
+  annotations 'archive=' 'cercle_archive='
+  annotations "archive_epoch=$DAYS_AGO" "cercle_archive_epoch=$DAYS_AGO"
+  annotations 'rt_state=failed' 'rt_detail=cannot write /srv/canari-backups/x: denied' 'hv_state=unreadable' \
+    "hv_error=find: '/srv/mirror/dumps': Permission denied"
+)"
+if [ "$(printf '%s\n' "$ANNOTATIONS" | grep -c '^::error::')" -ge 6 ] &&
+  ! grep -qE "(^|[ '\"(=:])/[A-Za-z0-9_.]" <<<"$ANNOTATIONS"; then
+  pass "missing, stale, failed and unreadable findings name the backup, never a path"
+else
+  fail "an annotation carries a path (or none was raised): $ANNOTATIONS"
+fi
+
 printf '\nthe nightly restore test (restore-test.sh), as the report reads it\n'
 # -----------------------------------------------------------------------------
 expect "the newest archive FAILED its restore test" \
@@ -145,7 +161,7 @@ expect "an unreadable restore-test result is a finding, not a silent pass" \
   "unreadable" "rt_state=unreadable"
 if [ "$(verdict "$(facts_for 'rt_state=absent' 'rt_epoch=0' 'rt_archive=')")" = "0" ] &&
   [[ "$(text_of "$(facts_for 'rt_state=absent' 'rt_epoch=0' 'rt_archive=')")" == *"restore test has never run"* ]]; then
-  pass "a restore test that never ran is a NOTICE (not red until the host schedules it), and says so"
+  pass "a restore test that never ran is a NOTICE (not red on a host whose job has not run it yet), and says so"
 else
   fail "an absent restore test was a finding, or passed silently"
 fi
@@ -241,19 +257,6 @@ else
   fail "a weekly line was read as daily"
 fi
 
-# The shipped crontab template of the restore test: a daily line, after every archive of the night.
-TEMPLATE="$HERE/../../../infrastructure/backup/restore-test.crontab.example"
-if [ -r "$TEMPLATE" ]; then
-  RT_LINE="$(cron_of "$(cat "$TEMPLATE")" infrastructure/backup/restore-test.sh)"
-  RT_HOUR="$(printf '%s' "$RT_LINE" | awk '{print $2}')"
-  if [ -n "$RT_LINE" ] && [ "$(printf '%s' "$RT_LINE" | awk '{print $3}')" = yes ] && [ "${RT_HOUR:-0}" -ge 5 ] && [ "${RT_HOUR:-0}" -le 6 ]; then
-    pass "the restore-test crontab template is a daily line between 05:00 and 06:59, after the 04:15 archive ($RT_LINE)"
-  else
-    fail "the restore-test crontab template is not a daily line between 05:00 and 06:59: '$RT_LINE'"
-  fi
-else
-  fail "the restore-test crontab template is missing"
-fi
 CERCLE=le-cercle-backups/backup.sh
 if [ "$(cron_of "$TAB" "$CERCLE")" = "15 4 yes " ]; then
   pass "Le Cercle's line is read as its own"
