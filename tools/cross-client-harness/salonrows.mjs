@@ -222,14 +222,93 @@ export function revokeRaceOwn({ held, status, expected, targetOf, allowed, seate
   return out;
 }
 
+/** A leaf or a seat as `user:device`, the user lower-cased (the server and the tree need not agree on case). */
+const seatIdentity = (userId, deviceId) => `${String(userId).toLowerCase()}:${deviceId}`;
+
+/**
+ * The tree's leaves against the server's seats, ONE BY ONE. A seat is a delivery row `active` or
+ * `pending` (a pending row is a leaf awaiting its Welcome); a row in any other status holds no leaf.
+ * `stray` are leaves no seat records (a second leaf of one device included), `missing` are seats with
+ * no leaf. An unread tree (null or empty, what `window.__canariMlsLeaves` answers for a group it
+ * cannot read) is `unread` and never `ok`: no leaves is not "nobody holds one".
+ *
+ * @param {string[]|null|undefined} leaves `userId:deviceId` identities
+ * @param {{userId: string, deviceId: string, status: string}[]|undefined} rows
+ * @returns {{ok: boolean, unread: boolean, leaves: number, seats: number, stray: string[], missing: string[]}}
+ */
+export function leafSeatDiff(leaves, rows) {
+  const seats = (rows ?? []).filter((r) => r.status === 'active' || r.status === 'pending');
+  if (!leaves?.length) return { ok: false, unread: true, leaves: 0, seats: seats.length, stray: [], missing: [] };
+  const left = new Map();
+  for (const r of seats) {
+    const k = seatIdentity(r.userId, r.deviceId);
+    left.set(k, (left.get(k) ?? 0) + 1);
+  }
+  const stray = [];
+  for (const leaf of leaves) {
+    const colon = leaf.indexOf(':');
+    // A bare `user` leaf (a build before device identities) names no device, so it matches no seat.
+    const k = colon < 0 ? leaf.toLowerCase() : seatIdentity(leaf.slice(0, colon), leaf.slice(colon + 1));
+    const n = left.get(k) ?? 0;
+    if (n > 0) left.set(k, n - 1);
+    else stray.push(k);
+  }
+  const missing = [...left].filter(([, n]) => n > 0).map(([k]) => k);
+  return { ok: !stray.length && !missing.length, unread: false, leaves: leaves.length, seats: seats.length, stray, missing };
+}
+
+/**
+ * The key group's tree beside the server's seats, re-read until they agree or the poll gives up (the
+ * tree follows the rows by a commit). The LAST read is returned either way, for the judge. A null tree
+ * means the build has no hook and throws: nothing else stands in for the identities.
+ *
+ * @param {object} io
+ * @param {() => {groupId: string, devices: object[]}} io.readDist the server's rows, re-read each time
+ * @param {(groupId: string) => Promise<string[]|null>} io.readLeaves the client's dump, null without the hook
+ * @param {(fact: () => Promise<boolean>) => Promise<unknown>} io.poll repeats `fact` until true or its deadline
+ * @returns {Promise<{leaves: string[]|null, seatRows: object[]}>}
+ */
+export async function treeAgainstSeats({ readDist, readLeaves, poll }) {
+  let seen = { leaves: null, seatRows: [] };
+  await poll(async () => {
+    const dist = readDist();
+    const leaves = await readLeaves(dist.groupId);
+    if (leaves === null) throw new Error('this build has no window.__canariMlsLeaves (needs 1.12.3 or later)');
+    seen = { leaves, seatRows: dist.devices };
+    return leafSeatDiff(leaves, dist.devices).ok;
+  });
+  return seen;
+}
+
+/**
+ * OUR OWN PROBE'S NARRATION: reading the tree through `window.__canariMlsLeaves` makes the page say
+ * `[MLS] leaf dump requested for group <8>` at `debug` inside the row's window. Forgiven at that
+ * level only, for the row's own key group only; the dump's failure is a `warn` with other words and
+ * stays dirt. For the seat the probe runs on, nowhere else.
+ *
+ * @param {string} groupId the salon's key group
+ */
+export function leafDumpNarration(groupId) {
+  const s = String.raw`^\[MLS\] leaf dump requested for group ${anyOf([groupId])}$`;
+  return { levels: ['debug'], re: new RegExp(s), toString: () => `debug: ${s}` };
+}
+
+/** The assertion's wording: counts, then each offender as an 8-character user and device prefix. */
+function describeLeafSeatDiff(d) {
+  if (d.unread) return `the tree could not be read (${d.seats} seated device(s))`;
+  const short = (k) => k.split(':').map((p) => p.slice(0, 8)).join(':');
+  const named = (what, list) => (list.length ? `, ${what} ${list.map(short).join(' ')}` : '');
+  return `${d.leaves} leaf/leaves for ${d.seats} seated device(s)${named('leaf without a seat', d.stray)}${named('seat without a leaf', d.missing)}`;
+}
+
 /**
  * RM-5's CLOSING UNCONTESTED GRANT - the stale-leaf question (#2552). After the race cycles, with at
  * least one where the grant landed first (a refused Welcome can leave the subject's leaf behind),
  * the subject is let back in and granted with no kick beside it. Three things must then hold: the
  * devices of the subject that LOADED IN THE RUN are `active` in the salon's group, one row each; a
- * salon message reaches the subject's seat; and the tree the subject joined holds exactly one leaf
- * per seat the server records (`active` or `pending`) - a stale leaf left by a refused Welcome is
- * gone or reused, never a second leaf beside the new one.
+ * salon message reaches the subject's seat; and the tree the subject joined holds exactly the leaf of
+ * each seat the server records (`active` or `pending`), identity by identity ({@link leafSeatDiff}) -
+ * a stale leaf left by a refused Welcome is gone or reused, never a second leaf beside the new one.
  *
  * WHY THE TWO COUNTS ARE SCOPED (read on `1.12.2-alpha.6`, 2026-12-23): a test account keeps every
  * device a past run minted and abandoned, and a grant Adds ALL of a person's devices, so the subject
@@ -239,17 +318,14 @@ export function revokeRaceOwn({ held, status, expected, targetOf, allowed, seate
  * a leaf awaiting its Welcome and is counted as one; only the devices the run itself drove must be
  * `active`. A row in any other status holds no leaf and is not counted.
  *
- * THE LEAF CHECK IS A COUNT ONLY: a stale leaf of a pending seat, or a stray leaf that happens to cancel
- * a pending seat holding no leaf, passes. Until leaf identities (`window.__canariMlsLeaves`) are compared
- * with the server's seats one by one, "no stale leaf" means "no extra leaf", not "the right leaves".
- *
  * @param {object} c
  * @param {number} c.grantFirstCycles cycles whose grant was accepted (2xx)
  * @param {{deviceId: string, status: string}[]} c.subjectRows the subject's delivery rows after the grant
  * @param {string[]} c.loadedDeviceIds the subject's devices the run itself loaded (its seats' own ids)
  * @param {boolean} c.readable the closing marker reached the subject's seat
- * @param {number|null} c.leaves the leaf count the subject's own roster check reported, null if none
- * @param {number} c.seatedDevices delivery rows of the salon's group that hold a leaf (active or pending)
+ * @param {string[]|null} c.leaves the tree's leaf identities as the subject's client holds it
+ *   (`window.__canariMlsLeaves`), null or empty when it could not be read
+ * @param {{userId: string, deviceId: string, status: string}[]} c.seatRows every delivery row of the salon's group
  * @param {boolean} [c.grantFirstRequired] false for `--order kick-first`, where no grant can land by design (default true)
  * @param {string} [c.error] a gesture that threw
  */
@@ -260,9 +336,10 @@ export function kickRaceClosingOwn({
   loadedDeviceIds,
   readable,
   leaves,
-  seatedDevices,
+  seatRows,
   error,
 }) {
+  const diff = leafSeatDiff(leaves, seatRows);
   const rows = subjectRows ?? [];
   const ids = rows.map((r) => r.deviceId);
   const loaded = loadedDeviceIds ?? [];
@@ -287,8 +364,8 @@ export function kickRaceClosingOwn({
       ok: readable === true,
     },
     {
-      what: `closing: no stale leaf - ${leaves ?? 'no'} leaf/leaves for ${seatedDevices} seated device(s)`,
-      ok: typeof leaves === 'number' && leaves === seatedDevices,
+      what: `closing: no stale leaf - ${describeLeafSeatDiff(diff)}`,
+      ok: diff.ok,
     },
   ];
   if (error) out.push({ what: `closing: a gesture threw - ${error}`, ok: false });

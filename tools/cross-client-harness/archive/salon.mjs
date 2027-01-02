@@ -43,8 +43,8 @@ import { awaitUserRouting, channelIdOf, communityChannels, communityMemberIds, c
 import { COMMIT_POST, closeSeats, deviceIdOf, displayNameOf, observersOf, openSeats, userOf } from '../mlsrow.mjs';
 import { errorDetail, finishObserved, record } from '../results.mjs';
 import { composeVerdict, invariantDetail, rowGroupName } from '../rowkit.mjs';
-import { HELD_DEPARTURE_HOLD_MS, NAMED, SALON_ROWS, heldDepartureFlow, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceOrderOwn, kickRaceNarration, kickRaceRefusals, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn } from '../salonrows.mjs';
-import { PRIVACY_REFUSED_EXCEEDS_ACTOR_NARRATION, SEAT_BOOT_NARRATION, atLevels, consoleEntries, consoleLines } from '../watch.mjs';
+import { HELD_DEPARTURE_HOLD_MS, NAMED, SALON_ROWS, heldDepartureFlow, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceOrderOwn, kickRaceNarration, kickRaceRefusals, leafDumpNarration, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn, treeAgainstSeats } from '../salonrows.mjs';
+import { PRIVACY_REFUSED_EXCEEDS_ACTOR_NARRATION, SEAT_BOOT_NARRATION, atLevels, consoleEntries } from '../watch.mjs';
 
 const argv = process.argv.slice(2);
 const id = argv.includes('--row') ? argv[argv.indexOf('--row') + 1] : null;
@@ -361,8 +361,8 @@ const ACTIONS = {
     }
 
     // THE CLOSING UNCONTESTED GRANT (#2552): the subject back in, granted with no kick beside it, and
-    // the tree it joins read by its OWN roster check - the leaf count is the stale-leaf answer.
-    const closing = { grantFirstRequired: order !== 'kick-first', grantFirstCycles: cycles.filter((k) => typeof k.grant === 'number' && k.grant >= 200 && k.grant < 300).length, subjectRows: [], loadedDeviceIds: [], readable: false, leaves: null, seatedDevices: 0 };
+    // the tree it joins read leaf by leaf from its own client - the identities are the stale-leaf answer.
+    const closing = { grantFirstRequired: order !== 'kick-first', grantFirstCycles: cycles.filter((k) => typeof k.grant === 'number' && k.grant >= 200 && k.grant < 300).length, subjectRows: [], loadedDeviceIds: [], readable: false, leaves: null, seatRows: [] };
     try {
       if (!isCommunityMember(c.workspaceId, u)) await joinByLink(c, S);
       const G = seats.seat[spec.granter].cx;
@@ -371,21 +371,25 @@ const ACTIONS = {
       if (!salonDistribution(c.channelId).allowedUsers.some((x) => x.toLowerCase() === u.toLowerCase())) await grantChannelAccess(G, c.name(S));
       await clearOverlays(G);
       const subjectW = seats.seat[S].w;
-      const before = consoleLines(subjectW.cx).length;
       const routed = await seatIn(c, S);
       closing.subjectRows = routed.dist.devices.filter((d) => d.userId.toLowerCase() === u.toLowerCase()).map(({ deviceId, status }) => ({ deviceId, status }));
       // Only the devices THIS run drove must be active; the account's abandoned ones stay pending (see kickRaceClosingOwn).
       const loadedId = await deviceIdOf(subjectW.cx, u);
       closing.loadedDeviceIds = loadedId ? [loadedId] : [];
-      closing.seatedDevices = routed.dist.devices.filter((d) => d.status === 'active' || d.status === 'pending').length;
       console.log(`[RM-5] closing: loaded device ${loadedId ?? 'none'}; group rows ${routed.dist.devices.length} (${Object.entries(routed.dist.devices.reduce((m, d) => ({ ...m, [d.status]: (m[d.status] ?? 0) + 1 }), {})).map(([k, v]) => `${k}=${v}`).join(', ')})`);
       const marker = `RM5-close-${Date.now().toString(36)}`;
       await openChannel(seats.seat.W1.cx, c.community, c.salon);
       await send(seats.seat.W1.cx, marker);
       closing.readable = !!(await awaitMessage(seats.seat[S].cx, marker, 30_000));
-      const leafLine = new RegExp(`\\[GRAINE\\] salon ${c.channelId.slice(0, 8)} of \\S+ distribution group agrees with its roster - (\\d+) leaf`);
-      const counts = consoleLines(subjectW.cx).slice(before).map((l) => leafLine.exec(l)?.[1]).filter(Boolean);
-      closing.leaves = counts.length ? Number(counts.at(-1)) : null;
+      console.log(`[RM-5] closing: reading the key group's leaves against the server's seats`);
+      Object.assign(
+        closing,
+        await treeAgainstSeats({
+          readDist: () => salonDistribution(c.channelId),
+          readLeaves: (groupId) => evaluate(subjectW.cx, `typeof window.__canariMlsLeaves === 'function' ? window.__canariMlsLeaves(${JSON.stringify(groupId)}) : null`),
+          poll: (fact) => pollFact(fact, { timeoutMs: 30_000, everyMs: 1000 }),
+        })
+      );
     } catch (e) {
       closing.error = String(e?.message ?? e).slice(0, 200);
     }
@@ -522,6 +526,8 @@ try {
     const r = kickRaceRefusals(kick);
     refusals[spec.granter] = r.granter;
     refusals[spec.subject] = r.subject;
+    // THE CLOSING LEAF DUMP IS OUR OWN PROBE, run on the subject's seat alone.
+    if (groupId) logs[spec.subject] = [...narration, leafDumpNarration(groupId)];
   }
   const observers = await observersOf(seats, { provoked: out.records ?? {}, logs, refusals });
   await finishObserved(
