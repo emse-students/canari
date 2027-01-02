@@ -1,6 +1,8 @@
 package fr.emse.canari.upload
 
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.Future
 
 /**
  * THE PARTS AN UPLOAD LEFT WITH THE PHONE (docs/wiki/services/media-streaming-upload.md): where they
@@ -73,7 +75,7 @@ fun sendAwayParts(dir: File, stopped: () -> Boolean, put: (Int, ByteArray) -> Pa
         if (!file.exists()) continue
         val (status, body) = try {
             put(index, file.readBytes())
-        } catch (e: java.io.IOException) {
+        } catch (e: IOException) {
             return AwayRun.LATER
         }
         when (partVerdict(status, body)) {
@@ -86,4 +88,53 @@ fun sendAwayParts(dir: File, stopped: () -> Boolean, put: (Int, ByteArray) -> Pa
         }
     }
     return AwayRun.DONE
+}
+
+/**
+ * Where one run of a session's unique work stands: WorkManager's `WorkInfo.State`, name for name, so
+ * the worker maps by name and what each one means is decided here, where it is tested.
+ */
+enum class AwayRunState(
+    /** Not started: it has yet to list the directory. A running one may be past its listing. */
+    val waiting: Boolean,
+) {
+    ENQUEUED(true),
+
+    /** Behind another run of the session. */
+    BLOCKED(true),
+    RUNNING(false),
+    SUCCEEDED(false),
+    FAILED(false),
+    CANCELLED(false),
+}
+
+/**
+ * Whether a part JUST WRITTEN needs a new run queued, given the session's [runs]. A waiting run lists
+ * the directory when it starts, so it will find the part: at most one run waits behind the running
+ * one, whatever the number of parts. Only sound when [runs] is read AFTER the part file is in place.
+ */
+fun needsAwayRun(runs: List<AwayRunState>): Boolean = runs.none { it.waiting }
+
+/**
+ * Writes part [index] into [dir] and sees that a run will send it, IN THIS ORDER: the file takes its
+ * part name, THEN [runs] is read (a run counted as waiting can therefore list it), then [enqueue] is
+ * called if none is waiting, and awaited so that the next part's read sees that run.
+ *
+ * Returns whether a run was queued. Throws [IOException] when the part is not written, and whatever
+ * [runs] or the awaited [enqueue] throw.
+ */
+fun keepAwayPart(
+    dir: File,
+    index: Int,
+    bytes: ByteArray,
+    runs: () -> List<AwayRunState>,
+    enqueue: () -> Future<*>,
+): Boolean {
+    dir.mkdirs()
+    val partial = File(dir, "${partFileName(index)}.tmp")
+    partial.writeBytes(bytes)
+    if (!partial.renameTo(File(dir, partFileName(index)))) throw IOException("rename refused")
+    if (!needsAwayRun(runs())) return false
+    enqueue().get()
+    return true
 }

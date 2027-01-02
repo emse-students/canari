@@ -146,6 +146,10 @@ needed a contract for. The one chosen, in `awayUpload.ts` and `resumableUpload.t
 3. The shell writes the ciphertext to `cacheDir/upload-away/<session>/` and runs
    `AwayUploadWorker` (connected network, expedited from Android 12; no notification). A part file is
    deleted once the API says it is held; a refusal from the API deletes them all.
+   **At most one run waits behind the running one** (`needsAwayRun`): a part queues a run only when
+   none is waiting to list the directory, and a running one may be past its listing, so one follow-up
+   goes behind it. Appending a run per part gave 22 runs for 22 parts, 21 of them empty (Mi 9T,
+   1.12.6-alpha.5).
 4. On return the page cancels that work, then reads the session: the server is the only authority on
    what is held. A part in flight on both sides is the same bytes and replaces itself.
 
