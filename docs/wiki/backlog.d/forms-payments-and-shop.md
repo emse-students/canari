@@ -85,7 +85,7 @@ The read before a new cashier add ([payments](../frontend/modules/payments.md#th
 refuses whatever it cannot read, so it ships OFF (`LYDIA_CASHIER_PRECHECK`). The only dev record for a
 never-added number (2026-11-18, two numbers) is `status: error` "Parametre manquant"; nothing proves that
 an unknown number reads as 0 rights.
-**The lead's, once this is deployed on dev (target 1.12.6):** once, inside dev's core-service container,
+**Takeable now (read 2027-01-02: nothing buildable left), the lead's:** once, inside dev's core-service container,
 for a NON-BRIDGED association with a Lydia Business (on a bridge the probe reads another Business than
 the add) and a fictional number never added to it:
 `bun dist/payment/lydia-getpermission-probe.js <associationId> <+number>`. Read-only; record the printed
@@ -101,3 +101,7 @@ read-back on the fill page ([anonymous answer copy](../frontend/modules/forms-an
 in [that page](../frontend/modules/forms-anonymous-answer-copy.md#the-reading-owed-dev-next-pre-release)
 (answer on A, the message in "Mes notes" on A and B, the copy under "already answered", an offline or
 notes-less send, a sign-out leaving nothing). Delete this section when it is taken.
+
+### P3 - the Responsable hand-over waits for a written homologation procedure (2027-01-02)
+
+`LYDIA_RESPONSABLE_HANDOVER_ENABLED` waits for a homologation run, and no written procedure for it exists: **write one** (Lydia test environment, a fictional heir). Reversible choice taken: the Responsable step does NOT read the number's rights first (it grants all 13).

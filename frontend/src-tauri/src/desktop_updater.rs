@@ -35,8 +35,6 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 /// Why self-update does not run in this build.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Disabled {
-    /// A pre-release build never follows the stable channel.
-    PreRelease,
     /// `plugins.updater.pubkey` is empty.
     NoPublicKey,
     /// Linux, but not running from an AppImage.
@@ -47,9 +45,6 @@ impl Disabled {
     /// The sentence logged when the updater stays off.
     pub fn reason(&self) -> &'static str {
         match self {
-            Disabled::PreRelease => {
-                "this is a pre-release build, which never follows the stable channel"
-            }
             Disabled::NoPublicKey => "no updater public key is configured in tauri.conf.json",
             Disabled::LinuxPackage => {
                 "this Linux install is not an AppImage, which cannot replace itself"
@@ -58,15 +53,16 @@ impl Disabled {
     }
 }
 
-/// Decides whether this build may self-update. Pure, so the three refusals are tested.
+/// Decides whether this build may self-update. Pure, so the refusals are tested.
+///
+/// A pre-release is NOT refused: it carries its full semver version (`desktop-version-conf.sh`), which
+/// orders below its stable, so the stable's manifest moves it and never moves it backwards. Refusing it
+/// left a broken pre-release with no way out but a manual reinstall (2027-01-02).
 pub fn disabled_reason(version: &str, pubkey: &str, linux_not_appimage: bool) -> Option<Disabled> {
     log::debug!( // log-safe: an app version number, a boolean or an updater/IO error of this crate's own calls, never user content.
         "[Updater] disabled_reason version={version} pubkey_set={} linux_not_appimage={linux_not_appimage}",
         !pubkey.trim().is_empty()
     );
-    if version.contains('-') {
-        return Some(Disabled::PreRelease);
-    }
     if pubkey.trim().is_empty() {
         return Some(Disabled::NoPublicKey);
     }
@@ -240,11 +236,8 @@ mod tests {
     }
 
     #[test]
-    fn a_pre_release_never_follows_the_stable_channel() {
-        assert_eq!(
-            disabled_reason("1.12.6-alpha.1", KEY, false),
-            Some(Disabled::PreRelease)
-        );
+    fn a_pre_release_follows_the_stable_channel() {
+        assert_eq!(disabled_reason("1.12.6-alpha.1", KEY, false), None);
     }
 
     #[test]
@@ -264,15 +257,6 @@ mod tests {
         assert_eq!(
             disabled_reason("1.12.6", KEY, true),
             Some(Disabled::LinuxPackage)
-        );
-    }
-
-    #[test]
-    fn the_pre_release_refusal_wins_over_the_missing_key() {
-        // An alpha built before the key exists must say "pre-release", the stable reason to stay off.
-        assert_eq!(
-            disabled_reason("1.12.6-alpha.1", "", false),
-            Some(Disabled::PreRelease)
         );
     }
 

@@ -31,6 +31,8 @@ procedure, [authentik](../infrastructure/authentik.md#database-and-backup)); the
 refusing a named volume that does not exist yet (a new volume is a data migration, never a deploy), an
 owner-held change to `deploy-stack.sh`; then the `.env` line and its interpolation can go.
 
+**Lead, before 2027-01-31:** run this step and the gate's (below). It touches the shared host's containers (no install): first check it stays inside what the DSI rule allows (our own stack's containers only); if not, park it for the owner. Whether the release should copy `compose.yml` to the stacks is [parked](../open-questions.md#decision-owed---should-a-release-copy-the-identity-providers-composeyml-to-the-stacks-parked-2027-01-02).
+
 **The test stack's move to 18, by hand in its directory** (the old volume `database` stays untouched, so it is the
 rollback):
 

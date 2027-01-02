@@ -10,8 +10,8 @@ Every image is pinned by digest and asserted (`image-digest-pins.test.mjs`, the 
 included: [how its digest is deployed](../infrastructure/authentik-release-deploy.md#what-one-run-does)),
 `dependabot.yml` covers every directory that holds one, no service image runs as root
 (`image-user.test.mjs`), and the server-only release is built
-([cicd](../cicd.md#server-only-releases-vxyz-servern-2026-12-26-redesigned-2026-12-27); its weekly trigger
-stays off until the repository variable `SERVER_RELEASE_AUTO_TRIGGER` is set). Nothing is left to build.
+([cicd](../cicd.md#server-only-releases-vxyz-servern-2026-12-26-redesigned-2026-12-27); `SERVER_RELEASE_AUTO_TRIGGER=true`
+was set on 2027-01-02 under the owner's decision, so the scan may release the server by itself). Nothing is left to build. Left: the overlap pairing number a dev release prints (never '?'), one upload plus one live segment through `media-service`, and the first real digest bump becoming a server-only release with no store build.
 The two dated rows of `image-drift-known.txt` are tracked in
 [the identity provider entry](authentik-and-identity-provider-operations.md).
 

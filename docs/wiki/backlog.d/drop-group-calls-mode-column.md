@@ -15,6 +15,8 @@ CHECK predicate of `tools/dev-seed/seed.test.ts` removed. A drop run while an im
 
 **Approval line MERGED (2027-01-01, `infrastructure/migration-approvals.txt`, line 244):** `060` runs on dev with the `1.12.6` pre-release and on production with its stable. **Left (delete this entry once it is done):** read the column gone on both estates after each deploy.
 
+**Dev read 2027-01-02:** no group-call mode column left (`060` ran with `1.12.6-alpha.2`). Production is read after the `1.12.6` stable, then this entry is deleted.
+
 **COUNT BEFORE, done:** the lead read `mesh` on both estates on 2027-01-01.
 
 **Decided 2026-12-31 (taken by the lead during the owner's absence, reversible):** this drop and

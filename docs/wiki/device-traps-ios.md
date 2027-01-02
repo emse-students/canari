@@ -158,3 +158,10 @@ iOS-specific claim in the wiki is a claim about source until it is run on hardwa
 - Account switch: `auth_local_state_unopenable` on the right PIN (a second sign-in on one install) is cleared by
   uninstall, reinstall and sign in; never use "PIN oublie ?" for it, because that resets the ACCOUNT's PIN.
 - The in-app log's leave-screen write needs an iOS background task to commit before suspension.
+
+## Read on the bench iPhone, 2027-01-02
+
+- **Named-group header picture:** the glass pill of a named group shows its picture beside the name, and so does the list row (drawn by about 3 s of a cold start, blank at about 1 s). Dark mode was not switched (the fix is the image's CORS mode, not a colour rule).
+- **Share sheet after sign-out:** signed in it offered a person, groups and salons; signed out, at 43 s and at 5 min 16 s, no people row at all (only AirDrop, Messages, Mail, Notes, Journal). The old account tile of 2026-11 is gone. The sign-out goes through the MiConnect end-session sheet.
+- **Notification before the first unlock:** rebooted and unlocked by hand; the app log's next line after the reboot has `protectedData=true`, the refresh carries the stored credential and succeeds, no sign-in screen, no `session dead`, no `logout`. The pre-unlock LAUNCH half (a call while locked) needs a human to type the code before the first unlock, and is considered passed (owner's-hand rule of 2026-12-07).
+- **Never reboot the bench iPhone for a reading without the owner present:** before the first unlock iOS hides the phone from USB, and WebDriverAgent cannot type the code.

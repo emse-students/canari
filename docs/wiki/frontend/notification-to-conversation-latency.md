@@ -744,6 +744,8 @@ Expected timeline, killed app, known salon (Mi 9T, 179 groups): before - tap, ro
 
 **A salon's stored page is drawn before the session** (2027-01-01): the landing preview draws the salon's stored copy beside the rail row ([F4](community-open-budget.md#f4-built-2026-10-15)). **Not measured on a phone**; read `[LANDING_PREVIEW] [TAP #n] <salon> salon copy drawn before the session (store open, read ms)` against `[TAP #n] selected` on a salon tap of a killed app.
 
+**Read 2027-01-02, Mi 9T, `1.12.6-alpha.6`, dev** (four taps, `am force-stop` then `am start -W` of `fr.emse.canari://chat/channel_<id>`, a 212-message public salon; TotalTime 290-296 ms). From `[UNLOCK_FACTS]`: router ready +0.20 to +0.64 s; `[TAP #1] selected from the device copy, before the session` +0.72, 0.65, 0.62, 0.61 s; `[LANDING_PREVIEW] salon copy drawn before the session` +1.81, 1.72, 1.67, 1.76 s (store open 197-292 ms, read 361-428 ms); the final `[TAP #1] selected` +2.23, 2.23, 2.23, 2.18 s. The killed-DM iPhone and PIN-gate cases stay [owed](../backlog.d/boot-render-and-load-performance.md). A tap on a bare `chat/<channelId>` (not `chat/channel_<id>`) lands on the Discussions list with no line: tracked in the [conversations entry](../backlog.d/conversations-dm-pairs-unread-sync-and-banners.md).
+
 
 ## The unlock reads run beside the gates (2026-12-26, reading owed)
 

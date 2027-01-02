@@ -258,7 +258,7 @@ on the item at creation; "sweep" = the job computes "now minus N" each run.
 | 15 | Form answer files | 1-30 d per form (7 by default) | `FILE_RETENTION_*_DAYS` + `forms.fileRetentionDays` | sweep, per-form | yes |
 | 16 | Unsent form uploads | 1 d | `FORM_FILE_UPLOAD_WINDOW_DAYS` | sweep | implicit |
 | 17 | Uncited form-item images | 24 h | `UNCITED_IMAGE_GRACE_HOURS` | sweep | register |
-| 18 | Form answers | none fixed | - | - | yes ("aucune durée") |
+| 18 | Form answers | 1 year after the form closes | built 2026-12-27 ([forms-answer-retention](forms-answer-retention.md)) | sweep | yes |
 | 19 | Booking answers and files | 1-30 d per space after the slot | `booking_spaces.retentionDays` | sweep, per-space | yes |
 | 20 | Bookings and booking blocks | 1 year after the slot | **SETTING since 2026-12-31** (`retentionBookingDays`) | stamp | yes |
 | 21 | Birthday change window / notice | 30 d / up to 300 d | `BIRTHDAY_CHANGE_WINDOW_DAYS`, `BIRTHDAY_NOTICE_EVERY_DAYS` | sweep | yes |

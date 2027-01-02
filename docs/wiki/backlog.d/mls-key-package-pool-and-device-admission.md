@@ -18,7 +18,7 @@ target: 1.12.6
 
 Conversations refresh their leaves and drop revoked devices ([mls-protocol](../protocols/mls-protocol.md#the-periodic-leaf-refresh)); two halves are deferred for key groups.
 
-- **The refresh (not built; BLOCKED on a design question for the owner, see the report of 2026-12-29: whether a refresh-only epoch move may leave the redistributed session its caps counted from the mint, or counts them from the redistribution - it changes how long a community key lives, principle 1).** Seeds rotate on departures only (`graineOutboundVerdict`), so a refresh would not mint a seed, but it moves the epoch: every sender's next send REDISTRIBUTES its seed (one frame per sender per refresh), and a redistributed session takes the reused caps (50 messages, 24 h FROM ITS MINT). Owed before turning it on: a redistribution that does not tighten the caps for a refresh-only epoch move (or caps counted from the redistribution), and the rotation rate re-measured with it. Target: one refresh per active device per week. **Question for the owner, recommended:** a run of commits that only refreshed leaves (no leaf added or removed) keeps the ordinary caps (100 messages, 7 days, both from the mint), so a refresh never changes how long a key lives; the tighter reused caps stay for a device added since. It needs the departure tracker to tell the two apart.
+- **The refresh (not built; decided 2027-01-02, [record](../decisions/2027-01-02/the-leads-decisions-of-2027-01-02.md)).** Seeds rotate on departures only (`graineOutboundVerdict`), so a refresh would not mint a seed, but it moves the epoch: every sender's next send REDISTRIBUTES its seed, and a redistributed session takes the reused caps (50 messages, 24 h FROM ITS MINT). **Decided:** a run of commits that only refreshed leaves keeps the ordinary caps (100 messages or 7 days, from the mint), the tighter reused caps stay for a device added since; the departure tracker must tell the two apart. Owed with it: the rotation rate re-measured. Target: one refresh per active device per week.
 - **The revoked device's leaf (BUILT, shipped since `v1.5.1`).** The roster pass asks `POST mls/groups/:groupId/revoked-leaves` and removes the revoked devices' leaves, staged on the published branch ([mls-protocol](../protocols/mls-protocol.md#a-revoked-devices-leaf-is-removed-from-every-conversation)). Owed: the dev row that revokes a device of a community member and reads the key group's tree afterwards (the 400 fix of 2026-10-28 is owed its re-run). It runs on every community load; the revoking device itself triggers no pass. Scope is the binding (a key group's device rows); `dm_revoked_device_groups` (chat-delivery migration 041) widens it, shipped (#2640; the migration carries no hold marker).
 
 ### P2 - what the key-package claim fix left: the sweep claims before reading the tree, and the empty-pool WARN fires once per serve
@@ -44,7 +44,7 @@ Registration refuses a device id another account holds (`device_id_taken`) by a 
 
 ### P3 - Nothing on screen says a community's keys are pending on this device (review of #4086, 2026-11-25)
 
-**Blocked: a design question for the owner. Which surface carries it (a header chip, a line in the conversation list), and does a quiet notice for a transient state respect principle 3? Recommended: a one-line note in the community header, shown only after a frame has stayed kept across two reconnections.**
+**Decided 2027-01-02 ([record](../decisions/2027-01-02/the-leads-decisions-of-2027-01-02.md)), not built:** one line in the community header, only after a frame has stayed kept across two reconnections (principle 3: no push, no badge).
 
 A key-group frame whose handler keeps failing is kept in the MLS state and holds every later frame of its group in server order ([mls-desync-prevention section 11](../protocols/mls-desync-prevention.md#11-client---a-key-group-frame-is-kept-until-its-handler-succeeds-2026-11-25)); the member reads that community late, or not at all, and the only trace is the log (`handler refused a frame`, the `keeps unhandled` fragment). **Build:** a quiet per-community signal through Paraglide ("des cles sont en attente sur cet appareil"), read from `describeKeptFrames` / `keptFramesOfGroup` (`keptKeyGroupFrames.ts`; no Svelte consumer yet) as an event when a kept frame is noted or forgotten, never a poll. Needs a reactive surface from the MLS layer to the community header, which nothing provides.
 
@@ -57,7 +57,7 @@ Built (2026-12-13) and decided ([auth](../frontend/modules/auth.md#a-pin-reset-e
 
 ### P3 - The device notices trust the server's word on a key's age (review of #2791, 2026-10-31)
 
-**Blocked: a design question for the owner. Persisting the own-account key snapshot at registration is a new durable record that a reinstall loses. Recommended: build it, and read a reinstall as the unknown case it already is.**
+**Decided 2027-01-02 ([record](../decisions/2027-01-02/the-leads-decisions-of-2027-01-02.md)), not built:** save the own-account key fingerprints at device registration, and read a reinstall as the unknown case it already is.
 
 Not built; two edges of one mechanism (`isNewToItsOwner`, `KeyFirstSight`, [mls-protocol](../protocols/mls-protocol.md)).
 

@@ -22,7 +22,7 @@ Nothing buildable is left: the mechanisms, their dry runs, their on-demand route
 
 **The classification pass** (already unblocked, [runbook](../runbooks/media-reclaim-switch-on.md)): `{"scope":"all"}` as a dry run, read the per-class bytes, then apply as a separate step under `MEDIA_CLASSIFY_APPLY=1`.
 
-**Waiting on a production reading, (e):** the reference scan casts every non-`bytea` column to text, one query per table, and the drain runs it once per 10 ids. Read `scan.totalMs` and `scan.slowest` on production's first dry run; a change to the scan waits for that number.
+**Waiting on a production reading, (e):** the reference scan casts every non-`bytea` column to text, one query per table, and the drain runs it once per 10 ids. Read `scan.totalMs` and `scan.slowest` on production's first dry run; a change to the scan waits for that number. **Decided 2027-01-02:** the scan stays once per 10 ids until then; a per-page scan would hold the page's per-id locks and make writers wait.
 
 Documented residual: the reconciler registers an object no entry names as ownerless, unclassified and private; an account erasure cannot reach it, only the idle sweep once a class is decided.
 

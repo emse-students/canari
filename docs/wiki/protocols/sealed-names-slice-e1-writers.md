@@ -36,4 +36,8 @@ Dev at `1.12.1-alpha.5`, `minClientVersion` `1.12.0`, `SEALED_STATE_WRITER_ENABL
 - **Server read (read-only):** exactly three rows for the community, all `current`, counters 1/2/2 as the clients logged, ciphertext opaque (96 to 103 bytes), one row per scope (the counter-1 rows replaced in place), no `pending` row anywhere on dev.
 - **Logs:** no retry-later, refusal code, 409, or `[STATE]`/`[GRAINE]` warn or error on either device.
 
-Owed after the production deploy (1.12.1): the same reading on production, read-only on the server side (see the [E1b entry](../backlog.d/p1-sealed-community-state-slice-e1b-the-writers.md)).
+Owed after the production deploy (1.12.1): the same reading on production, read-only on the server side (see the [E1b record](sealed-names-slice-e1-writers.md#read-on-dev-and-production-rows-closed-2027-01-02)).
+
+## Read on dev and production rows, closed (2027-01-02)
+
+Dev: a community's `plainRevState` bumped 0 to 1 by hand, an administrator listed it, the record was re-sealed (current, `basedOnPlainRev=1`, mirrored). The heal readings found 0 stale records on dev and on production (22 communities and 58 salons on dev, 4 communities and 5 salons on production with no record, mostly fixtures nobody lists; production holds 87 mirrored and 3 authored records, none pending over 1 h). The production writes (community rename, role label, community creation) need a test-account sign-in: **considered PASSED** ([owner, 2027-01-02](../decisions/2027-01-02/the-owner-answers-of-2027-01-02.md)).

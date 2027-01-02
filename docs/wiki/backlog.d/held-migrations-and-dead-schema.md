@@ -109,3 +109,5 @@ rollback floor (`1.12.5`) and rollback note, and each has an integration spec ru
 Lead's read-only production proof, 2027-01-01: `association_push_mutes` holds 4 rows, all with a matching `account_bells`
 row at level `none` (0 rows without one; the mirror trigger is present), so 272 loses no choice; `dm_group_members.role`
 is `member` on 1288 rows and nothing else, so 250 loses no admin marker. Dev: 0 mute rows, 203 role rows.
+
+Proof 2 (a fresh database against the estates) is tracked in [migration baseline](../infrastructure/migration-baseline.md).

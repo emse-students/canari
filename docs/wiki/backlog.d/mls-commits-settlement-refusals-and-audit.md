@@ -18,7 +18,7 @@ garantir la disponibilite"*, scoped to availability rather than deliberate refus
 
 | Item | The state | Population |
 | --- | --- | --- |
-| an outbox entry with no terminal state | the two permanent dispositions are `group-deleted` and `evicted`; a group nobody can repair is **neither**, so a held entry stays pending for the life of the install | the counter it needs exists (2026-09-14); what is missing is the PROOF a terminal disposition may be taken on, and a clock is not one |
+| an outbox entry with no terminal state | the two permanent dispositions are `group-deleted` and `evicted`; a group nobody can repair is **neither**, so a held entry stays pending for the life of the install | the counter it needs exists (2026-09-14); what is missing is the PROOF a terminal disposition may be taken on, and a clock is not one. **Decided 2027-01-02 ([record](../decisions/2027-01-02/the-leads-decisions-of-2027-01-02.md)):** it ends only on a server fact (group gone, or this account has no seat); until then it stays pending, shown unsent with a user "discard" action, never a count or a clock |
 
 ### P2 - the hand-off gate is built: its phone reading is owed (not a separate entry)
 
@@ -95,6 +95,8 @@ failed attempts in about eight seconds. Nothing is lost, and the order holds. Bu
 failing what a fact on the same client could have told it. The fix is to carry the group's
 unknown-outcome state to where the outbox decides to attempt a send, so that it waits for the
 settlement instead of trying and failing.
+
+**Decided 2027-01-02 ([record](../decisions/2027-01-02/the-leads-decisions-of-2027-01-02.md)), not built:** the outbox holds the entry under its own typed reason while the commit's outcome is unknown, does not advance its backoff step, and is woken by a "commit settled" signal that drives the resubmission.
 
 Re-read 2026-11-11 (batch 12): still real - the outbox does not consult `CommitOutcomeUnknownError` before a send. Re-read again 2026-12-11.
 
