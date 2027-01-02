@@ -872,10 +872,6 @@ The legacy media index import is gone and nothing mounts the `media_meta` named 
 
 It needs a host permission and the owner-only `deploy-stack.sh` ([entry](backlog.d/authentik-and-identity-provider-operations.md)). **Recommended: yes, once the test stack is on PostgreSQL 18.**
 
-## DECISION OWED - delete the `users_pre_wp3` table? (parked 2027-01-02)
-
-An old backup of user rows on both estates; irreversible to delete. **Recommended: yes** (data minimisation).
-
 ## DECISION OWED - null the sealed nicknames' plaintext (N4, parked 2027-01-02)
 
 Irreversible. **Recommended:** first a moderator heal labelled `mirrored`, counted to 0 ([design](protocols/sealed-nicknames.md)).

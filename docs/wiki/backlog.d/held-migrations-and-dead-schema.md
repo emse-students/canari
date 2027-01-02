@@ -110,6 +110,4 @@ Lead's read-only production proof, 2027-01-01: `association_push_mutes` holds 4 
 row at level `none` (0 rows without one; the mirror trigger is present), so 272 loses no choice; `dm_group_members.role`
 is `member` on 1288 rows and nothing else, so 250 loses no admin marker. Dev: 0 mute rows, 203 role rows.
 
-### P2 - the fresh database the migrations build lacks keys and checks the estates have (proof 2, 2027-01-02, #5675)
-
-Dev and production are identical. 323 compare blocks: 233 name-only (normalised), 0 column order, **90 real**: 21 foreign keys and 11 CHECKs missing from baseline plus newer (the generator syncs entities before replaying the chain, so `CREATE TABLE IF NOT EXISTS` does nothing), `timestamp` against `timestamptz` on about 11 columns, `varchar` lengths, 5 indexes only live, 35 duplicate indexes only in the baseline. Live is right. **Next:** migrations aligning the baseline with the estates (keys, CHECKs, types, the 5 indexes), drop the duplicate entity `@Index`, THEN the deletion pull request. The `users_pre_wp3` table is [parked](../open-questions.md#decision-owed---delete-the-users_pre_wp3-table-parked-2027-01-02). Keep the compared schema dumps until the aligning migrations are read.
+Proof 2 (a fresh database against the estates) is tracked in [migration baseline](../infrastructure/migration-baseline.md).
