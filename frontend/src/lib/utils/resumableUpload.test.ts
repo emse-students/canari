@@ -1000,3 +1000,210 @@ describe('uploadResumable under a captive portal (a 2xx that is not the API)', (
     expect(server.sessions.get(row.last!.uploadId!)!.closed).not.toBe(true);
   });
 });
+
+/**
+ * A phone that records what it is given. `send` also stores the part on the server, as its worker
+ * would, so the return re-reads a fact the page did not produce.
+ */
+function phone(server: FakeSessionServer) {
+  let away = false;
+  let on = { left: () => {}, back: () => {} };
+  const given: number[] = [];
+  const cancelled: string[] = [];
+  const tickets: string[] = [];
+  let waiting: Array<() => void> = [];
+  return {
+    given,
+    cancelled,
+    tickets,
+    stopped: false,
+    /** Resolves once `n` parts were given. */
+    async received(n: number) {
+      while (given.length < n) await new Promise<void>((r) => waiting.push(r));
+    },
+    leave() {
+      away = true;
+      on.left();
+    },
+    come() {
+      away = false;
+      on.back();
+    },
+    away: {
+      isAway: () => away,
+      watch(listeners: typeof on) {
+        on = listeners;
+        return () => {};
+      },
+      async send(uploadId: string, index: number, ticket: string, bytes: Uint8Array) {
+        given.push(index);
+        tickets.push(ticket);
+        const s = server.sessions.get(uploadId)!;
+        s.data.set(bytes, index * s.partBytes);
+        s.received.add(index);
+        waiting.splice(0).forEach((r) => r());
+        if (this.holding) {
+          this.unanswered++;
+          this.mostUnanswered = Math.max(this.mostUnanswered, this.unanswered);
+          await new Promise<void>((r) => this.acks.push(r));
+          this.unanswered--;
+        }
+        return true;
+      },
+      /** While true, each part's acknowledgement waits in `acks` for the test to give it. */
+      holding: false,
+      acks: [] as Array<() => void>,
+      unanswered: 0,
+      mostUnanswered: 0,
+      cancel: (id: string) => void cancelled.push(id),
+    },
+  };
+}
+
+describe('the hand-off to the phone when the app is left', () => {
+  const plaintext = plaintextOf();
+
+  it('asks for a ticket only where a phone can take over', async () => {
+    const server = new FakeSessionServer();
+    const row = rowStore();
+    await up({ plaintext, retentionClass: 'chat-reel', port: server.port(), persist: row.persist });
+    expect(row.last?.ticket).toBeUndefined();
+    const mine = rowStore();
+    await up({
+      plaintext,
+      retentionClass: 'chat-reel',
+      port: server.port(),
+      persist: mine.persist,
+      away: phone(server).away,
+    });
+    expect(mine.last?.ticket).toBe('ticket-s2');
+  });
+
+  it('gives the phone every part when the app is already away, and sends none itself', async () => {
+    const server = new FakeSessionServer();
+    const p = phone(server);
+    p.leave();
+    const row = rowStore();
+    const done = up({
+      plaintext,
+      retentionClass: 'chat-reel',
+      port: server.port(),
+      persist: row.persist,
+      away: p.away,
+    });
+    await p.received(4);
+    expect(server.sent.filter((r) => r.method === 'PUT')).toEqual([]);
+    expect([...p.given].sort()).toEqual([0, 1, 2, 3]);
+    expect(new Set(p.tickets)).toEqual(new Set(['ticket-s1']));
+
+    p.come();
+    const { mediaId, keyHex, ivHex } = await done;
+    expect(p.cancelled).toContain('s1');
+    expect(server.sent.filter((r) => r.method === 'PUT')).toEqual([]);
+    // What the phone was given is the blob itself.
+    await decrypts(server, mediaId, keyHex, ivHex, plaintext);
+  });
+
+  it('seals no further part until the one handed over is acknowledged', async () => {
+    const server = new FakeSessionServer();
+    const p = phone(server);
+    p.away.holding = true;
+    p.leave();
+    // Sealing starts synchronously with the loop's next step, so a loop that did not wait would
+    // have sealed the next part by the time `received` resolves: no timer is needed.
+    const seal = vi.spyOn(crypto.subtle, 'encrypt');
+    const done = up({
+      plaintext,
+      retentionClass: 'chat-reel',
+      port: server.port(),
+      persist: rowStore().persist,
+      away: p.away,
+    });
+    for (let n = 1; n <= 4; n++) {
+      await p.received(n);
+      expect([p.given.length, seal.mock.calls.length]).toEqual([n, n]);
+      p.away.acks.shift()!();
+    }
+    p.come();
+    await done;
+    seal.mockRestore();
+    expect(p.given).toEqual([0, 1, 2, 3]);
+  });
+
+  it('ends an older hand-off when the app leaves again before its part was acknowledged', async () => {
+    const server = new FakeSessionServer();
+    const p = phone(server);
+    p.away.holding = true;
+    p.leave();
+    const done = up({
+      plaintext,
+      retentionClass: 'chat-reel',
+      port: server.port(),
+      persist: rowStore().persist,
+      away: p.away,
+    });
+    await p.received(1);
+    p.come();
+    p.leave();
+    p.away.holding = false;
+    p.away.acks.shift()!();
+    // Part 0 was stored: the new hand-off owes three, and the old one must add none of its own.
+    await p.received(4);
+    p.come();
+    await done;
+    expect(p.away.mostUnanswered).toBe(1);
+    expect(p.given.filter((i) => i !== 0).sort()).toEqual([1, 2, 3]);
+  });
+
+  it('does not hand over a part whose sealing outlived the absence', async () => {
+    const server = new FakeSessionServer();
+    const p = phone(server);
+    p.leave();
+    // The app is back after the loop's own check, while the part is being sealed.
+    const real = crypto.subtle.encrypt.bind(crypto.subtle);
+    const seal = vi.spyOn(crypto.subtle, 'encrypt').mockImplementation((...args) => {
+      p.come();
+      return real(...args);
+    });
+    await up({
+      plaintext,
+      retentionClass: 'chat-reel',
+      port: server.port(),
+      persist: rowStore().persist,
+      away: p.away,
+    });
+    seal.mockRestore();
+    expect(p.given).toEqual([]);
+  });
+
+  it('ends the wait on a cancel, and leaves the phone its work', async () => {
+    const server = new FakeSessionServer();
+    const p = phone(server);
+    p.leave();
+    const cancel = new AbortController();
+    const done = up({
+      plaintext,
+      retentionClass: 'chat-reel',
+      port: server.port(),
+      persist: rowStore().persist,
+      away: p.away,
+      transport: { signal: cancel.signal },
+    });
+    await p.received(4);
+    cancel.abort();
+    await expect(done).rejects.toBeInstanceOf(UploadAbortedError);
+    expect(p.cancelled).toEqual([]);
+  });
+
+  it('cancels the phone work of a previous attempt before it reads the session', async () => {
+    const server = new FakeSessionServer();
+    const row = rowStore();
+    server.fault = (method) => (method === 'PUT' ? 'drop' : undefined);
+    const base = { plaintext, retentionClass: 'chat-reel' as const, persist: row.persist };
+    await expect(up({ ...base, port: server.port(), away: phone(server).away })).rejects.toThrow();
+    server.fault = () => undefined;
+    const p = phone(server);
+    await up({ ...base, port: server.port(), state: row.last, away: p.away });
+    expect(p.cancelled).toContain('s1');
+  });
+});

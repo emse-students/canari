@@ -506,7 +506,7 @@ class MainActivity : TauriActivity() {
         val names = mutableListOf(
             "canariTheme", "canariGestures", "canariBack", "canariAudio", "canariOrientation",
             "canariIme", "canariPrivacyScreen", "canariCamera", "canariDeviceLock",
-            "canariDeepLink", "canariProcessExit", "canariWakes",
+            "canariDeepLink", "canariProcessExit", "canariWakes", "canariUpload",
         )
         if (callBridge != null) names += "canariCall"
         WebViewCompat.addDocumentStartJavaScript(webView, pageBridgeScript(source, names), origins)
@@ -610,6 +610,12 @@ class MainActivity : TauriActivity() {
             "canariTurn" -> when (c.method) {
                 "size" -> pageReportedSize(c.int(0)?.toLong() ?: return false, c.num(1) ?: return false, c.num(2) ?: return false, c.num(3) ?: return false)
                 "newDocument" -> abandonTurn(TurnAbandon.NEW_DOCUMENT)
+                else -> return false
+            }
+            "canariUpload" -> when (c.method) {
+                "part" -> answerAwayPart(c.str(0) ?: return false, c.int(1) ?: return false, c.str(2) ?: return false, c.str(3) ?: return false, c.str(4) ?: return false, c.id ?: return false, c.nonce ?: return false)
+                "cancel" -> AwayUploadWorker.cancel(applicationContext, c.str(0) ?: return false)
+                "cancelAll" -> AwayUploadWorker.cancelAll(applicationContext)
                 else -> return false
             }
             "canariAudio" -> when (c.method) {
@@ -881,6 +887,16 @@ class MainActivity : TauriActivity() {
                     publishSafeArea(SafeAreaPx(top = bars.top, bottom = bars.bottom, left = bars.left, right = bars.right), "the page said it is ready", forget = true)
                 }
             }
+        }
+    }
+
+    /**
+     * `canariUpload.part(...)`: answered once the part is on disk (or refused), from the worker's writing
+     * thread, so the page seals the next one only then and never holds the file in base64.
+     */
+    private fun answerAwayPart(uploadId: String, index: Int, url: String, ticket: String, base64: String, id: Int, nonce: Int) {
+        AwayUploadWorker.part(applicationContext, uploadId, index, url, ticket, base64) { kept ->
+            runOnUiThread { runOnPage(answerScript(id, nonce, kept), "canariUpload.part request $id") }
         }
     }
 

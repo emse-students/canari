@@ -131,6 +131,7 @@ export class FakeSessionServer {
         partBytes: number;
         header?: string;
         encoding?: string;
+        ticket?: boolean;
       };
       // The real server's shape check (`declaredBlobShape`): a single-block session sends no header.
       if (req.encoding === 'single-block' ? req.header !== undefined : !req.header) {
@@ -152,6 +153,7 @@ export class FakeSessionServer {
         partBytes: req.partBytes,
         totalParts: Math.ceil(req.totalBytes / req.partBytes),
         expiresAt: 0,
+        ...(req.ticket === true ? { ticket: `ticket-${id}` } : {}),
       });
     }
     const [, id, verb, index] = path.split('/');

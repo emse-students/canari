@@ -187,6 +187,10 @@ maybe('the media index on PostgreSQL', () => {
     await store.prepareSchema({ TYPEORM_SYNCHRONIZE: '1' });
     await store.prepareSchema({ TYPEORM_SYNCHRONIZE: '1' });
     await expect(store.prepareSchema({})).resolves.toBeUndefined();
+    // A table without a column a later migration added is refused too, by that file's name.
+    await admin.query(`ALTER TABLE "${schema}".media_upload_sessions DROP COLUMN ticket_hash`);
+    await expect(store.prepareSchema({})).rejects.toThrow(/005_media_upload_ticket\.sql/);
+    await store.prepareSchema({ TYPEORM_SYNCHRONIZE: '1' });
     const { rows } = await admin.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables WHERE table_schema = $1 ORDER BY 1`,
       [schema]

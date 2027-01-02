@@ -12,7 +12,7 @@ liveness lock, the session tables and the boot import of a pre-Postgres file.
 | What | Where |
 | --- | --- |
 | The section, the index, the ledger, the import verdict | `apps/media-service/src/media/media-index.ts`, `media-index-postgres.ts`, `media-index-memory.ts` (the in-memory twin every spec uses) |
-| Tables | `src/migrations/001_media_index.sql` (`media_index_entries`, `media_erased_owners`, `media_index_marks`), `002_media_upload_ledger.sql` (`media_upload_ledger`, sequence `media_replica_boot_seq`), `003_media_upload_sessions.sql` (`media_upload_sessions`, `media_upload_session_parts`, ledger `session_id`), `004_media_chunk_uploads.sql` (`media_chunk_upload_parts`); `src/baseline/baseline.sql` |
+| Tables | `src/migrations/001_media_index.sql` (`media_index_entries`, `media_erased_owners`, `media_index_marks`), `002_media_upload_ledger.sql` (`media_upload_ledger`, sequence `media_replica_boot_seq`), `003_media_upload_sessions.sql` (`media_upload_sessions`, `media_upload_session_parts`, ledger `session_id`), `004_media_chunk_uploads.sql` (`media_chunk_upload_parts`), `005_media_upload_ticket.sql` (`media_upload_sessions.ticket_hash`); `src/baseline/baseline.sql` |
 | Session store | `upload-session-store.ts`, `upload-session-store-postgres.ts` |
 | Live segment store | `live-segment-store.ts` (S3 client over the `garage-live` node) |
 | Rolling deploy | `infrastructure/lib/rolling.sh` (`HANDOVER_SERVICES`, `ROTATION_SIDE_SERVICES`), compose labels `canari.deploy.replace: overlap`, `canari.deploy.rotation: frontend:3011,mesh:3011` |

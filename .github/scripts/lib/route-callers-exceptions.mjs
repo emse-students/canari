@@ -185,6 +185,16 @@ export const EXCEPTIONS = [
     reason: 'one client function picks the last segment with a ternary',
   },
   {
+    route: 'PUT /api/media/upload/ticket/session/:id/parts/:index',
+    category: 'built-indirectly',
+    evidence: {
+      file: 'frontend/src-tauri/gen/android/app/src/main/java/fr/emse/canari/AwayUploadWorker.kt',
+      includes: '"$url/$id/parts/$index"',
+    },
+    reason:
+      'the Android upload worker joins it to the base address the page hands it (awayUpload.ts)',
+  },
+  {
     route: 'POST /api/forms/:id/reopen',
     category: 'built-indirectly',
     evidence: { file: 'frontend/src/lib/forms/api.ts', includes: "closed ? 'close' : 'reopen'" },

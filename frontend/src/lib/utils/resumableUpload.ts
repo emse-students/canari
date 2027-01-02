@@ -57,6 +57,7 @@ import { UploadAbortedError, type XhrUploadOptions } from '$lib/utils/uploadXhr'
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { assertAnsweredByApi, readApiJson } from '$lib/utils/apiJson';
 import type { MediaRetentionClass } from '$lib/media';
+import type { AwayUpload } from '$lib/utils/awayUpload';
 import type { OutboxResumableUpload } from '$lib/db/types';
 
 /**
@@ -127,6 +128,8 @@ export interface ResumableUploadOptions {
    * (1 KiB to 8 MiB) and echoes it; a test asks for small parts so a small file has several.
    */
   partBytes?: number;
+  /** The phone's hand-off when the app is left (`awayUpload.ts`); absent where there is none. */
+  away?: AwayUpload;
 }
 
 /** What the upload produced: the ref fields the message carries. */
@@ -342,6 +345,7 @@ export async function uploadResumable(
         totalBytes,
         partBytes: opts.partBytes ?? REEL_UPLOAD_PART_BYTES,
         ...(header ? { header: hexEncode(header) } : { encoding }),
+        ...(opts.away ? { ticket: true } : {}),
       }),
       transport && { signal: transport.signal }
     );
@@ -350,11 +354,16 @@ export async function uploadResumable(
     const body = (await readApiJson(res, 'POST /api/media/upload/session', transport?.signal)) as {
       uploadId?: unknown;
       partBytes?: unknown;
+      ticket?: unknown;
     };
     if (typeof body.uploadId !== 'string' || typeof body.partBytes !== 'number') {
       throw new Error('[UPLOAD-RESUME] init answered no uploadId/partBytes');
     }
-    state = { ...state!, uploadId: body.uploadId, partBytes: body.partBytes };
+    const ticket = typeof body.ticket === 'string' ? body.ticket : undefined;
+    if (opts.away && !ticket) {
+      log(`[UPLOAD-AWAY] session ${body.uploadId} has no ticket: it resumes when the app returns`);
+    }
+    state = { ...state!, uploadId: body.uploadId, partBytes: body.partBytes, ticket };
     log(`[UPLOAD-RESUME] session ${body.uploadId} opened: ${totalBytes} bytes`);
     await opts.persist(state);
   };
@@ -382,9 +391,31 @@ export async function uploadResumable(
     if (id) void releaseUploadSession(port, id, why, log);
   };
 
+  /** Resolves when the app is back on the screen; replaced at each leaving. */
+  let returned: Promise<void> = Promise.resolve();
+  let resume: () => void = () => undefined;
+  /** Gives the shell every part of the round in progress that the server does not hold. */
+  let handOff: () => void = () => undefined;
+  /** Bumped by each hand-off: an older one ends at its next step, so only the latest sends. */
+  let handOffs = 0;
+  /** The hand-offs in turn: a new one starts once the older one's pending part is answered. */
+  let handing: Promise<void> = Promise.resolve();
+  const stopWatching = opts.away?.watch({
+    left: () => {
+      returned = new Promise((resolve) => (resume = resolve));
+      handOff();
+    },
+    back: () => {
+      if (state?.uploadId) opts.away!.cancel(state.uploadId);
+      resume();
+    },
+  });
+
   try {
     for (let round = 1; ; round++) {
       let received = new Set<number>();
+      // Before the status is read, so that it counts what the shell sent and nothing else sends.
+      if (state.uploadId && opts.away && !opts.away.isAway()) opts.away.cancel(state.uploadId);
       if (state.uploadId) {
         const fact = await status();
         if (fact?.mediaId) {
@@ -404,7 +435,7 @@ export async function uploadResumable(
           );
           // One that still exists but does not match is ours to give back; a gone one is not.
           if (fact) supersede(state.uploadId, 'does not match these bytes');
-          state = { ...state, uploadId: undefined, partBytes: undefined };
+          state = { ...state, uploadId: undefined, partBytes: undefined, ticket: undefined };
         } else {
           received = new Set(fact.received);
           log(
@@ -431,9 +462,47 @@ export async function uploadResumable(
         transport?.onProgress?.({ loaded: held + inFlight, total: totalBytes, committed: held });
       };
       report();
+      let handed = false;
+      handOff = () => {
+        const mine = ++handOffs;
+        const over = () => handOffs !== mine || !opts.away!.isAway();
+        const run = async () => {
+          const { uploadId, ticket } = state!;
+          if (!uploadId || !ticket || over()) return;
+          // Parts in flight included: the page may be killed before they land.
+          const missing = Array.from({ length: parts }, (_, i) => i).filter(
+            (i) => !received.has(i)
+          );
+          log(`[UPLOAD-AWAY] session ${uploadId}: handing ${missing.length} part(s) to the phone`);
+          handed = true;
+          for (const i of missing) {
+            const bytes = await sealRange(i * partBytes, Math.min(totalBytes, (i + 1) * partBytes));
+            // The app may have returned, or left anew, while it was sealed.
+            if (over()) return;
+            // One at a time, each acknowledged: a low-memory phone never holds the file in base64.
+            if (!(await opts.away!.send(uploadId, i, ticket, bytes))) {
+              log(
+                `[UPLOAD-AWAY] session ${uploadId}: part ${i} not kept, the rest waits for the app`
+              );
+              return;
+            }
+            if (over()) return;
+          }
+        };
+        handing = handing
+          .then(run)
+          .catch((e) =>
+            log(`[UPLOAD-AWAY] session ${state?.uploadId} not handed off: ${String(e)}`)
+          );
+      };
+      if (opts.away?.isAway()) {
+        returned = new Promise((resolve) => (resume = resolve));
+        handOff();
+      }
       const owed = Array.from({ length: parts }, (_, i) => i).filter((i) => !received.has(i));
       let reread = false;
       let failure: { error: unknown } | null = null;
+      let handedBack = false;
       const roundStarted = Date.now();
       const sentBefore = held;
       /**
@@ -453,6 +522,13 @@ export async function uploadResumable(
        */
       const lane = async (): Promise<void> => {
         while (!reread && !failure && owed.length > 0) {
+          // The phone has the rest: no new part until the app returns, then the server is asked again.
+          if (opts.away?.isAway() && state!.ticket) {
+            await untilReturned(returned, transport?.signal);
+            reread = true;
+            handedBack = true;
+            return;
+          }
           const i = owed.shift()!;
           const start = i * partBytes;
           const end = Math.min(totalBytes, start + partBytes);
@@ -508,7 +584,13 @@ export async function uploadResumable(
         );
       }
       if (failure) throw (failure as { error: unknown }).error;
+      // A hand-back is not a failed round: it costs none of {@link RESUMABLE_MAX_ROUNDS}.
+      if (handedBack) {
+        round--;
+        continue;
+      }
       if (!reread) {
+        if (handed) opts.away!.cancel(state.uploadId!);
         const res = await port.request(
           'POST',
           `/${state.uploadId}/complete`,
@@ -574,5 +656,22 @@ export async function uploadResumable(
         `[UPLOAD-RESUME] attempt ended (${e instanceof Error ? e.name : typeof e}${isTransportFailure(e) ? ', no answer' : ''}) - session ${state?.uploadId ?? '(none)'} kept for the next attempt`
       );
     throw e;
+  } finally {
+    // The shell's work is left running: after a failure with the app away, it is the only sender.
+    stopWatching?.();
   }
+}
+
+/** Waits for the app's return; a cancel of the upload ends the wait as it ends a request. */
+function untilReturned(returned: Promise<void>, signal?: AbortSignal): Promise<void> {
+  if (!signal) return returned;
+  if (signal.aborted) return Promise.reject(new UploadAbortedError(signal.reason));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new UploadAbortedError(signal.reason));
+    signal.addEventListener('abort', onAbort, { once: true });
+    void returned.then(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    });
+  });
 }

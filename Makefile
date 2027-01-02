@@ -331,6 +331,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/workflow-expressions.test.sh
 	@bun .github/scripts/tests/workflow-yaml-parses.test.mjs
 	@bun .github/scripts/tests/messages-no-duplicate-keys.test.mjs
+	@bun .github/scripts/tests/upload-ticket-route.test.mjs
 	@bun .github/scripts/tests/action-pins.test.mjs
 	@bun .github/scripts/tests/app-token-permissions.test.mjs
 	@bun .github/scripts/tests/image-digest-pins.test.mjs

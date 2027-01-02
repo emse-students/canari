@@ -53,6 +53,7 @@ interface SessionRowSql {
   completed_at: string | null;
   completing_boot: number | null;
   budget_pending: boolean;
+  ticket_hash: string | null;
   /** Whether `completing_boot`'s liveness lock is granted now. */
   completing_live: boolean;
 }
@@ -83,6 +84,7 @@ function sessionOf(r: SessionRowSql): StoredSession {
       : {}),
     completingBoot: r.completing_boot,
     budgetPending: r.budget_pending,
+    ...(r.ticket_hash ? { ticketHash: r.ticket_hash } : {}),
   };
 }
 
@@ -102,7 +104,7 @@ export class PostgresUploadSessionStore implements UploadSessionStore {
   private static readonly SELECT = `
     SELECT s.id, s.owner_id, s.retention_class, s.total_bytes, s.part_bytes, s.header_hex,
            s.encoding, s.created_at, s.expires_at, s.touched, s.intended_media_id,
-           s.completed_media_id, s.completed_at, s.completing_boot, s.budget_pending,
+           s.completed_media_id, s.completed_at, s.completing_boot, s.budget_pending, s.ticket_hash,
            (s.completing_boot IS NOT NULL AND EXISTS (
              SELECT 1 FROM pg_locks l
              WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 2
@@ -261,8 +263,8 @@ export class PostgresUploadSessionStore implements UploadSessionStore {
       await client.query(
         `INSERT INTO media_upload_sessions
            (id, owner_id, retention_class, total_bytes, part_bytes, header_hex, encoding,
-            created_at, expires_at, touched, budget_pending)
-         VALUES ($1::uuid, $2, $3, $4::bigint, $5::integer, $6, $7, $8::bigint, $9::bigint, $10, $11)`,
+            created_at, expires_at, touched, budget_pending, ticket_hash)
+         VALUES ($1::uuid, $2, $3, $4::bigint, $5::integer, $6, $7, $8::bigint, $9::bigint, $10, $11, $12)`,
         [
           session.id,
           session.ownerId,
@@ -275,6 +277,7 @@ export class PostgresUploadSessionStore implements UploadSessionStore {
           session.expiresAt,
           session.touched,
           session.budgetPending,
+          session.ticketHash ?? null,
         ]
       );
       return null;

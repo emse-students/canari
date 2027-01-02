@@ -92,6 +92,7 @@ import {
   type RetentionClass,
 } from './media.service';
 import { UploadSessionService } from './upload-session.service';
+import { UPLOAD_TICKET_HEADER } from './upload-ticket';
 import {
   LIVE_SEGMENT_MAX_BYTES,
   LiveSegmentsService,
@@ -185,6 +186,22 @@ export function clientRetentionClass(value: unknown): RetentionClass | undefined
     throw new BadRequestException(`class '${String(value)}' is not a client upload class`);
   }
   return isRetentionClass(value) ? value : undefined;
+}
+
+/** The part index and declared length of a part PUT, the same on both of its routes. */
+function partRequest(index: string, req: Request) {
+  // Digits only: `Number('')` and `Number('0x10')` would otherwise pass for indexes.
+  if (!/^[0-9]{1,6}$/.test(index)) throw new BadRequestException('Invalid part index');
+  const header = req.headers['content-length'];
+  const contentLength =
+    typeof header === 'string' && /^[0-9]+$/.test(header) ? Number(header) : undefined;
+  return { partIndex: Number(index), contentLength };
+}
+
+/** The upload ticket a request presents, or undefined. */
+function ticketOf(req: Request): string | undefined {
+  const value = req.headers[UPLOAD_TICKET_HEADER];
+  return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
 @RouteParams({ id: 'opaque', index: 'opaque', liveId: 'opaque', name: 'opaque', userId: 'opaque' })
@@ -574,6 +591,7 @@ export class MediaController {
         partBytes: body?.partBytes,
         header: body?.header,
         encoding: body?.encoding,
+        ticket: body?.ticket,
       },
       await this.maxBytes(),
       issuedAt
@@ -587,12 +605,25 @@ export class MediaController {
     @Req() req: Request
   ): Promise<{ index: number; receivedCount: number }> {
     const ownerId = this.verifyToken(req);
-    // Digits only: `Number('')` and `Number('0x10')` would otherwise pass for indexes.
-    if (!/^[0-9]{1,6}$/.test(index)) throw new BadRequestException('Invalid part index');
-    const header = req.headers['content-length'];
-    const contentLength =
-      typeof header === 'string' && /^[0-9]+$/.test(header) ? Number(header) : undefined;
-    return this.uploadSessions.putPart(ownerId, id, Number(index), req, contentLength);
+    const { partIndex, contentLength } = partRequest(index, req);
+    return this.uploadSessions.putPart(ownerId, id, partIndex, req, contentLength);
+  }
+
+  // The two doors of an upload TICKET (`upload-ticket.ts`), under their own nginx location with no
+  // `auth_request`: a phone whose app was left has no access token to show. No `complete` here.
+  @Put('upload/ticket/session/:id/parts/:index')
+  async putTicketedUploadPart(
+    @Param('id') id: string,
+    @Param('index') index: string,
+    @Req() req: Request
+  ): Promise<{ index: number; receivedCount: number }> {
+    const { partIndex, contentLength } = partRequest(index, req);
+    return this.uploadSessions.putPartByTicket(ticketOf(req), id, partIndex, req, contentLength);
+  }
+
+  @Get('upload/ticket/session/:id')
+  async ticketedUploadSessionStatus(@Param('id') id: string, @Req() req: Request) {
+    return this.uploadSessions.statusByTicket(ticketOf(req), id);
   }
 
   @Get('upload/session/:id')

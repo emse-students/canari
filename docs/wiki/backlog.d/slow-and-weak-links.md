@@ -14,7 +14,7 @@ The server is not the cost (110 `POST /api/media/upload` at 0.08 s on average); 
 
 **Left:**
 
-1. **The native step: send while the app is AWAY** - its own future package, Android first (lead, 2026-12-29, [decision](../decisions/2026-12-29/slow-links-native-send-while-away-android-first.md)): an expedited WorkManager job fed the queue's prepared, encrypted parts, iOS (a background `URLSession` upload task) after. The credential is decided below; the Mi 9T takes the reading. Today a send only resumes on return. **Decided (owner, 2027-01-01): a per-upload ticket.** media-service issues it when the upload session opens, bound to that upload and account, valid 24 h at most, accepted only for sending parts and reading the session status; `complete` and the post creation stay with the page, so the queue row keeps one owner and a send reaches the server in full while the app is away, published on return. Build: the media-service route, then the Android job, then the iOS `URLSession`, as its own pull request after #5630.
+1. **Send while the app is AWAY: Android built (2027-01-02), iOS left** ([contract](../services/media-streaming-upload.md#the-hand-off-to-the-phone-when-the-app-is-left-android-2027-01-02-reversible)): a background `URLSession` upload task over the same ticketed routes. Only the file in flight is handed off; files queued behind it wait for the app until the reading below passes (lead, 2027-01-02).
 2. **The feed thumbnail (WP-W7)**, the one reduction left: it waits for a measurement of what a feed screen weighs now that a photo is ~150-250 KB. The photo setting stays at 1600 px / 0.85 (owner, 2026-12-28, [decision](../decisions/2026-12-29/slow-links-closures-photo-size-c4-video-rendition.md)).
 3. **Readings** (Mi 9T and iPhone 12 on a weak link, app backgrounded mid-send and brought back): the production rate of `[POST-CREATE] post <id> sent again` and `[COMMENT-CREATE] comment <id> sent again` and of `410` on a comment; an edit that adds media (banner "Modifications en attente", second edit refused while the first is queued, delete mid-upload leaves the post untouched); a comment with a picture appears once, Delete in the banner leaves none; on an estate without `queuedWrites` the direct way still works (logged `queuedWrites not served`).
 4. **The stall detector after a reload on a throttled link** (decided 2026-12-24, reversible): the 45 s bound STAYS. It bounds silence, never transfer; the loss of a stall is one part of at most 1 MiB (resume is part-level) and the retry healed. What was missing is evidence: the stall now carries `movedBytes` and the log says `after N of M`, so the next reading tells a link that died mid-part from one starved before its first byte. Raise the bound only if that line shows parts stalling after moving bytes on a link that was still alive (a reading owed on the next throttled-reload run, in prose here, no separate entry).
@@ -60,3 +60,15 @@ The weak-network audit ([weak-network-audit-2026-11-10](../frontend/weak-network
 ### P3 - presence dots from the gateway's push (built 2026-12-29)
 
 Built 2026-12-29 ([chat-gateway-presence](../services/chat-gateway-presence.md#presence-push-decision-2026-12-29-lead-reversible)): a socket that declares `presence-push-1` is told of a user's online and offline edges, and the 10 s poll runs only until the first proving snapshot. **Reading owed, in prose here (no separate entry), on dev with two accounts (the Mi 9T and a web tab):** a dot turns offline within seconds of the other device leaving and online within seconds of its return, a user with two devices stays online when one leaves, and the Network panel shows no `POST /api/presence` every 10 s once proven; against a gateway without the capability the poll still runs.
+
+### Reading owed - an upload goes on after the app is left, on the Mi 9T (1.12.6)
+
+Built 2027-01-02 ([hand-off](../services/media-streaming-upload.md#the-hand-off-to-the-phone-when-the-app-is-left-android-2027-01-02-reversible)); nothing ran on a phone.
+**The lead's, on the first pre-release carrying it, on a throttled link, with a file of several parts:**
+
+1. Start the send, leave the app, wait, open it again.
+2. Start another, swipe the app away from recents, wait, open it again.
+
+Pass, both runs: `CanariAwayUpload` in logcat shows parts answered 200 with the app gone, the reopened app
+sends only what the server does not hold, and the message or post appears once. Record whether the swipe
+run had every part handed over. Delete this section when it is taken.

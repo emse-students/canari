@@ -167,6 +167,10 @@ export class InitUploadSessionBodyDto extends InitChunkedUploadBodyDto {
 
   @IsOptional()
   encoding?: unknown;
+
+  /** `true` asks for an upload ticket (`upload-ticket.ts`). */
+  @IsOptional()
+  ticket?: unknown;
 }
 
 /** `{ chatReelDays, idleFileDays, mediaTombstoneDays }`: the retention durations social-service hands over. */

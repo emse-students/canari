@@ -37,6 +37,8 @@ sourceSets {
         kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/deeplink")
         // The ongoing-call service's transition table and output choice (WP-C-BG-A), same rule.
         kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/call")
+        // The parts an upload left with the phone, and what the server's answers mean (media-streaming-upload.md), same rule.
+        kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/upload")
         // The name a shared file is stored under (share into Canari), same rule.
         kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/share")
         // The orientation modes the video and camera screens request (screen-orientation.md), same rule.

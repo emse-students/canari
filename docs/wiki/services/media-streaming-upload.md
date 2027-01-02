@@ -113,6 +113,48 @@ is not held, the session is kept, the next attempt re-reads the server's list an
 again. Tests: `resumableUpload.test.ts` (captive portal block) and `media.chunkLifecycle.test.ts`;
 each fails without the change. No clock is involved: the discriminator is the content type.
 
+## The upload ticket: parts sent while the app is away (owner, 2027-01-01)
+
+The access token lives in memory only and expires within minutes, so a native uploader cannot show
+it once the app is left. A session opened with `ticket: true` answers a `ticket`: 32 random bytes,
+of which only the SHA-256 is kept, on the session row (migration 005; no new secret).
+
+| | |
+| --- | --- |
+| Header | `X-Upload-Ticket` (never the URL: an access log records URLs) |
+| Opens | `PUT upload/ticket/session/:id/parts/:index` and `GET upload/ticket/session/:id`, of that session only |
+| Never opens | `init`, `complete`, `DELETE`: publishing stays with the account's token |
+| Lifetime | the session's window, capped at 24 h from its opening; the ticket goes with the row |
+| Refusals | 401 missing, wrong or lapsed ticket; 404 session gone |
+| Edge | nginx `^~ /api/media/upload/ticket/`: no `auth_request`, GET and PUT only, identity headers cleared, 10m body |
+
+A ticket buys no longer window: a session that never received a part lapses after 15 min, by token
+or ticket, so a lost opening answer frees its caps. A phone with no network for that long is refused
+and the app reopens when it returns.
+A suspended account's ticket can still add parts to its own open session; it cannot publish them.
+
+## The hand-off to the phone when the app is left (Android; 2027-01-02, reversible)
+
+The ticket is what the decided order ([2026-12-29](../decisions/2026-12-29/slow-links-native-send-while-away-android-first.md))
+needed a contract for. The one chosen, in `awayUpload.ts` and `resumableUpload.ts`:
+
+1. The page asks for a ticket only where the shell can take over (`window.canariUpload`, a
+   [page bridge](../frontend/mobile.md)), and keeps it in the row that already holds the CEK.
+2. When the app leaves the screen it seals every part the server does not hold, parts in flight
+   included (the page may be killed before they land), and gives them to the shell with the ticket, one at
+   a time, each acknowledged once on disk. It starts no new part while away.
+3. The shell writes the ciphertext to `cacheDir/upload-away/<session>/` and runs
+   `AwayUploadWorker` (connected network, expedited from Android 12; no notification). A part file is
+   deleted once the API says it is held; a refusal from the API deletes them all.
+4. On return the page cancels that work, then reads the session: the server is the only authority on
+   what is held. A part in flight on both sides is the same bytes and replaces itself.
+
+A sign-out or a device revoke ends every worker and deletes every part (`canariUpload.cancelAll`).
+
+What the shell cannot do: `complete`. A video whose parts all left while the app was away is
+published when the app is next opened. Only the file being uploaded is handed off; files queued
+behind it wait for the app. iOS is not built (a background `URLSession` is its shape).
+
 ## How to verify
 
 - `upload-session.service.spec.ts` (two replicas over one store, caps, claims, expiry, chunk routes, erasure),

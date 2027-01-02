@@ -28,9 +28,11 @@ import {
   HttpStatus,
   NotFoundException,
   PayloadTooLargeException,
+  UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { PART_MAX_BYTES, UPLOAD_COMPLETING } from './upload-session';
+import { UPLOAD_TICKET_MAX_MS, hashUploadTicket } from './upload-ticket';
 import { erasedOwnerKey } from './erased-owners';
 import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 import type { MediaIndex } from './media-index';
@@ -1859,5 +1861,106 @@ describe('the legacy chunk routes and an erased owner', () => {
     expect(r.stored).toEqual([]);
     expect(r.registered).toEqual([]);
     expect(r.backend.sessions.sessions.has(id)).toBe(false);
+  });
+});
+
+describe('the upload ticket: what a phone sends parts with once the app is left', () => {
+  const open = async (r: Rig, owner = 'alice', ticket: unknown = true) => {
+    const { blob, hex } = blobFor(3000);
+    const answer = await r.svc.init(
+      owner,
+      { totalBytes: blob.length, partBytes: 1024, header: hex, ticket },
+      MAX
+    );
+    return { ...answer, blob };
+  };
+  const put = (r: Rig, ticket: string | undefined, id: string, blob: Buffer, i: number) => {
+    const part = sliceOf(blob, 1024, i);
+    return r.svc.putPartByTicket(ticket, id, i, Readable.from([part]), part.length);
+  };
+
+  it('is minted only when asked for, and only its hash is stored', async () => {
+    const r = rig();
+    const without = await open(r, 'alice', false);
+    expect(without).not.toHaveProperty('ticket');
+    // Only `true` asks: a string is not a request.
+    expect(await open(r, 'alice', 'true')).not.toHaveProperty('ticket');
+    const { ticket, uploadId } = await open(r);
+    expect(ticket).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const row = (await r.meta.sessions.get(uploadId))!.session;
+    expect(row.ticketHash).toBe(hashUploadTicket(ticket!));
+    expect(JSON.stringify(row)).not.toContain(ticket);
+  });
+
+  it('adds parts and reads which are held, and the opener completes what it sent', async () => {
+    const r = rig();
+    const { ticket, uploadId, totalParts, blob } = await open(r);
+    for (let i = 0; i < totalParts; i++) await put(r, ticket, uploadId, blob, i);
+    const held = await r.svc.statusByTicket(ticket, uploadId);
+    expect(held.received).toEqual([...Array(totalParts).keys()]);
+    const { mediaId } = await r.svc.complete('alice', uploadId);
+    expect(r.stored.find((o) => o.id === mediaId)!.bytes.equals(blob)).toBe(true);
+  });
+
+  it('frees a ticketed session that received nothing after the short window', async () => {
+    const r = rig();
+    const { ticket, uploadId, expiresAt } = await open(r);
+    const row = (await r.meta.sessions.get(uploadId))!.session;
+    expect(expiresAt).toBe(row.createdAt + 15 * 60 * 1000);
+    const now = jest.spyOn(Date, 'now').mockReturnValue(expiresAt);
+    await expect(r.svc.statusByTicket(ticket, uploadId)).rejects.toThrow(NotFoundException);
+    now.mockRestore();
+  });
+
+  it('holds it for its whole window once a first part arrived by ticket', async () => {
+    const r = rig();
+    const { ticket, uploadId, blob } = await open(r);
+    await put(r, ticket, uploadId, blob, 0);
+    const row = (await r.meta.sessions.get(uploadId))!.session;
+    expect((await r.svc.statusByTicket(ticket, uploadId)).expiresAt).toBe(row.expiresAt);
+  });
+
+  it('opens no other session, and nothing without it', async () => {
+    const r = rig();
+    const mine = await open(r);
+    const other = await open(r, 'bob');
+    const none = await open(r, 'alice', false);
+    for (const [ticket, id] of [
+      [mine.ticket, other.uploadId],
+      [mine.ticket, none.uploadId],
+      ['x'.repeat(43), mine.uploadId],
+      [undefined, mine.uploadId],
+    ] as const) {
+      await expect(put(r, ticket, id, mine.blob, 0)).rejects.toThrow(UnauthorizedException);
+      await expect(r.svc.statusByTicket(ticket, id)).rejects.toThrow(UnauthorizedException);
+    }
+    expect(r.staged).toEqual([]);
+  });
+
+  it('lapses after 24 hours even if the session window is longer', async () => {
+    const r = rig();
+    const { ticket, uploadId } = await open(r);
+    const row = (await r.meta.sessions.get(uploadId))!.session;
+    const now = jest.spyOn(Date, 'now').mockReturnValue(row.createdAt + UPLOAD_TICKET_MAX_MS);
+    // The session itself is held longer, as a configured window could.
+    const store = r.meta.sessions as unknown as { sessions: Map<string, StoredSession> };
+    store.sessions.get(uploadId)!.expiresAt = row.createdAt + 2 * UPLOAD_TICKET_MAX_MS;
+    await expect(r.svc.statusByTicket(ticket, uploadId)).rejects.toThrow('Upload ticket expired');
+    now.mockRestore();
+  });
+
+  it('dies with its session', async () => {
+    const r = rig();
+    const { ticket, uploadId, blob } = await open(r);
+    await r.svc.cancel('alice', uploadId);
+    await expect(put(r, ticket, uploadId, blob, 0)).rejects.toThrow(NotFoundException);
+  });
+
+  it('refuses a part of the wrong length, like the token route', async () => {
+    const r = rig();
+    const { ticket, uploadId } = await open(r);
+    await expect(
+      r.svc.putPartByTicket(ticket, uploadId, 0, Readable.from([Buffer.alloc(10)]), 10)
+    ).rejects.toThrow(BadRequestException);
   });
 });

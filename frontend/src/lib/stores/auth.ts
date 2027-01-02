@@ -36,6 +36,7 @@ import {
 } from '$lib/mobile/appSiteAssociation';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { discardSharedOut } from '$lib/sharing/shareOutCleanup';
+import { eraseAwayUploads } from '$lib/utils/awayUpload';
 import { eraseAccountShortcuts } from '$lib/sharing/shareTargetsNative';
 import { endMailOnSignOut } from '$lib/mail/mailSignOut';
 import { owedMailSendCountOnDevice } from '$lib/mail/mailOutboxSlots';
@@ -2183,6 +2184,8 @@ async function clearAuthUnderway(
     .catch((e: unknown) => alog(`link preview reset on sign-out failed: ${String(e)}`));
   // And the decrypted file the last share out of Canari left in the cache (phone apps).
   void discardSharedOut('signed out');
+  // And the parts of a file the phone was still sending for the app (Android), with their worker.
+  eraseAwayUploads('signed out');
   // And a share INTO Canari still waiting: it must never land in the account signed in next.
   void eraseIncomingShare('signed out');
   // And the shortcuts the phone holds for THIS account - the share sheet's suggestions and the

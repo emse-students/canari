@@ -452,8 +452,8 @@ grep -qF 'include /etc/nginx/edge/targets/mesh-media-service.entrie[s];' "$MESH_
 fixed="$(grep -c 'set \$upstream_media' "$FRONTEND_NGINX" || true)"
 # shellcheck disable=SC2016
 sent="$(grep -c 'proxy_pass http://\$target_media_service' "$FRONTEND_NGINX" || true)"
-if [ "$media_sides" = 2 ] && [ "$fixed" = 0 ] && [ "$sent" = 4 ] && grep -q '^ROTATION_SIDE_SERVICES=.*media-service' "$ROLLING"; then
-  ok "media-service is a side service: both proxies read its optional entry, and all 4 frontend locations send to its target"
+if [ "$media_sides" = 2 ] && [ "$fixed" = 0 ] && [ "$sent" = 5 ] && grep -q '^ROTATION_SIDE_SERVICES=.*media-service' "$ROLLING"; then
+  ok "media-service is a side service: both proxies read its optional entry, and all 5 frontend locations (the upload-ticket route included) send to its target"
 else
   fail "media-service's side files are not wired (sides=$media_sides, fixed addresses=$fixed, locations on the target=$sent)"
 fi

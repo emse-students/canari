@@ -76,6 +76,11 @@ const RELATIONS: ReadonlyArray<readonly [name: string, file: string]> = [
   ['media_chunk_upload_parts', '004_media_chunk_uploads.sql'],
 ];
 
+/** The columns the boot checks that came after their table, each with its migration file. */
+const COLUMNS: ReadonlyArray<readonly [table: string, column: string, file: string]> = [
+  ['media_upload_sessions', 'ticket_hash', '005_media_upload_ticket.sql'],
+];
+
 /** What the replica does when its liveness lock is lost, and the lock space (a spec isolates its own). */
 export interface LivenessOptions {
   /**
@@ -304,6 +309,17 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
       throw new Error(
         `media index relations absent (${absent.join(', ')}): ${files.map((f) => `apps/media-service/src/migrations/${f}`).join(', ')} not applied to this database - refusing to start`
       );
+    }
+    for (const [table, column, file] of COLUMNS) {
+      const { rows: found } = await this.pool.query(
+        `SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = $2 AND NOT attisdropped`,
+        [table, column]
+      );
+      if (found.length === 0) {
+        throw new Error(
+          `media index column absent (${table}.${column}): apps/media-service/src/migrations/${file} not applied to this database - refusing to start`
+        );
+      }
     }
     this.logger.log('[INDEX] the media index tables are present');
   }

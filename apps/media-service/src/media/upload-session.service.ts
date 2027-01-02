@@ -35,7 +35,9 @@ import {
   NotFoundException,
   PayloadTooLargeException,
   UnprocessableEntityException,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { UPLOAD_TICKET_MAX_MS, mintUploadTicket, uploadTicketMatches } from './upload-ticket';
 import { Readable, Transform, Writable, type TransformCallback } from 'stream';
 import { pipeline } from 'stream/promises';
 import { v4 as uuidv4 } from 'uuid';
@@ -226,10 +228,18 @@ export class UploadSessionService {
       partBytes: unknown;
       header: unknown;
       encoding?: unknown;
+      /** `true`: also mint an upload ticket (`upload-ticket.ts`) for a background uploader. */
+      ticket?: unknown;
     },
     maxBytes: number,
     issuedAt?: number
-  ): Promise<{ uploadId: string; partBytes: number; totalParts: number; expiresAt: number }> {
+  ): Promise<{
+    uploadId: string;
+    partBytes: number;
+    totalParts: number;
+    expiresAt: number;
+    ticket?: string;
+  }> {
     // Nothing staged, nothing reserved for an erased owner's old credential (`issuedAt`, the token's
     // mint): its `complete` would be refused anyway. A person who came back opens sessions as anyone.
     await this.media.assertOwnerNotErased(ownerId, issuedAt, 'upload session init');
@@ -264,6 +274,7 @@ export class UploadSessionService {
     // them for nothing, so this is not awaited.
     void this.disposeExpired();
 
+    const minted = input.ticket === true ? mintUploadTicket() : null;
     const now = Date.now();
     const session: StoredSession = {
       id: uuidv4(),
@@ -274,7 +285,10 @@ export class UploadSessionService {
       ...(shape.headerHex ? { headerHex: shape.headerHex } : { encoding: SINGLE_BLOCK_ENCODING }),
       createdAt: now,
       expiresAt: now + this.ttlMs,
+      // A ticket buys no longer window: every Android session carries one, and one whose opening
+      // answer was lost must free its caps after the short window. The first part touches it.
       touched: false,
+      ...(minted ? { ticketHash: minted.ticketHash } : {}),
       completingBoot: null,
       // Counted against its opener only until the budget below has been reserved.
       budgetPending: true,
@@ -313,14 +327,63 @@ export class UploadSessionService {
       );
     }
     this.logger.log(
-      `Upload session ${session.id} opened by ${ownerId}: ${total} bytes in ${totalParts} part(s) of ${part} (class=${input.retentionClass ?? 'unclassified'}, ${shape.headerHex ? 'segmented-v1' : SINGLE_BLOCK_ENCODING})`
+      `Upload session ${session.id} opened by ${ownerId}: ${total} bytes in ${totalParts} part(s) of ${part} (class=${input.retentionClass ?? 'unclassified'}, ${shape.headerHex ? 'segmented-v1' : SINGLE_BLOCK_ENCODING}${minted ? ', with an upload ticket' : ''})`
     );
     return {
       uploadId: session.id,
       partBytes: part,
       totalParts,
       expiresAt: effectiveSessionExpiry(session, this.emptyTtlMs),
+      ...(minted ? { ticket: minted.ticket } : {}),
     };
+  }
+
+  /**
+   * {@link putPart} for a caller holding the session's upload ticket instead of the account's token:
+   * the ticket names the session, the session names the owner, and every check of a part applies.
+   */
+  async putPartByTicket(
+    ticket: string | undefined,
+    id: string,
+    index: unknown,
+    body: Readable,
+    contentLength: number | undefined
+  ): Promise<{ index: number; receivedCount: number }> {
+    const ownerId = await this.ownerOfTicket(ticket, id);
+    return this.putPart(ownerId, id, index, body, contentLength);
+  }
+
+  /** {@link status} for a caller holding the session's upload ticket. */
+  async statusByTicket(ticket: string | undefined, id: string) {
+    return this.status(await this.ownerOfTicket(ticket, id), id);
+  }
+
+  /**
+   * The owner of the session `id`, if `ticket` is its own and still honoured: 401 for a missing,
+   * wrong or lapsed ticket (the uploader stops and leaves the rest to the app), 404 for a session
+   * that is gone.
+   */
+  private async ownerOfTicket(ticket: string | undefined, id: string): Promise<string> {
+    if (!UUID_REGEX.test(id)) throw new BadRequestException('Invalid uploadId');
+    if (!ticket) {
+      this.logger.warn(`Ticketed request for session ${id} carried no ticket`);
+      throw new UnauthorizedException('Missing upload ticket');
+    }
+    const found = await this.store.get(id);
+    if (!found || isChunkSession(found.session)) {
+      this.logger.warn(`Ticketed request for session ${id}: not found or expired`);
+      throw new NotFoundException('Upload session not found or expired');
+    }
+    const { ticketHash, createdAt, ownerId } = found.session;
+    if (!ticketHash || !uploadTicketMatches(ticket, ticketHash)) {
+      this.logger.warn(`Ticketed request for session ${id} refused: not this session's ticket`);
+      throw new UnauthorizedException('Invalid upload ticket');
+    }
+    if (createdAt + UPLOAD_TICKET_MAX_MS <= Date.now()) {
+      this.logger.warn(`Ticketed request for session ${id} refused: the ticket has lapsed`);
+      throw new UnauthorizedException('Upload ticket expired');
+    }
+    return ownerId;
   }
 
   /** The 429 of an open-session cap, with the counts it was judged on. */

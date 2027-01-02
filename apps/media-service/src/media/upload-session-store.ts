@@ -87,6 +87,8 @@ export interface StoredSession {
    * staging cap of other members, who would be refused by a session that is about to vanish.
    */
   budgetPending: boolean;
+  /** SHA-256 hex of the session's upload ticket ((`upload-ticket.ts`)); absent without one. */
+  ticketHash?: string;
 }
 
 /**
