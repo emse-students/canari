@@ -67,10 +67,11 @@ services:
     logging: *logging
     # THE PIN THE RELEASE DEPLOYS, written literally so Dependabot can move it (2026-11-13). A
     # pre-release puts the test stack on it, a stable puts production on it, through
-    # deploy-stack.sh, which writes this tag into the stack's `.env` line AUTHENTIK_TAG - the host's
-    # copy of this file still reads `${AUTHENTIK_TAG}` - and restarts only when what RUNS differs.
+    # deploy-stack.sh, which writes `<version>@sha256:<digest>` into the stack's `.env` line
+    # AUTHENTIK_TAG - the host's copy of this file still reads `${AUTHENTIK_TAG}` - and restarts only
+    # when what RUNS differs.
     # The worker names the SAME image; deploy-stack.sh refuses a pair that differs.
-    image: ghcr.io/goauthentik/server:2026.11.1
+    image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
     restart: unless-stopped
     command: server
     env_file:
@@ -152,7 +153,7 @@ services:
 
   worker:
     logging: *logging
-    image: ghcr.io/goauthentik/server:2026.11.1
+    image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
     restart: unless-stopped
     command: worker
     # STILL root, and no longer for the reason it was: the Docker socket below is gone. What is

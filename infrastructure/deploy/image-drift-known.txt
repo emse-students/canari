@@ -5,5 +5,7 @@
 # only with a reason written into the entry it points at. docs/wiki/infrastructure/authentik.md.
 # `absent` in place of the running image: the service is pinned and deliberately not running yet, and
 # the row holds only while nothing of it runs.
+# The two rows below wait for hand steps on the test stack: the release writes only its `.env`, never
+# creates a service and never recreates a database. Deadline 2027-01-31; the steps are in the entry.
 miconnect-test postgresql postgres:16-alpine 2027-01-31 docs/wiki/backlog.d/authentik-and-identity-provider-operations.md
 miconnect-test gate absent 2027-01-31 docs/wiki/backlog.d/authentik-and-identity-provider-operations.md

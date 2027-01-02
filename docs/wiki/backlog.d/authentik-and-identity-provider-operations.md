@@ -29,8 +29,8 @@ its own project name and domain and runs **PostgreSQL 16 on the volume `database
 `authentik-compose-params.test.sh` (volume names do not move). **Left:** the test stack on 18 (the 2026-10-31
 procedure, [authentik](../infrastructure/authentik.md#database-and-backup)); the release copying that file and
 refusing a named volume that does not exist yet (a new volume is a data migration, never a deploy), an
-owner-held change to `deploy-stack.sh`; then the `.env` line and its interpolation can go; and moving the
-`2027-01-31` dates of `image-drift-known.txt` WITH a reason if the stacks are not done by then.
+owner-held change to `deploy-stack.sh`; then the `.env` line and its interpolation can go.
+
 **The test stack's move to 18, by hand in its directory** (the old volume `database` stays untouched, so it is the
 rollback):
 
@@ -49,9 +49,14 @@ rollback):
 Before the repository's file is ever copied whole to the test stack, its `.env` needs `MICONNECT_PROJECT`,
 `AUTHENTIK_URL_DOMAIN` and every variable the file requires, `MICONNECT_READER_TOKEN` included (any value: dev has
 no reader), and `database_18` must exist. Then delete the `postgresql` row of `image-drift-known.txt`.
-**Date moved 2026-12-27 (2026-12-31 to 2027-01-31):** both rows need lead work on the live test and dev stacks (the
-PostgreSQL 18 procedure, the gate deploy) that no repo change can do, and the stacks were not reached before the
-deadline; the warning stays visible, the row stays an exact-image match.
+
+**Why the two rows of `image-drift-known.txt` are still there (read 2027-01-02):** no repository change can
+remove them. The release writes one file of the stack (`.env`; the runner cannot write the directory), never
+creates a service that is not running (the `gate`) and never recreates a database (PostgreSQL 16). Each takes a
+hand step on the test stack, by the lead or the owner: the move to 18 below, then
+[the gate](#p3---the-dev-and-test-miconnect-stacks-run-the-in-app-browser-gate). **Deadline 2027-01-31**, the day the rows turn
+the daily `drift` job red (set 2026-12-27, not moved since).
+
 Mechanism: [authentik](../infrastructure/authentik-release-deploy.md).
 
 ### P3 - The dev and test MiConnect stacks run the in-app-browser gate

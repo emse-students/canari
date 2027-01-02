@@ -39,29 +39,37 @@ ak_pin_image() {
     echo "server ($server) and worker ($worker) pin different images" >&2
     return 1
   fi
-  # A DIGEST CAN NEVER BE DEPLOYED: the host's compose builds the reference from AUTHENTIK_TAG alone,
-  # so `config --images` would never name a pin carrying `@sha256:` and every release would stop.
+  # THE DIGEST TRAVELS IN `AUTHENTIK_TAG`: the host's compose appends that line to the repository
+  # after a `:`, so `<version>@sha256:<digest>` renders the pinned reference with no change to it. A
+  # digest with no tag leaves nothing to write there, nor a version to order.
   case "$server" in *@*)
-    echo "the authentik pin carries a digest ($server); the host's compose builds the image from AUTHENTIK_TAG alone and can never run it - pin a tag" >&2
-    return 1
+    if ! [[ "$server" =~ ^[^@]+:[^@/:]+@sha256:[0-9a-f]{64}$ ]]; then
+      echo "the authentik pin ($server) is not <repository>:<version>@sha256:<64 hex>" >&2
+      return 1
+    fi
     ;;
   esac
   printf '%s\n' "$server"
 }
 
-# ak_tag_of <image-reference>  - the tag (digest and repository dropped); empty when there is none.
+# ak_tag_of <image-reference>  - what follows the repository's `:`, i.e. the value the release writes
+# in `AUTHENTIK_TAG`: the tag, with its `@sha256:` digest when the reference has one. Empty when there
+# is no tag.
 ak_tag_of() {
-  local ref="${1%%@*}" last
+  local ref="${1%%@*}" digest="" last
+  case "$1" in *@*) digest="@${1#*@}" ;; esac
   last="${ref##*/}"
-  case "$last" in *:*) printf '%s\n' "${last##*:}" ;; *) printf '\n' ;; esac
+  case "$last" in *:*) printf '%s\n' "${last##*:}$digest" ;; *) printf '\n' ;; esac
 }
 
-# ak_is_version <tag> - authentik's calendar versions, `2026.8.5`.
-ak_is_version() { [[ "$1" =~ ^[0-9]+(\.[0-9]+)+$ ]]; }
+# ak_is_version <tag>[@<digest>] - authentik's calendar versions, `2026.8.5`; a digest is not part of
+# the version.
+ak_is_version() { [[ "${1%%@*}" =~ ^[0-9]+(\.[0-9]+)+$ ]]; }
 
-# ak_version_gt <a> <b> - true when a is strictly newer than b (both versions).
+# ak_version_gt <a> <b> - true when a is strictly newer than b (both versions, digests ignored).
 ak_version_gt() {
-  [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]
+  local a="${1%%@*}" b="${2%%@*}"
+  [ "$a" != "$b" ] && [ "$(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -n 1)" = "$a" ]
 }
 
 # ak_repo_of <image-reference>  - the repository, tag and digest dropped (`reg:5000/a/b:1@sha256:x` ->
@@ -455,7 +463,9 @@ ak_base_url_notes() {
 #                 that does not compare: not the normal flow, and not a failure either - refusing it
 #                 would refuse every later pre-release of the same version.
 ak_rehearsal_verdict() {
-  local prod="$1" test="$2" pin="$3"
+  # VERSIONS ONLY: what is rehearsed is a version's migrations, which a rebuild under a new digest
+  # does not change.
+  local prod="${1%%@*}" test="${2%%@*}" pin="${3%%@*}"
   if [ -z "$prod" ] || [ -z "$test" ] || [ -z "$pin" ]; then
     echo "fail:a running tag could not be read (production '${prod:-?}', test '${test:-?}', pin '${pin:-?}')"
   elif [ "$prod" = "$pin" ] || [ "$test" = "$prod" ]; then
