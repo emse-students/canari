@@ -83,21 +83,21 @@ skip apps/chat-delivery-service/src/migrations/250_drop_dm_group_members_role.sq
 replay apps/chat-delivery-service/src/migrations/251_device_group_membership_further_device_asked_at.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/chat-delivery-service/src/migrations/276_pin_verifier_scheme.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS
 replay apps/chat-delivery-service/src/migrations/277_device_group_membership_self_join_claimed_at.sql SET timeout, ADD COLUMN IF NOT EXISTS
-skip apps/chat-delivery-service/src/migrations/280_fresh_database_matches_live.sql a function body names DELETE, not schema-only
+skip apps/chat-delivery-service/src/migrations/280_fresh_database_matches_live.sql a function body names DROP, not schema-only
 skip apps/chat-delivery-service/src/migrations/281_fresh_database_matches_live_types.sql DO $$ is not schema-only
 replay apps/core-service/src/migrations/001_user_notes.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/002_user_notes_encrypted.sql ADD COLUMN IF NOT EXISTS
-skip apps/core-service/src/migrations/003_auth_sessions.sql a function body names DELETE, not schema-only
+skip apps/core-service/src/migrations/003_auth_sessions.sql DO $$ is not schema-only
 replay apps/core-service/src/migrations/004_platform_config_payment_provider.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/005_auth_session_device.sql ADD COLUMN IF NOT EXISTS
-skip apps/core-service/src/migrations/006_platform_announcements.sql a function body names DELETE, not schema-only
+skip apps/core-service/src/migrations/006_platform_announcements.sql DO $$ is not schema-only
 replay apps/core-service/src/migrations/007_user_blocks.sql CREATE TABLE, CREATE INDEX
 replay apps/core-service/src/migrations/008_user_miconnect_profile.sql ADD COLUMN IF NOT EXISTS, CREATE INDEX
 replay apps/core-service/src/migrations/009_profile_changes.sql CREATE TABLE, CREATE INDEX
 replay apps/core-service/src/migrations/010_profile_correction_requests.sql CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS
 skip apps/core-service/src/migrations/011_platform_config_drop_stripe.sql UPDATE platform_config SET is not schema-only
 replay apps/core-service/src/migrations/012_account_erasure_jobs.sql CREATE TABLE, CREATE INDEX
-skip apps/core-service/src/migrations/013_restore_credentials.sql a function body names DELETE, not schema-only
+skip apps/core-service/src/migrations/013_restore_credentials.sql DO $$ is not schema-only
 skip apps/core-service/src/migrations/014_platform_config_calls_mode.sql ADD CONSTRAINT outside a transaction, or not after its own DROP IF EXISTS, is not schema-only
 skip apps/core-service/src/migrations/015_platform_config_lives_mode.sql ADD CONSTRAINT outside a transaction, or not after its own DROP IF EXISTS, is not schema-only
 replay apps/core-service/src/migrations/016_session_push_endings.sql CREATE TABLE, CREATE INDEX
@@ -146,6 +146,7 @@ replay apps/core-service/src/migrations/059_platform_config_retention_media_tomb
 skip apps/core-service/src/migrations/060_drop_platform_config_group_calls_mode.sql ALTER TABLE platform_config is not schema-only
 skip apps/core-service/src/migrations/061_fresh_database_matches_live.sql a function body names DROP, not schema-only
 skip apps/core-service/src/migrations/062_fresh_database_matches_live_types.sql DO $$ is not schema-only
+skip apps/core-service/src/migrations/063_drop_users_pre_wp3.sql DROP TABLE IF is not schema-only
 replay apps/media-service/src/migrations/001_media_index.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS
 replay apps/media-service/src/migrations/002_media_upload_ledger.sql SET timeout, CREATE SEQUENCE, CREATE TABLE, CREATE INDEX
 replay apps/media-service/src/migrations/003_media_upload_sessions.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS
@@ -231,19 +232,19 @@ skip apps/social-service/src/migrations/081_forms_soft_delete_submissions_fk.sql
 replay apps/social-service/src/migrations/082_channel_cleared_marks.sql transaction wrapper, ADD COLUMN IF NOT EXISTS
 skip apps/social-service/src/migrations/083_manage_bookings.sql UPDATE association_members SET is not schema-only
 skip apps/social-service/src/migrations/084_submissions_payment_request_and_fulfilment.sql UPDATE submissions SET is not schema-only
-skip apps/social-service/src/migrations/085_form_files.sql a function body names DELETE, not schema-only
-skip apps/social-service/src/migrations/087_bookings.sql a function body names DELETE, not schema-only
+skip apps/social-service/src/migrations/085_form_files.sql DO $$ is not schema-only
+skip apps/social-service/src/migrations/087_bookings.sql DO $$ is not schema-only
 skip apps/social-service/src/migrations/088_booking_participant_withdraw_delay.sql DO $$ is not schema-only
 replay apps/social-service/src/migrations/089_channel_members_user_index.sql transaction wrapper, CREATE INDEX
 replay apps/social-service/src/migrations/090_channel_message_client_id.sql transaction wrapper, ADD COLUMN IF NOT EXISTS, CREATE INDEX, CREATE TABLE
-skip apps/social-service/src/migrations/091_lives.sql a function body names DELETE, not schema-only
-skip apps/social-service/src/migrations/092_booking_files_and_poster.sql a function body names DELETE, not schema-only
+skip apps/social-service/src/migrations/091_lives.sql DO $$ is not schema-only
+skip apps/social-service/src/migrations/092_booking_files_and_poster.sql DO $$ is not schema-only
 replay apps/social-service/src/migrations/093_channel_message_fanout.sql transaction wrapper, CREATE TABLE
 skip apps/social-service/src/migrations/094_live_announced_at.sql a function body names UPDATE, not schema-only
 skip apps/social-service/src/migrations/096_personal_republication_requests.sql a function body names DELETE, not schema-only
 skip apps/social-service/src/migrations/097_live_moderation.sql ADD CONSTRAINT outside a transaction, or not after its own DROP IF EXISTS, is not schema-only
-skip apps/social-service/src/migrations/098_live_chat.sql a function body names DELETE, not schema-only
-skip apps/social-service/src/migrations/099_live_strikes_and_reported_chat_lines.sql a function body names DELETE, not schema-only
+skip apps/social-service/src/migrations/098_live_chat.sql DO $$ is not schema-only
+skip apps/social-service/src/migrations/099_live_strikes_and_reported_chat_lines.sql DO $$ is not schema-only
 replay apps/social-service/src/migrations/100_association_lydia_business_key.sql ADD COLUMN IF NOT EXISTS
 skip apps/social-service/src/migrations/101_product_checkouts.sql DO $$ is not schema-only
 replay apps/social-service/src/migrations/102_submissions_organiser_notified.sql transaction wrapper, ADD COLUMN IF NOT EXISTS
@@ -290,7 +291,7 @@ skip apps/social-service/src/migrations/143_account_bells_copy_push_mutes.sql a 
 skip apps/social-service/src/migrations/144_calendar_event_presentation.sql ALTER TABLE association_calendar_events is not schema-only
 skip apps/social-service/src/migrations/145_forms_status.sql DO $$ is not schema-only
 replay apps/social-service/src/migrations/146_form_drafts.sql SET timeout, CREATE TABLE, ADD COLUMN IF NOT EXISTS, CREATE INDEX
-skip apps/social-service/src/migrations/147_poster_spaces_and_zones.sql a function body names DELETE, not schema-only
+skip apps/social-service/src/migrations/147_poster_spaces_and_zones.sql a function body names UPDATE, not schema-only
 replay apps/social-service/src/migrations/148_profile_birthdays.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 replay apps/social-service/src/migrations/149_community_nicknames.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/150_channel_roles_display_label.sql SET timeout, ADD COLUMN IF NOT EXISTS
@@ -412,5 +413,5 @@ replay apps/social-service/src/migrations/274_canaquiz_answers_drop_game_fk.sql 
 replay apps/social-service/src/migrations/275_canaquiz_record_answer.sql SET timeout, CREATE OR REPLACE FUNCTION
 replay apps/social-service/src/migrations/277_lydia_cashier_add_attempts.sql SET timeout, CREATE TABLE, CREATE INDEX
 replay apps/social-service/src/migrations/278_media_delete_outbox_cause.sql SET timeout, ADD COLUMN IF NOT EXISTS
-skip apps/social-service/src/migrations/279_fresh_database_matches_live.sql a function body names DELETE, not schema-only
+skip apps/social-service/src/migrations/279_fresh_database_matches_live.sql a function body names DROP, not schema-only
 skip apps/social-service/src/migrations/280_fresh_database_matches_live_types.sql DO $$ is not schema-only

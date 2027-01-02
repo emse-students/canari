@@ -38,12 +38,12 @@ export class PostNotification {
    * `PostAnnounceScheduler.announceAssociationPost`): stored, never served
    * (`withholdPublishingMember`). A mention in an association's post stores no member at all.
    */
-  @Column({ nullable: true })
+  @Column({ type: 'uuid', nullable: true })
   associationId: string | null;
 
   /** Denormalized alongside `actorName`, same staleness tradeoff: a later logo change does not
    *  retroactively rewrite an old notification's picture. */
-  @Column({ nullable: true })
+  @Column({ type: 'text', nullable: true })
   associationLogoUrl: string | null;
 
   @Column()

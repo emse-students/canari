@@ -35,6 +35,8 @@ BEGIN
     CREATE INDEX "IDX_revoked_device_user" ON public.revoked_device ("userId");
   END IF;
 
+  -- The uniqueness stays: the index of the same name and columns is created just below, in this one
+  -- atomic block, and a failure to create it undoes the removal.
   IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.device_signature_key'::regclass AND conname = 'UQ_device_signature_key') THEN
     ALTER TABLE public.device_signature_key DROP CONSTRAINT "UQ_device_signature_key";
   END IF;
@@ -44,6 +46,13 @@ BEGIN
   END IF;
 
   IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.group_invites'::regclass AND conname = 'UQ_10d879ff6ab405de7a646a53e00') THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_index d
+                     JOIN pg_index t ON t.indrelid = d.indrelid AND t.indexrelid <> d.indexrelid
+                                    AND t.indkey::text = d.indkey::text
+                                    AND t.indisunique AND t.indisvalid AND t.indpred IS NULL
+                    WHERE d.indexrelid = (SELECT conindid FROM pg_constraint WHERE conrelid = 'public.group_invites'::regclass AND conname = 'UQ_10d879ff6ab405de7a646a53e00')) THEN
+      RAISE EXCEPTION 'UQ_10d879ff6ab405de7a646a53e00 would be the last unique index on its columns of group_invites: refused';
+    END IF;
     ALTER TABLE public.group_invites DROP CONSTRAINT "UQ_10d879ff6ab405de7a646a53e00";
   END IF;
 
@@ -52,6 +61,13 @@ BEGIN
   END IF;
 
   IF to_regclass('public."IDX_354c637bb0d652be8a51aed42c"') IS NOT NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_index d
+                     JOIN pg_index t ON t.indrelid = d.indrelid AND t.indexrelid <> d.indexrelid
+                                    AND t.indkey::text = d.indkey::text
+                                    AND t.indisunique AND t.indisvalid AND t.indpred IS NULL
+                    WHERE d.indexrelid = 'public."IDX_354c637bb0d652be8a51aed42c"'::regclass) THEN
+      RAISE EXCEPTION 'IDX_354c637bb0d652be8a51aed42c would be the last unique index on its columns of mls_commit_log: refused';
+    END IF;
     DROP INDEX "IDX_354c637bb0d652be8a51aed42c";
   END IF;
 

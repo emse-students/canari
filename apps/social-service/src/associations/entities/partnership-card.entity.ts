@@ -51,7 +51,7 @@ export class PartnershipCard {
   @Column({ default: true })
   isActive: boolean;
 
-  @Column({ type: 'varchar', nullable: true })
+  @Column({ type: 'varchar', length: 500, nullable: true })
   iconUrl: string | null;
 
   /** Media-service UUID for GET /api/media/public/:id (opaque blob in Garage). */
@@ -62,9 +62,9 @@ export class PartnershipCard {
   @Column({ length: 30, nullable: true })
   badgeText: string | null;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 
-  @UpdateDateColumn()
+  @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
 }

@@ -26,6 +26,6 @@ export class UserBlock {
   @Column({ type: 'varchar', length: 255 })
   blockedId!: string;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
 }

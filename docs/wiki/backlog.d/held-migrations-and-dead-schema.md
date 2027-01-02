@@ -18,14 +18,15 @@ that carried the baselines said so for all 305 (62 chat-delivery, 44 core, 4 med
 than the baselines, and now log "the baseline itself is recorded".
 
 **Proof 2 was read 2027-01-02**: both estates differed from baseline + newer files in 90 real places; the
-`*_fresh_database_matches_live*` migrations bring that to one, `users_pre_wp3`
+`*_fresh_database_matches_live*` migrations and held core `063` (drop of `users_pre_wp3`, owner, 2027-01-02)
+bring that to none
 ([detail](../infrastructure/migration-baseline.md#proof-2-read-2027-01-02-and-the-repair-migrations)).
 
 **Left, in this order:**
 
-1. The three held `..._types` files get their approval lines and a release applies all six.
-2. The lead re-runs `compare` on dumps of both estates: the only difference left is `users_pre_wp3`, whose
-   fate is the owner's.
+1. The lead takes an encrypted backup of `users_pre_wp3`, the four held files (the three `..._types` and
+   core `063`) get their approval lines, and a release applies all seven.
+2. The lead re-runs `compare` on dumps of both estates: it must exit 0.
 3. Then, and only then, the deletion pull request: the files go, the `canari:replaces` lines stay (they
    are what the "past" check reads, from the ledger, never from disk), and `canari:cut` may move.
 

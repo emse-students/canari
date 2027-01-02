@@ -31,6 +31,6 @@ export class WorkspaceInvite {
   @Column({ default: false })
   revoked: boolean;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 }

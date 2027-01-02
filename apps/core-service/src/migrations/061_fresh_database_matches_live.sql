@@ -50,6 +50,13 @@ BEGIN
   END IF;
 
   IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.user_blocks'::regclass AND conname = 'UQ_fc74151c76df192714f76b2a2e1') THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_index d
+                     JOIN pg_index t ON t.indrelid = d.indrelid AND t.indexrelid <> d.indexrelid
+                                    AND t.indkey::text = d.indkey::text
+                                    AND t.indisunique AND t.indisvalid AND t.indpred IS NULL
+                    WHERE d.indexrelid = (SELECT conindid FROM pg_constraint WHERE conrelid = 'public.user_blocks'::regclass AND conname = 'UQ_fc74151c76df192714f76b2a2e1')) THEN
+      RAISE EXCEPTION 'UQ_fc74151c76df192714f76b2a2e1 would be the last unique index on its columns of user_blocks: refused';
+    END IF;
     ALTER TABLE public.user_blocks DROP CONSTRAINT "UQ_fc74151c76df192714f76b2a2e1";
   END IF;
 
@@ -62,6 +69,13 @@ BEGIN
   END IF;
 
   IF to_regclass('public."IDX_3967bde6eed75a8f8309971fa7"') IS NOT NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_index d
+                     JOIN pg_index t ON t.indrelid = d.indrelid AND t.indexrelid <> d.indexrelid
+                                    AND t.indkey::text = d.indkey::text
+                                    AND t.indisunique AND t.indisvalid AND t.indpred IS NULL
+                    WHERE d.indexrelid = 'public."IDX_3967bde6eed75a8f8309971fa7"'::regclass) THEN
+      RAISE EXCEPTION 'IDX_3967bde6eed75a8f8309971fa7 would be the last unique index on its columns of restore_credentials: refused';
+    END IF;
     DROP INDEX "IDX_3967bde6eed75a8f8309971fa7";
   END IF;
 

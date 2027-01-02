@@ -36,6 +36,6 @@ export class GroupInvite {
   @Column({ default: false })
   revoked: boolean;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 }

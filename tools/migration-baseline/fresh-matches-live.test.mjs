@@ -85,6 +85,16 @@ const INDEXES = {
   IDX_dm_user_dismissed_groups_user: '("userId")',
 };
 
+/** Each unique index or constraint a repair removes: its service, table, and the twin that keeps it unique. */
+const TWINS = [
+  ['chat-delivery', 'mls_commit_log', 'IDX_mls_commit_log_group_epoch'],
+  ['chat-delivery', 'group_invites', 'idx_group_invites_token'],
+  ['core', 'restore_credentials', 'uq_restore_credentials_session'],
+  ['core', 'user_blocks', 'IDX_user_blocks_pair'],
+  ['social', 'minesweeper_scores', 'REL_4a5c921b75fb3874e7c818a76c'],
+  ['social', 'workspace_invites', 'idx_workspace_invites_token'],
+];
+
 /** Doubles production and dev both carry, so a fresh database carries them too. */
 const LIVE_DOUBLES = [
   'purchase_records: IDX_40189675ab265373734104b7e1, IDX_purchase_records_userId',
@@ -189,6 +199,45 @@ describe('a fresh database holds the schema of the live estates', () => {
 
   test('no entity decorator left a second copy of an index: the only doubles are the live ones', async () => {
     expect(await duplicateIndexes(fresh)).toEqual(LIVE_DOUBLES);
+  });
+
+  test(
+    'MUTATION: a repair refuses to remove the last unique index on a set of columns',
+    async () => {
+      const db = await buildFromBaseline({ baselines, newer: without });
+      try {
+        for (const [service, table, twin] of TWINS) {
+          const path = repairs.find(
+            (f) => f.startsWith(`apps/${service}-service/`) && !f.endsWith('_types.sql')
+          );
+          // runMigrationFile ends with ROLLBACK, which puts the removed twin back.
+          await db.exec('BEGIN');
+          await db.exec(
+            twin.startsWith('REL_')
+              ? `ALTER TABLE "${table}" DROP CONSTRAINT "${twin}"`
+              : `DROP INDEX "${twin}"`
+          );
+          await expect(
+            runMigrationFile(db, path, readFileSync(join(REPO, path), 'utf8'))
+          ).rejects.toThrow(new RegExp(`last unique index on its columns of ${table}`));
+        }
+      } finally {
+        await db.close();
+      }
+    },
+    10 * MINUTES
+  );
+
+  test('the WP3 backup table is removed where it exists, and its file is a no-op where it does not', async () => {
+    const path = 'apps/core-service/src/migrations/063_drop_users_pre_wp3.sql';
+    const sql = readFileSync(join(REPO, path), 'utf8');
+    const there = async () =>
+      (await fresh.query("SELECT to_regclass('public.users_pre_wp3') IS NOT NULL AS t")).rows[0].t;
+    await fresh.exec('CREATE TABLE users_pre_wp3 (id varchar(255))');
+    expect(await there()).toBe(true);
+    await runMigrationFile(fresh, path, sql);
+    expect(await there()).toBe(false);
+    await runMigrationFile(fresh, path, sql);
   });
 
   test(

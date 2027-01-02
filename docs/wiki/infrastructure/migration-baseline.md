@@ -88,8 +88,10 @@ chain is a no-op there, while on the estates it built the table. `check` cannot 
 baselines with that same order). The estates were right; a FRESH database was wrong.
 
 The files named `*_fresh_database_matches_live*` repair it (chat-delivery `280`/`281`, core `061`/`062`,
-social `279`/`280`). With them `compare` on both dumps reports **1 difference**: `users_pre_wp3`, a backup
-table of a past repair that holds user rows (dropping it is the owner's).
+social `279`/`280`). One table remained, `users_pre_wp3`: the copy of the accounts' profile columns taken by
+hand before the WP3 profile backfill. The owner decided to drop it (2027-01-02): held core `063`, applied only
+after the lead has taken an encrypted backup of the table. With all seven files, `compare` on both dumps
+reports **no difference**.
 
 | What a fresh database lacked or had wrong | Repair |
 | --- | --- |
@@ -100,8 +102,12 @@ table of a past repair that holds user rows (dropping it is the owner's).
 | 4 UNIQUE constraints where the estates hold a unique index | constraint dropped (`UQ_device_signature_key` re-created as an index) |
 | 35 indexes built from entity decorators | dropped, and the decorators removed; the unique ones the estates enforce under a hand-written name now carry that name |
 
-- **Every statement is guarded on the catalog**, so on the estates each file reads the catalog and does
-  nothing. Measured by loading each dump into PGlite and running the six files in one open transaction: the
+- **A unique index or constraint is removed only while another unique index covers the same columns**, or the
+  file raises and changes nothing.
+- **The entities declare the live column types**, so a database built by `synchronize` (the integration
+  suites) has them too.
+- **Every statement of the six repairs is guarded on the catalog**, so on the estates each file reads the catalog and does
+  nothing. Measured by loading each dump into PGlite and running the six repair files in one open transaction: the
   dump, every object id and relation file node unchanged, no lock above `ACCESS SHARE`.
   `fresh-matches-live.test.mjs` pins the result and the no-op second run.
 - **The baselines are not touched** (frozen at their cut), so the duplicates are created then dropped on a

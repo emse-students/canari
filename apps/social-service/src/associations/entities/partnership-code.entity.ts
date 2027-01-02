@@ -32,6 +32,6 @@ export class PartnershipCode {
   @Column({ type: 'timestamptz', nullable: true })
   claimedAt: Date | null;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 }

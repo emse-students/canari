@@ -167,6 +167,13 @@ BEGIN
   END IF;
 
   IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.workspace_invites'::regclass AND conname = 'UQ_52c6f7f77e04ee30c5ff3f0012f') THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_index d
+                     JOIN pg_index t ON t.indrelid = d.indrelid AND t.indexrelid <> d.indexrelid
+                                    AND t.indkey::text = d.indkey::text
+                                    AND t.indisunique AND t.indisvalid AND t.indpred IS NULL
+                    WHERE d.indexrelid = (SELECT conindid FROM pg_constraint WHERE conrelid = 'public.workspace_invites'::regclass AND conname = 'UQ_52c6f7f77e04ee30c5ff3f0012f')) THEN
+      RAISE EXCEPTION 'UQ_52c6f7f77e04ee30c5ff3f0012f would be the last unique index on its columns of workspace_invites: refused';
+    END IF;
     ALTER TABLE public.workspace_invites DROP CONSTRAINT "UQ_52c6f7f77e04ee30c5ff3f0012f";
   END IF;
 
@@ -187,6 +194,13 @@ BEGIN
   END IF;
 
   IF to_regclass('public."IDX_4a5c921b75fb3874e7c818a76c"') IS NOT NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_index d
+                     JOIN pg_index t ON t.indrelid = d.indrelid AND t.indexrelid <> d.indexrelid
+                                    AND t.indkey::text = d.indkey::text
+                                    AND t.indisunique AND t.indisvalid AND t.indpred IS NULL
+                    WHERE d.indexrelid = 'public."IDX_4a5c921b75fb3874e7c818a76c"'::regclass) THEN
+      RAISE EXCEPTION 'IDX_4a5c921b75fb3874e7c818a76c would be the last unique index on its columns of minesweeper_scores: refused';
+    END IF;
     DROP INDEX "IDX_4a5c921b75fb3874e7c818a76c";
   END IF;
 

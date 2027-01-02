@@ -26,6 +26,6 @@ export class AssociationRoleHistory {
   @Column({ type: 'int', default: 0, name: 'sort_order' })
   sortOrder: number;
 
-  @CreateDateColumn({ name: 'created_at' })
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 }
