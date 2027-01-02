@@ -50,6 +50,17 @@ describe('sendFrameFromThisTab when the lead leaves during the send (review of #
     }),
   });
 
+  it("gives the follower the leader's author proof, so its own row can keep it", async () => {
+    delegateCommitToLeader.mockResolvedValue({
+      status: 'done',
+      value: { receivedAt: 42, authorProof: 'Ag==' },
+    });
+    await expect(sendFrameFromThisTab(leadLostService(), GROUP, BYTES)).resolves.toEqual({
+      receivedAt: 42,
+      authorProof: new Uint8Array([2]),
+    });
+  });
+
   it('hands the gesture to the leader tab, which sends it and answers its time', async () => {
     delegateCommitToLeader.mockResolvedValue({ status: 'done', value: { receivedAt: 42 } });
     const svc = leadLostService();
@@ -132,6 +143,7 @@ describe("the leader half when the lead leaves it while it runs a follower's fra
     };
     await expect(frameHandoverExecutors(() => svc)['emit-frame'](OP)).resolves.toEqual({
       receivedAt: 77,
+      authorProof: 'Ag==',
     });
   });
 

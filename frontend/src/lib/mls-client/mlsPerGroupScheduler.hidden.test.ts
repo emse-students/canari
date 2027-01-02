@@ -72,4 +72,19 @@ describe('a phase that spent its time hidden is not stuck', () => {
     expect(stuck()).toHaveLength(1);
     expect(stuck()[0]).toContain('60s on screen (+30s hidden)');
   });
+
+  it('books a hidden drain per await, so a log names the one that was slow', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    setVisibility('hidden');
+    const scheduler = new MlsPerGroupScheduler('web');
+    scheduler.enqueue(msg('group-a'));
+    let finish = () => {};
+    const drained = scheduler.drain(() => new Promise<void>((r) => (finish = r)));
+    await vi.advanceTimersByTimeAsync(40_000);
+    finish();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await drained;
+    const line = info.mock.calls.map(String).find((l) => l.includes('Drain complete'));
+    expect(line).toMatch(/hidden 40000 ms; .*handling frames 40000 ms/);
+  });
 });

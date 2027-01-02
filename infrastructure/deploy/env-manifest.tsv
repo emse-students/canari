@@ -91,7 +91,7 @@ AGENDA_SIGNING_KEY	required	required	secret:AGENDA_SIGNING_KEY	calendar subscrip
 LIVE_REPORT_SIGNING_KEY	required	required	secret:LIVE_REPORT_SIGNING_KEY	a reported live chat line cannot be signed, so every chat-line report is refused 503 and nothing is kept for staff
 ALLOW_ORIGIN	computed	computed	computed	the chat-gateway and the call-service refuse every client's socket, or the gateway's CORS accepts every origin on earth
 CALL_E2E_ENCRYPTION	literal	literal	literal:false	nothing - it is off in both environments
-QUEUED_PAYLOAD_SHARED_WRITES	literal	literal	literal:false	nothing - a key-group frame is queued inline per seat; turned true only in a release AFTER the one shipping its readers (docs/wiki/services/chat-delivery.md)
+QUEUED_PAYLOAD_SHARED_WRITES	literal	literal	literal:true	nothing - a key-group frame is queued inline per seat, as before the writer was turned on; never point a rollback at a release older than 1.5.0 (docs/wiki/services/chat-delivery-mls-key-group-frames.md)
 INTERNAL_SECRET	warn	warn	secret:INTERNAL_SECRET	social and form push notifications are disabled, and an owner's device delete answers 503 (chat-delivery cannot ask core-service to end the device's sessions)
 EXTERNAL_API_KEY	warn	warn	secret:EXTERNAL_API_KEY	the external profile API rejects every request, so Sky sees nothing
 SKY_API_KEY	warn	warn	secret:SKY_API_KEY	the Sky parrainage tree on profiles is empty

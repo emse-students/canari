@@ -487,12 +487,12 @@ else
     fail "CALL_E2E_ENCRYPTION is not false"
   fi
 
-  # The key-group shared-payload WRITER ships OFF, behind its readers (chat-delivery.md, migration
-  # 034): turning it on is a deliberate edit of this expectation in a LATER release, never a default.
-  if grep -q '^QUEUED_PAYLOAD_SHARED_WRITES=false$' "$out"; then
-    pass "QUEUED_PAYLOAD_SHARED_WRITES is the literal false - the readers ship before the writer"
+  # The key-group shared-payload WRITER is ON: its readers (migration 034) have been in production
+  # since 1.5.0, so no rollback target predates them (chat-delivery-mls-key-group-frames.md).
+  if grep -q '^QUEUED_PAYLOAD_SHARED_WRITES=true$' "$out"; then
+    pass "QUEUED_PAYLOAD_SHARED_WRITES is the literal true - the readers shipped first"
   else
-    fail "QUEUED_PAYLOAD_SHARED_WRITES is not false"
+    fail "QUEUED_PAYLOAD_SHARED_WRITES is not true"
   fi
 
   # DEPLOY_BUILD must never be written in production: /api/version reports `build`, and production's

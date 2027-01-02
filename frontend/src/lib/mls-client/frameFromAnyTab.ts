@@ -120,7 +120,9 @@ export async function openHandedOver(sealed: HandedOverBytes): Promise<Uint8Arra
 
 /**
  * Sends one application frame from whichever tab the gesture is made in, and resolves with the
- * server's acceptance time - see the module comment.
+ * server's acceptance time and the author proof mls-core signed the frame with - the proof a sender
+ * keeps beside its own row, since MLS never hands it the frame back. `authorProof` is absent when a
+ * leader tab of an older build answered a follower without it. See the module comment.
  *
  * A SEND BEGUN WHILE THIS TAB LED AND REFUSED BECAUSE THE LEAD LEFT DURING IT (`sendMessage`'s
  * `FollowerTabSendError('lead-lost')`: nothing was posted) is handed to the leader like any
@@ -136,7 +138,7 @@ export async function sendFrameFromThisTab(
   groupId: string,
   bytes: Uint8Array,
   options: { messageId?: string; delivery?: HandedFrameDelivery } = {}
-): Promise<{ receivedAt: number | null }> {
+): Promise<{ receivedAt: number | null; authorProof?: Uint8Array }> {
   const delivery = options.delivery ?? 'visible';
   if (mlsGestureHost().runsHere()) {
     try {
@@ -146,7 +148,7 @@ export async function sendFrameFromThisTab(
         options.messageId,
         DELIVERY[delivery]
       );
-      return { receivedAt: sent.receivedAt };
+      return { receivedAt: sent.receivedAt, authorProof: sent.authorProof };
     } catch (e) {
       if (!(e instanceof FollowerTabSendError) || e.refusal !== 'lead-lost') throw e;
       console.warn(
@@ -182,8 +184,11 @@ export async function sendFrameFromThisTab(
     );
     throw new FrameNotHandedError(groupId, answer.value.unsent);
   }
-  console.debug(`[SEND] ${groupId.slice(0, 8)}... frame sent by the leader tab for this one`);
-  return answer.value;
+  const { receivedAt, authorProof } = answer.value;
+  console.debug(
+    `[SEND] ${groupId.slice(0, 8)}... frame sent by the leader tab for this one${authorProof ? '' : ' (no author proof answered)'}`
+  );
+  return { receivedAt, ...(authorProof ? { authorProof: fromBase64(authorProof) } : {}) };
 }
 
 /** The leader half: sends a frame a follower handed over, on this tab's own state. */
@@ -221,7 +226,10 @@ export function frameHandoverExecutors(
         return { unsent: 'lead-lost' };
       }
       console.debug(`[SEND] ${op.groupId.slice(0, 8)}... frame sent for a follower tab`);
-      return { receivedAt: sent.receivedAt };
+      return {
+        receivedAt: sent.receivedAt,
+        ...(sent.authorProof ? { authorProof: toBase64(sent.authorProof) } : {}),
+      };
     },
   };
 }

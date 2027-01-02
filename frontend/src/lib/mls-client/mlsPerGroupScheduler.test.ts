@@ -30,6 +30,16 @@ describe('the drain summary line', () => {
     expect(drainCompleteLine(148, 9927.4)).toBe('[QUEUE] Drain complete: 148 frame(s) in 9927 ms');
   });
 
+  it('says where the time went only for a drain that ran partly hidden', () => {
+    const spent = { lockMs: 1, handlerMs: 20_000, yieldMs: 3, closeMs: 40_000.4 };
+    expect(drainCompleteLine(2, 60_004, { hiddenMs: 0, ...spent })).toBe(
+      '[QUEUE] Drain complete: 2 frame(s) in 60004 ms'
+    );
+    expect(drainCompleteLine(2, 60_004, { hiddenMs: 59_000, ...spent })).toBe(
+      '[QUEUE] Drain complete: 2 frame(s) in 60004 ms (hidden 59000 ms; waiting for the lock 1 ms, handling frames 20000 ms, yielding 3 ms, closing 40000 ms)'
+    );
+  });
+
   it('is written ONCE per drain, at INFO, counting every frame handed to the handler', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.spyOn(console, 'log').mockImplementation(() => {});

@@ -35,14 +35,16 @@ need no backfill. `reportQueueDepth` sizes a shared record by its payload. The a
 lists `queued_payload` beside `queued_message`.
 
 The switch is read once at boot by `readSharedPayloadWrites`: unset or `false` is OFF, anything else
-stops the boot. The manifest row is the literal `false`.
+stops the boot. The manifest row is the literal `true` on both estates (2027-01-02): the readers have been
+in production since 1.5.0. The compose files fall back to `false`.
 
 ## Rules in force
 
-- The readers ship before the writer: the writer stays OFF until the release carrying the join is the
-  stable in production, then a pull request flips the manifest row (and the expectation in
-  `.github/scripts/tests/deploy-env.test.sh`), never an operator, because an older image would serve a
-  shared record as an empty frame, the device would ACK it and the message would be lost.
+- The readers shipped before the writer (the join is in every stable since 1.5.0), and the switch is a
+  manifest row a pull request changes (with the expectation in `.github/scripts/tests/deploy-env.test.sh`),
+  never an operator: an image older than the join would serve a shared record as an empty frame, the
+  device would ACK it and the message would be lost. **So a rollback never targets a release before
+  1.5.0.** Turning the switch back off is safe: shared records already written are still read.
 - A missing payload is withheld, never served empty, because the device would ACK it and delete the only
   evidence of the loss.
 - One collector is enough because a payload's reference set only shrinks; a future writer that points a

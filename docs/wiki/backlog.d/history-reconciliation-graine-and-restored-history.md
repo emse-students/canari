@@ -44,18 +44,15 @@ notifications those drains raise came 23-50 s late, and `[ROWS_OWED] A decrypt w
 appeared 5 times. The STUCK alarm no longer counts hidden time (`visibleClock.ts`), which removed a false
 line but did not make hidden work faster.
 
-**Surveyed 2026-12-31 (nothing changed, nothing guessable left):** every yield on the inbound drain path
-(`yieldToMainThread` in the drain loop, `runSaveEncrypted`, the archive walk) already races a
-`MessageChannel` round trip against `requestAnimationFrame`, which a hidden tab does not clamp; the only
-`setTimeout` sleeps near it (`ackRetry` backoff, the 30 ms tab-leader claim) are on failure or claim paths,
-not per frame. So the remaining candidates are the encrypt/crypto worker round trip and the IndexedDB
-transactions, and naming which one a hidden Firefox tab throttles needs a measurement this repo cannot
-make statically. **Blocked on:** one hidden-tab capture of a drain with the per-await timings (add a timing
-to the worker round trip and the checkpoint transaction, read on a dev account with a tab left hidden for
-a minute). **Owed:** name the awaits a hidden tab throttles (a `setTimeout` yield, the encrypt worker round trip, an
-IndexedDB transaction; the drain summary carries its time, a STUCK line carries `(+Ns hidden)`), then take
-them off the hidden path. A notification is the essential (charter principle 2) and must not wait for a
-checkpoint.
+**Instrumented 2027-01-02** (survey of 2026-12-31: every yield on the drain path already races a
+`MessageChannel` round trip, so the remaining candidates are the encrypt worker round trip and the IndexedDB
+transactions). A drain that ran partly hidden now says where its time went
+(`[QUEUE] Drain complete: ... (hidden ...; waiting for the lock, handling frames, yielding, closing)`), and a
+checkpoint that ran partly hidden says `export and seal` against `IndexedDB transaction`
+(`[MLS] checkpoint ran partly hidden`).
+**Owed:** one capture on a dev account with a Firefox tab left hidden through a drain, then take the await
+those lines name off the hidden path. A notification is the essential (charter principle 2) and must not
+wait for a checkpoint.
 
 ### P2 - A new device's restore is paced by one member device adding it group by group
 
@@ -99,16 +96,11 @@ Owed:
   proving every stored external commit's path leaf names its committer (the server now refuses one that does
   not);
 - one rig run of a paged history answer ([channel-encryption §4.4](../protocols/channel-encryption.md#44-joining-and-what-a-share-link-is-worth));
-- turn the shared-payload writer on: `QUEUED_PAYLOAD_SHARED_WRITES` is still `false` in every compose file
-  (`infrastructure/docker-compose.prod.yml:296`), a pull request flipping it in a later release, then one
-  re-measure of the queue's bytes ([chat-delivery](../services/chat-delivery.md#a-key-group-frame-is-stored-once-migration-034-2026-10-22)).
+- one re-measure of the queue's bytes once a release carrying the shared-payload writer (turned on
+  2027-01-02) has run for a while ([key-group frames](../services/chat-delivery-mls-key-group-frames.md)).
 
 ### P3 - what the 1.4.1 dev campaign left unexplained or noisy
 
-- **Restored notices** are built (2027-01-01, [history-reconciliation](../protocols/history-reconciliation.md)): the
-  frame's proof is kept on a redrawable notice, verified and the sentence redrawn locally; an unprovable notice is
-  kept MARKED unverified, never shown as unmarked relayed prose (deep review). Left: the ACTING device's own notice row carries no proof (`sendFrameFromThisTab` returns none), so only a
-  member's copy proves it.
 - **The rig's own probe lines** (JOIN_*, WELCOME_REQ, DISCOVERY, 409/400/403 probes, DEVICE_KEY, refresh
   lines of a minted device) are not declared as expected by the ADM and DEV rows: one harness allowlist PR.
   **Blocked on:** the exact lines. The allowlist is `ROW_RULES` in `tools/cross-client-harness/srvlog.mjs`,

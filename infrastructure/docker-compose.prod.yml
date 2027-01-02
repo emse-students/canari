@@ -308,8 +308,8 @@ services:
       # API for a group call past the mesh cap. Unset: the Cloudflare SFU leg is unavailable, no boot failure.
       CLOUDFLARE_SFU_APP_ID: ${CLOUDFLARE_SFU_APP_ID:-}
       CLOUDFLARE_SFU_APP_SECRET: ${CLOUDFLARE_SFU_APP_SECRET:-}
-      # The key-group shared-payload WRITER (migration 034). A literal of env-manifest.tsv: false
-      # until a release AFTER the one shipping its readers. Neither true nor false: no boot.
+      # The key-group shared-payload WRITER (migration 034). A literal of env-manifest.tsv (true, its
+      # readers shipped in 1.5.0); the fallback here is off. Neither true nor false: no boot.
       QUEUED_PAYLOAD_SHARED_WRITES: ${QUEUED_PAYLOAD_SHARED_WRITES:-false}
       TURN_URL: ${TURN_URL:-}
       TURN_USERNAME: ${TURN_USERNAME:-}

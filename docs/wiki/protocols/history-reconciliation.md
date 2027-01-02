@@ -1581,7 +1581,7 @@ event is APPLIED, not at vetting.
 
 **THE RULE (deep review, 2027-01-01): an unprovable notice NEVER shows the relayer's prose unmarked.** A
 relayer chooses whether to send a proof, so "no proof" cannot be a way to be believed: a notice with no
-proof (an older sender, the acting device's own row, which MLS never hands back), one this device cannot
+proof (an older sender, or an acting device's own row written before 2027-01-02), one this device cannot
 check, or one whose valid signature does not match the row (another id, an event that draws no notice) is
 kept and MARKED `restoredUnverified`, exactly as before notices carried a proof. Only a signature that
 does not hold is refused as forged. The proof stays ONLY on a notice the frame itself can vouch for
@@ -1591,8 +1591,11 @@ unverified, never as a forgery. **The mark is DRAWN on every branch** (deep revi
 an invitation card and a user-sender row whose content is a system envelope all show the same marker and
 string as an ordinary bubble (`MessageBubble.svelte`'s `unverifiedMark`, fed by `ChatMessageGroups`); an
 unverified card never names an inviter (the Join action stays, the server authorizes it). A grant is checked
-against the SIGNING device, as live. Not built: the acting device's own row carries no proof
-(`sendFrameFromThisTab` returns none), so only a member's copy proves. Tests:
+against the SIGNING device, as live. **The acting device's own row carries the proof too** (2027-01-02):
+`sendFrameFromThisTab` returns the author proof of the frame it sent (a follower tab gets it from the
+leader's handover answer) and `sendVisibleNotice` records it with the bytes it encrypted, as the outbox
+does for a text. A leader tab of an older build answers none, and that row is written without one, said by
+a `[NOTICE] ... no author proof` line. Tests: `visibleNotices.test.ts`,
 `restoredAuthorship.test.ts` (the three attacks: a forged system row, a real notice stripped of its proof
 and rewritten, a forged message relabelled as system), `systemMessageHandler.noticeTime.test.ts`.
 

@@ -164,7 +164,7 @@ interface DelegatedCommitResults {
    * request, nothing was posted.
    */
   'emit-frame':
-    | { receivedAt: number | null }
+    | { receivedAt: number | null; authorProof?: string }
     | { unopened: HandoverUnopened }
     | { unsent: HandoverUnsent };
   /**

@@ -12,8 +12,26 @@ import { takeLeadHold } from '$lib/mls-client/leadHolds';
  * the open conversation receives the drain's rows) - once per drain, never per frame. The prefix
  * `[QUEUE] Drain complete` is what the cross-client rig counts.
  */
-export function drainCompleteLine(frames: number, elapsedMs: number): string {
-  return `[QUEUE] Drain complete: ${frames} frame(s) in ${Math.round(elapsedMs)} ms`;
+export function drainCompleteLine(frames: number, elapsedMs: number, spent?: DrainSpent): string {
+  const line = `[QUEUE] Drain complete: ${frames} frame(s) in ${Math.round(elapsedMs)} ms`;
+  // ONLY FOR A DRAIN THAT RAN PARTLY HIDDEN: a hidden tab's drains took 50-100 s (owner web log
+  // 1.8.3) and nothing said which await was throttled. A drain watched on screen keeps its line.
+  if (!spent || spent.hiddenMs <= 0) return line;
+  const ms = (n: number) => `${Math.round(n)} ms`;
+  return `${line} (hidden ${ms(spent.hiddenMs)}; waiting for the lock ${ms(spent.lockMs)}, handling frames ${ms(spent.handlerMs)}, yielding ${ms(spent.yieldMs)}, closing ${ms(spent.closeMs)})`;
+}
+
+/** Where a drain's wall time went, per await kind, beside how much of it the page was hidden. */
+export interface DrainSpent {
+  hiddenMs: number;
+  /** Waiting for the MLS mutex. */
+  lockMs: number;
+  /** In the frame handlers: decrypt (worker round trip) and what each frame writes. */
+  handlerMs: number;
+  /** In the yields between two frames. */
+  yieldMs: number;
+  /** In `onDrainEnd`: the store flush and the checkpoint. */
+  closeMs: number;
 }
 
 /** Sentinel bucket key for messages without a `groupId`. */
@@ -1139,6 +1157,16 @@ export class MlsPerGroupScheduler {
     this.isDraining = true;
     // For the drain's one summary line only (`drainCompleteLine`): nothing is decided on it.
     const drainStartedAt = performance.now();
+    const drainWatch = startVisibleStopwatch();
+    const spent = { lockMs: 0, handlerMs: 0, yieldMs: 0, closeMs: 0 };
+    const timed = async <T>(kind: keyof typeof spent, run: () => Promise<T>): Promise<T> => {
+      const from = performance.now();
+      try {
+        return await run();
+      } finally {
+        spent[kind] += performance.now() - from;
+      }
+    };
     let framesHandled = 0;
     const stats = this.getStats();
     console.log(
@@ -1169,7 +1197,9 @@ export class MlsPerGroupScheduler {
         if (msg.isWelcome) {
           framesHandled++;
           this.welcomedInDrain.add(msg.groupId ?? MLS_QUEUE_ORPHAN_KEY);
-          await this.guarded(`processMessage (Welcome, ${where})`, () => processMessage(msg));
+          await timed('handlerMs', () =>
+            this.guarded(`processMessage (Welcome, ${where})`, () => processMessage(msg))
+          );
         } else {
           // The ACQUISITION is guarded separately from the work, and the two must not nest:
           // wrapping `runUnderMlsLock` whole made a hung handler report BOTH labels, which is
@@ -1185,8 +1215,8 @@ export class MlsPerGroupScheduler {
           // NULL WHEN A COMMIT HOLDS THIS FRAME BACK - picked before that commit was granted, it
           // would otherwise hold the drain for the whole commit, the frames of every other group
           // with it. Put back, still pending, and picked again once the commit's end resumes it.
-          const release = await this.guarded(`mlsLock (${where})`, () =>
-            this.acquireMlsLockForFrame(picked.key)
+          const release = await timed('lockMs', () =>
+            this.guarded(`mlsLock (${where})`, () => this.acquireMlsLockForFrame(picked.key))
           );
           if (release === null) {
             this.putBack(picked);
@@ -1196,7 +1226,9 @@ export class MlsPerGroupScheduler {
           }
           try {
             framesHandled++;
-            await this.guarded(`processMessage (${where})`, () => processMessage(msg));
+            await timed('handlerMs', () =>
+              this.guarded(`processMessage (${where})`, () => processMessage(msg))
+            );
           } finally {
             release();
           }
@@ -1212,16 +1244,20 @@ export class MlsPerGroupScheduler {
         this.announceLeadGroupDrained(picked.key, hooks);
 
         if (this.getPendingCount() > 0) {
-          await this.guarded('yieldToMainThread', () => yieldToMainThread());
+          await timed('yieldMs', () =>
+            this.guarded('yieldToMainThread', () => yieldToMainThread())
+          );
         }
       }
     } finally {
       try {
         // The flush sits in front of `isDraining = false` and cannot be moved behind it (see
         // `guarded`), so it is the single most dangerous await in the class.
-        await this.guarded('onDrainEnd', async () => {
-          await hooks?.onDrainEnd?.(pendingAtStart > 0);
-        });
+        await timed('closeMs', () =>
+          this.guarded('onDrainEnd', async () => {
+            await hooks?.onDrainEnd?.(pendingAtStart > 0);
+          })
+        );
       } catch (e) {
         console.error('[QUEUE] onDrainEnd failed:', e);
       }
@@ -1234,7 +1270,12 @@ export class MlsPerGroupScheduler {
       this.welcomedInDrain.clear();
       this.notifyIdle();
       this.notifyGroupIdle();
-      console.info(drainCompleteLine(framesHandled, performance.now() - drainStartedAt));
+      console.info(
+        drainCompleteLine(framesHandled, performance.now() - drainStartedAt, {
+          hiddenMs: drainWatch.hiddenMs(),
+          ...spent,
+        })
+      );
     }
   }
 

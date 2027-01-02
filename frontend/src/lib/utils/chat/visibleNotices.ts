@@ -17,6 +17,7 @@
  * @see docs/wiki/protocols/history-reconciliation.md#the-acting-device-writes-its-own-notice
  */
 import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
+import { recordOwnAuthorship } from '$lib/crypto/messageAuthorship';
 import type { IMlsService } from '$lib/mlsService';
 import { encodeAppMessage, mkVisibleSystem } from '$lib/proto/codec';
 import { mkNoticeEnvelope, parseEnvelope, serializeEnvelope, type NoticeSpec } from '$lib/envelope';
@@ -234,7 +235,8 @@ export async function sendVisibleNotice(
   // From whichever tab acts: a follower's gesture hands its notice to the leader (`frameFromAnyTab`).
   // The frame's own id rides the send (and the hand-over to the leader tab): the server keeps a
   // receipt of it, which is what dates a group picture statement made next to this frame.
-  const sent = await sendFrameFromThisTab(mlsService, groupId, encodeAppMessage(frame), {
+  const bytes = encodeAppMessage(frame);
+  const sent = await sendFrameFromThisTab(mlsService, groupId, bytes, {
     messageId: frame.messageId,
   });
   if (noOwnRow)
@@ -254,9 +256,22 @@ export async function sendVisibleNotice(
       `[NOTICE] ${event} sent in ${groupId.slice(0, 8)}… but the server answered no receive time - this device's own row ${frame.messageId.slice(0, 8)} is ordered by its sentAt alone, unlike every member's copy`
     );
   }
+  // THE FRAME'S OWN SIGNATURE STAYS WITH THE ACTING DEVICE'S ROW TOO, as on every member's
+  // (`writeNotice`): a bundle relays it, and a device restoring the row verifies the signed event
+  // instead of marking the notice unverified. The row id is the signed frame's id, and every event
+  // that reaches here is redrawable (`isRedrawableNoticeEvent`).
+  const authorship = sent.authorProof
+    ? recordOwnAuthorship(bytes, sent.authorProof, groupId)
+    : undefined;
+  if (!authorship) {
+    console.warn(
+      `[NOTICE] ${event} in ${groupId.slice(0, 8)}… came back with no author proof - this device's own row is written without one, and a device restoring it from this device marks it unverified`
+    );
+  }
   try {
     await own.addMessageToChat(SYSTEM_SENDER_ID, text, own.contactName, {
       isSystem: true,
+      ...(authorship ? { authorship } : {}),
       messageId: frame.messageId,
       timestamp: new Date(frame.sentAt),
       ...(sent.receivedAt !== null ? { serverTimestamp: sent.receivedAt } : {}),

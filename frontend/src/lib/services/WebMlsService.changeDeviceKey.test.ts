@@ -5,6 +5,11 @@
  * logged "done".
  */
 const saveMlsState = vi.hoisted(() => vi.fn());
+/** What the checkpoint's stopwatch reads as hidden time. */
+const hidden = vi.hoisted(() => ({ ms: 0 }));
+vi.mock('$lib/utils/visibleClock', () => ({
+  startVisibleStopwatch: () => ({ hiddenMs: () => hidden.ms, visibleMs: () => 0 }),
+}));
 
 vi.mock('../workers/mlsKeyPackage.worker?worker', () => ({ default: class {} }));
 vi.mock('$lib/mls-client/mlsWasmLoader', async (importOriginal) => ({
@@ -107,6 +112,23 @@ describe('WebMlsService.writeCheckpoint', () => {
       warn.mockRestore();
     }
   );
+
+  it('says which await held a checkpoint that ran partly hidden, and nothing otherwise', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    saveMlsState.mockResolvedValueOnce('written');
+    await writeCheckpoint();
+    expect(info).not.toHaveBeenCalled();
+    hidden.ms = 900;
+    saveMlsState.mockResolvedValueOnce('written');
+    await writeCheckpoint();
+    hidden.ms = 0;
+    expect(info).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /partly hidden \(900 ms\): export and seal \d+ ms, IndexedDB transaction \d+ ms/
+      )
+    );
+    info.mockRestore();
+  });
 
   it('hands the latch to the write, read at its put after this capture and its seal', async () => {
     saveMlsState.mockResolvedValueOnce('written');
