@@ -110,6 +110,17 @@ export function refreshProtocolOf(declared: string | undefined): RefreshProtocol
 }
 
 /**
+ * The query parameter by which a client says it HELD a signed-in user when it asked (`held=1`). An
+ * empty `Cookie` header from a browser is an anonymous first visit or a credential that was lost, and
+ * only the client knows which, so it says so. It decides the LEVEL of one refusal line and nothing
+ * else. Its twin is `REFRESH_HELD_PARAM` in `frontend/src/lib/stores/auth.ts`.
+ */
+export const REFRESH_HELD_PARAM = 'held';
+
+/** The value a client holding a user sends; anything else, absence included, states nothing. */
+export const REFRESH_HELD_VALUE = '1';
+
+/**
  * The first build that sends NO refresh from a signed-out cold start when the credential it carries
  * is empty (`recoverSessionWithoutSavedUser`, frontend, 2026-12-02). It first shipped in
  * `1.8.6-alpha.1`, so that pre-release is the floor.

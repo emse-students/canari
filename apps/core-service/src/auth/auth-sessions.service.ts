@@ -10,6 +10,17 @@ import { EndedSession, SessionEndCause, SessionPushEndService } from './session-
 /** Idle lifetime of a session. Every successful refresh pushes the deadline forward. */
 export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
 
+/** How many of an account's newest sessions a refused refresh lists as evidence. */
+const REFUSAL_EVIDENCE_SESSIONS = 5;
+
+/** What the presented refresh token says about itself, for the report of a refusal only. */
+export interface PresentedCredential {
+  /** The token's subject, as signed by this service. */
+  userId: string;
+  /** When the token was signed (`iat`): its last rotation. Null when it carries none. */
+  issuedAt: Date | null;
+}
+
 /**
  * Lifetime of a PASSING-COMPUTER session ({@link AuthSession.visitor}, owner decision of 2026-12-03),
  * ABSOLUTE: counted from the sign-in, and no refresh moves it (review of #4427). An idle window alone
@@ -347,7 +358,8 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
     sessionId: string,
     presentedTokenId: string,
     protocol: RefreshProtocol,
-    client: SessionClientInfo = {}
+    client: SessionClientInfo = {},
+    presented?: PresentedCredential
   ): Promise<RotateResult> {
     const now = new Date();
     const nextExpiresAt = expiryFrom(now, false);
@@ -398,7 +410,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
       const revoked = await this.revokedSessions.findOne({ where: { sessionId } });
       if (revoked) {
         this.logger.warn(
-          `Refresh refused sid=${sessionId} user=${revoked.userId} - the session was ended by its owner revoking device ${revoked.deviceId}`
+          `Refresh refused sid=${sessionId} user=${revoked.userId.slice(0, 8)} - the session was ended by its owner revoking device ${revoked.deviceId}`
         );
         return { status: 'device-revoked', userId: revoked.userId, deviceId: revoked.deviceId };
       }
@@ -407,8 +419,9 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
       // The caller signs the device out on this answer, so it names which of the two it was. A
       // missing row is a revocation - or a database replaced under the session, as dev's refresh
       // from production does - and it was the one refusal here that left no line (2026-09-28).
+      const evidence = await this.refusedCredentialEvidence(presented, client, now);
       this.logger.warn(
-        `Refresh refused sid=${sessionId} - ${row ? 'session expired' : 'no such session'}`
+        `Refresh refused sid=${sessionId} - ${row ? 'session expired' : 'no such session'}${evidence}`
       );
       return { status: 'unknown' };
     }
@@ -485,9 +498,51 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
     // was first used, because nothing else on the server can separate them.
     const kind = row.previousTokenId === presentedTokenId ? 'previous' : 'older';
     this.logger.warn(
-      `Refresh token replay detected sid=${sessionId} user=${row.userId} presented=${kind} protocol=${protocol} rotatedAgo=${secondsSince(row.rotatedAt, now)} currentReceivedAgo=${secondsSince(row.tokenReceivedAt, now)} - session revoked`
+      `Refresh token replay detected sid=${sessionId} user=${row.userId.slice(0, 8)} presented=${kind} protocol=${protocol} rotatedAgo=${secondsSince(row.rotatedAt, now)} currentReceivedAgo=${secondsSince(row.tokenReceivedAt, now)} - session revoked`
     );
     return { status: 'replayed' };
+  }
+
+  /**
+   * What the refusal of a credential whose session is gone carries, so its causes can be told apart
+   * (a browser once presented the cookie of ANOTHER session, KILL-2, 2026-10-25): whose it was, how
+   * old the presented token is, and that account's newest sessions. A session opened AFTER the token
+   * was signed, by the same user agent, means the browser signed in again and then presented an older
+   * cookie (its jar went back); none means the session was ended (grep
+   * `[PUSH_SESSION_END] ... session=<first 8 of sid>` for the cause) or the database was replaced.
+   * Best-effort: a failed read is said and never changes the answer.
+   */
+  private async refusedCredentialEvidence(
+    presented: PresentedCredential | undefined,
+    client: SessionClientInfo,
+    now: Date
+  ): Promise<string> {
+    if (!presented) return '';
+    const { userId, issuedAt } = presented;
+    const head = ` user=${userId.slice(0, 8)} tokenAge=${secondsSince(issuedAt, now)} ip=${client.ip ?? 'unknown'}`;
+    try {
+      const rows = await this.sessions.find({
+        where: { userId },
+        select: { id: true, createdAt: true, lastUsedAt: true, userAgent: true },
+        order: { createdAt: 'DESC' },
+        take: REFUSAL_EVIDENCE_SESSIONS,
+      });
+      const userAgent = truncateUserAgent(client.userAgent);
+      const others = rows.map((other) => {
+        const newer = issuedAt && other.createdAt.getTime() > issuedAt.getTime() ? 'yes' : 'no';
+        return (
+          `${other.id.slice(0, 8)}(createdAgo=${secondsSince(other.createdAt, now)} ` +
+          `usedAgo=${secondsSince(other.lastUsedAt, now)} ` +
+          `sameUa=${other.userAgent === userAgent ? 'yes' : 'no'} openedAfterToken=${newer})`
+        );
+      });
+      return `${head} userSessions=[${others.join(' ')}]`;
+    } catch (e) {
+      this.logger.warn(
+        `Refusal evidence unreadable user=${userId.slice(0, 8)}: ${e instanceof Error ? e.message : String(e)}`
+      );
+      return `${head} userSessions=unread`;
+    }
   }
 
   /**

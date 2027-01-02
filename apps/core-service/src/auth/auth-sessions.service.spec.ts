@@ -927,6 +927,57 @@ describe('AuthSessionsService', () => {
       warn.mockRestore();
     });
 
+    // THE COOKIE OF ANOTHER SESSION (KILL-2, 2026-10-25): the refusal says whose it was, how old, and
+    // whether that account signed in again after the token was signed - a jar that went back - or not.
+    it('lists the account sessions opened after a refused token was signed', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+      const { service, repo } = makeService();
+      const account = 'abcdefgh-the-rest-of-the-id';
+      const older = await service.create(account, { userAgent: 'Firefox' });
+      repo.rows[0].createdAt = new Date(Date.now() - 3600_000);
+      const newer = await service.create(account, { userAgent: 'Chrome' });
+      await service.create('user-2');
+
+      await service.rotate(
+        '00000000-0000-4000-8000-000000000000',
+        'whatever',
+        'receipt',
+        { userAgent: 'Chrome', ip: '10.0.0.1' },
+        { userId: account, issuedAt: new Date(Date.now() - 60_000) }
+      );
+
+      const line = String(warn.mock.calls.at(-1)?.[0]);
+      expect(line).toContain('no such session user=abcdefgh tokenAge=60s ip=10.0.0.1');
+      expect(line).not.toContain(account);
+      expect(line).toMatch(
+        new RegExp(`${newer.sessionId.slice(0, 8)}\\([^)]*sameUa=yes openedAfterToken=yes\\)`)
+      );
+      expect(line).toMatch(
+        new RegExp(`${older.sessionId.slice(0, 8)}\\([^)]*sameUa=no openedAfterToken=no\\)`)
+      );
+      expect(line.match(/createdAgo=/g)).toHaveLength(2);
+      warn.mockRestore();
+    });
+
+    it('still refuses, and says so, when the evidence cannot be read', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+      const { service, repo } = makeService();
+      jest.spyOn(repo, 'find').mockRejectedValue(new Error('db gone'));
+
+      const result = await service.rotate(
+        '00000000-0000-4000-8000-000000000000',
+        'whatever',
+        'receipt',
+        {},
+        { userId: 'user-1', issuedAt: null }
+      );
+
+      expect(result.status).toBe('unknown');
+      expect(String(warn.mock.calls.at(-1)?.[0])).toContain('tokenAge=never');
+      expect(String(warn.mock.calls.at(-1)?.[0])).toContain('userSessions=unread');
+      warn.mockRestore();
+    });
+
     it('records the client facts of the latest refresh', async () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1', {

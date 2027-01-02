@@ -35,8 +35,12 @@ vi.mock('$lib/stores/nativeRefreshToken', async (orig) => ({
   whyNoNativeRefreshToken: () => whyNoNativeRefreshToken(),
 }));
 
+/** What `localStorage` names as signed in, as opposed to this tab's memory (`currentUserId`). */
+const getSavedUserId = vi.fn<() => string | null>(() => 'user-1');
+
 vi.mock('$lib/stores/user', () => ({
   currentUserId: () => 'user-1',
+  getSavedUserId: () => getSavedUserId(),
   saveUserLocally: vi.fn(),
   clearUserLocally: vi.fn(),
 }));
@@ -71,6 +75,7 @@ beforeEach(() => {
   readNativeRefreshToken.mockResolvedValue('stored-credential');
   onlyCarriedCredentialCanExist.mockReturnValue(false);
   usesBodyRefreshTransport.mockReturnValue(true);
+  getSavedUserId.mockReturnValue('user-1');
   vi.stubGlobal('fetch', fetchMock);
   // A live session whose access token has expired. Said explicitly because the auth store is a
   // MODULE and carries its state between cases: a 401 latches "this credential is dead" and every
@@ -189,6 +194,53 @@ describe('the refresh credential a native runtime carries itself', () => {
 
     const [url] = fetchMock.mock.calls[0] as [string];
     expect(url).toMatch(/[?&]receipt=1(&|$)/);
+  });
+
+  it('states that a signed-in user is held, so an empty cookie jar is not read as a visitor', async () => {
+    usesBodyRefreshTransport.mockReturnValue(false);
+    fetchMock.mockResolvedValue(rotation(true));
+
+    await refresh();
+
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toMatch(/[?&]held=1(&|$)/);
+  });
+
+  /** The URL of one cookie-transport refresh, the access token expired again so one is sent. */
+  async function refreshedUrl(): Promise<string> {
+    usesBodyRefreshTransport.mockReturnValue(false);
+    fetchMock.mockResolvedValueOnce(rotation(true));
+    setToken(jwtWith(Math.floor(Date.now() / 1000) - 10));
+    await refresh();
+    return fetchMock.mock.calls.at(-1)![0];
+  }
+
+  it('states nothing when no user is saved', async () => {
+    getSavedUserId.mockReturnValue(null);
+
+    expect(await refreshedUrl()).not.toContain('held=');
+  });
+
+  it('stops stating it once another tab has signed out, this tab still naming the account', async () => {
+    expect(await refreshedUrl()).toContain('&held=1');
+
+    getSavedUserId.mockReturnValue(null);
+
+    expect(await refreshedUrl()).not.toContain('held=');
+  });
+
+  it('states nothing for a saved passing-computer account', async () => {
+    const { visitorAccountKey } = await import('$lib/stores/visitorSession');
+    const mark = visitorAccountKey('visitor-1');
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => (key === mark ? '1' : null),
+      setItem: () => {},
+      removeItem: () => {},
+    });
+    getSavedUserId.mockReturnValue('visitor-1');
+
+    expect(await refreshedUrl()).not.toContain('held=');
+    vi.unstubAllGlobals();
   });
 
   // THE LOST ANSWER (production, 2026-12-02 and 2026-12-05): iOS freezes the app with the rotation in

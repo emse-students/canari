@@ -48,10 +48,12 @@ new mint, never a replay. The mail relay shares the gateway's `redeem`, so it ha
 The caller that fetches the access token (`initializeConnection`, and the reopen a device-identity
 rotation asks for) mints right after, pairs the ticket with the device it was minted for, and hands it to
 `connect`. The open sends the ticket INSTEAD of the token when it still fits the device (a rotation between
-the mint and the open drops it, with a warning). **The ticket is sent whenever a mint succeeds; a failed mint
-throws a typed `SocketTicketMintError` (one ERROR) and opens NO socket - since 2026-12-31 every server REFUSES a `?token=`
-(401, one WARN), so the caller's own reconnect path retries the mint** (a status, a transport error, a body with no ticket: one WARN, then the open
-uses `?token=` as before; never a sign-out). There is NO retry with the token after the gateway refuses a
+the mint and the open drops it, with a warning). Every successful mint logs
+`[WS|MAIL-RELAY|CALL] socket ticket minted in N ms` into the stored app log (the round trip to read on a
+weak link). **The ticket is sent whenever a mint succeeds; a failed mint (a status, a transport error, a
+body with no ticket) throws a typed `SocketTicketMintError` (one ERROR) and opens NO socket - since
+2026-12-31 every server REFUSES a `?token=` (401, one WARN), so the caller's own reconnect path retries the
+mint**; never a sign-out. There is NO retry with the token after the gateway refuses a
 ticket: a fall-through would make the ticket a second door and hide a broken mint. Two consequences, accepted:
 
 - **A skewed rollout gives a permanent 401.** A client that mints but meets a gateway that does not know

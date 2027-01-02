@@ -31,6 +31,7 @@ const saveUserLocally = vi.fn((user: { id: string }) => {
 
 vi.mock('$lib/stores/user', () => ({
   currentUserId: () => currentUserId(),
+  getSavedUserId: () => currentUserId(),
   saveUserLocally: (user: { id: string }) => saveUserLocally(user),
   clearUserLocally: () => clearUserLocally(),
 }));

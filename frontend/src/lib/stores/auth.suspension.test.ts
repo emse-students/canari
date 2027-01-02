@@ -12,6 +12,7 @@ const currentUserId = vi.fn<() => string | null>(() => 'user-1');
 const clearUserLocally = vi.fn(() => currentUserId.mockReturnValue(null));
 vi.mock('$lib/stores/user', () => ({
   currentUserId: () => currentUserId(),
+  getSavedUserId: () => currentUserId(),
   saveUserLocally: (user: { id: string }) => currentUserId.mockReturnValue(user.id),
   clearUserLocally: () => clearUserLocally(),
 }));
