@@ -13,7 +13,7 @@ import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, Index } from 
  * server remains a pure ordering/durability layer with no privacy regression.
  */
 @Entity('mls_commit_log')
-@Index(['groupId', 'baseEpoch'], { unique: true })
+@Index('IDX_mls_commit_log_group_epoch', ['groupId', 'baseEpoch'], { unique: true })
 export class MlsCommitLog {
   @PrimaryGeneratedColumn('uuid')
   id: string;

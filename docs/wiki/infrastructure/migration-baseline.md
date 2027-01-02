@@ -79,36 +79,41 @@ that release's newer files on PGlite, then compares block by block and prints bo
 - A PostgreSQL 18 dump of a database built by these files compared with zero differences (2027-01-02,
   throwaway container), so a difference on an estate is not the dump tool's version.
 
-## Proof 2, read 2027-01-02: both estates differ from the baselines in substance
+## Proof 2, read 2027-01-02, and the repair migrations
 
 Dev (`dev-deployed`) and production (`prod-released`) gave the same result: 323 differing blocks raw, of which
 233 are name or spelling only, 0 column order only, and **90 real, identical on the two estates**. Cause: the
 generator synchronizes the entities FIRST, then replays the chain, so a `CREATE TABLE IF NOT EXISTS` of the
 chain is a no-op there, while on the estates it built the table. `check` cannot see this (it compares the
-baselines with that same order). A FRESH database therefore differs from the estates.
+baselines with that same order). The estates were right; a FRESH database was wrong.
 
-| Lacking in baseline + newer, held by both estates | |
+The files named `*_fresh_database_matches_live*` repair it (chat-delivery `280`/`281`, core `061`/`062`,
+social `279`/`280`). One table remained, `users_pre_wp3`: the copy of the accounts' profile columns taken by
+hand before the WP3 profile backfill. The owner decided to drop it (2027-01-02): held core `063`, applied only
+after the lead has taken an encrypted backup of the table. With all seven files, `compare` on both dumps
+reports **no difference**.
+
+| What a fresh database lacked or had wrong | Repair |
 | --- | --- |
-| 21 foreign keys, all `ON DELETE CASCADE` but `spaces_bdeAssociationId_fkey` and `poster_entries_zoneId_fkey` (`SET NULL`) | `association_audiences`, `association_role_history`, `channel_message_fanout`, `dm_group_last_message`, `form_respondents`, `form_seat_holds`, `member_repost_notices`, `member_reposts`, `minesweeper_replays`, `partnership_codes`, `post_republications` (2), `post_told`, `poster_entries` (3), `poster_zones`, `proposals` (2), `push_envelope`, `spaces` |
-| 11 CHECK constraints | `distribution_departures` (outcome), `lydia_refunds` (amount > 0, kind, status), `pin_reset_attempt` (state), `post_told` (via), `profile_correction_requests` (status), `proposals` (status, decided, not to self), `user_blocks` (not self) |
-| 5 indexes | `dm_user_dismissed_groups."userId"`, `purchase_records."userId"`, `revoked_device."userId"`, `user_tags."userId"`, `webhook_deliveries."productId"` |
-| 1 table | `users_pre_wp3`, a backup table of a past repair (holds user rows; dropping it is the owner's) |
+| 21 foreign keys, 11 CHECK constraints, 5 indexes (`userId` of `dm_user_dismissed_groups`, `purchase_records`, `revoked_device`, `user_tags`; `webhook_deliveries."productId"`) | added; four of the five double an entity index, as on the estates |
+| `timestamp` for `timestamptz` (11 columns), unbounded `varchar` (3), `post_notifications` `associationId` (live `uuid`) and `associationLogoUrl` (live `text`) | `..._types` files, held (a `TYPE` change) |
+| `platform_config.id DEFAULT 1` | dropped, and removed from the entity (the service always writes `id`) |
+| 4 indexes in another order (`IDX_admin_flag_changes_at`, `IDX_platform_config_changes_at`, `IDX_bio_erasures_untold`, `IDX_post_notifications_recipient_created`) | re-created with the live order |
+| 4 UNIQUE constraints where the estates hold a unique index | constraint dropped (`UQ_device_signature_key` re-created as an index) |
+| 35 indexes built from entity decorators | dropped, and the decorators removed; the unique ones the estates enforce under a hand-written name now carry that name |
 
-| Type or default (table: baseline, live) | |
-| --- | --- |
-| `timestamp` against `timestamptz`, 11 columns | `createdAt` of `document_reviewer_grants`, `group_invites`, `legacy_cotisations`, `partnership_cards`, `partnership_codes`, `poster_projects`, `user_blocks`, `workspace_invites`; `updatedAt` of `partnership_cards`, `poster_projects`; `association_role_history.created_at` |
-| `varchar` against a bounded `varchar` | `association_products."iconUrl"` and `partnership_cards."iconUrl"` (500), `channels."writePolicy"` (32) |
-| `post_notifications` | `"associationId"` varchar, live `uuid`; `"associationLogoUrl"` varchar, live `text` |
-| `platform_config.id` | `DEFAULT 1` in the baseline, no default live |
-
-| Index or uniqueness | |
-| --- | --- |
-| 4 indexes of one name, other order | `IDX_admin_flag_changes_at`, `IDX_platform_config_changes_at` (live `at DESC, id DESC`), `IDX_bio_erasures_untold` (live `NULLS FIRST`), `IDX_post_notifications_recipient_created` (live `"createdAt" DESC`) |
-| 4 UNIQUE constraints (and the live side of one of them) | `group_invites.token`, `workspace_invites.token`, `user_blocks` pair: live enforces each by a unique index of another name. `UQ_device_signature_key`: constraint in the baseline, unique index live (2 blocks) |
-| 35 indexes only in the baseline | `IDX_...` hash indexes of entity decorators. 31 duplicate a live index or unique index on the same columns (or its leading column); `legacy_cotisations."matchKey"`, `webhook_deliveries."nextAttemptAt"` are only partially covered live; `minesweeper_scores."durationMs"` and `profile_changes."userId"` are covered by a wider one |
-
-What aligns them is a NEW migration per service (not written): it adds to a fresh database what the estates hold
-(keys, CHECKs, types) and needs a decision per line for the rest. Re-run `compare` until it exits 0.
+- **A unique index or constraint is removed only while another unique index covers the same columns**, or the
+  file raises and changes nothing.
+- **The entities declare the live column types**, so a database built by `synchronize` (the integration
+  suites) has them too.
+- **Every statement of the six repairs is guarded on the catalog**, so on the estates each file reads the catalog and does
+  nothing. Measured by loading each dump into PGlite and running the six repair files in one open transaction: the
+  dump, every object id and relation file node unchanged, no lock above `ACCESS SHARE`.
+  `fresh-matches-live.test.mjs` pins the result and the no-op second run.
+- **The baselines are not touched** (frozen at their cut), so the duplicates are created then dropped on a
+  fresh database until a later cut is generated from a tag whose entities no longer declare them.
+- **A new entity index is declared only when a migration creates it, under the same name**: otherwise a
+  fresh database and the estates part again, which only `compare` sees.
 
 ## Regenerating
 

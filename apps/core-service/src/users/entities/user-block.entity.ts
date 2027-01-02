@@ -1,4 +1,4 @@
-import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, Index, Unique } from 'typeorm';
+import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, Index } from 'typeorm';
 
 /**
  * One person has blocked another.
@@ -13,21 +13,19 @@ import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, Index, Unique
  * by chat-delivery-service and social-service.
  */
 @Entity('user_blocks')
-@Unique(['blockerId', 'blockedId'])
+@Index('IDX_user_blocks_pair', ['blockerId', 'blockedId'], { unique: true })
 export class UserBlock {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
   /** The account that asked for the block, and the only one that may remove it. */
   @Column({ type: 'varchar', length: 255 })
-  @Index()
   blockerId!: string;
 
   /** The account being blocked. Never told about it. */
   @Column({ type: 'varchar', length: 255 })
-  @Index()
   blockedId!: string;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
 }

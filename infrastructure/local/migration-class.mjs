@@ -172,6 +172,9 @@ const ALLOWED = [
   ],
 ];
 
+/** A foreign key's referential action, whole: nothing else that starts with `ON DELETE` or `ON UPDATE`. */
+const REFERENTIAL_ACTION_RE = /\bON\s+(DELETE|UPDATE)\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+(NULL|DEFAULT))\b/gi;
+
 /** @returns {{kind: 'schema'|'other', reason: string}} */
 export function classify(sql) {
   // A trigger function is only DEFINED by its CREATE, but it RUNS on every later write, so it is replay-safe
@@ -187,7 +190,8 @@ export function classify(sql) {
     ? /\b(DELETE|UPDATE|TRUNCATE|EXECUTE|DROP)\b/i
     : /\b(DELETE|UPDATE|INSERT|TRUNCATE|EXECUTE|DROP)\b/i;
   for (const m of sql.matchAll(/\$([A-Za-z_0-9]*)\$([\s\S]*?)\$\1\$/g)) {
-    const hit = m[2].match(forbidden);
+    // `ON DELETE CASCADE` declares what a foreign key does later; it is not a statement of the body.
+    const hit = m[2].replace(REFERENTIAL_ACTION_RE, ' ').match(forbidden);
     if (hit) return { kind: 'other', reason: `a function body names ${hit[1].toUpperCase()}, not schema-only` };
   }
   if (list === null) return { kind: 'other', reason: 'unreadable (an E-string, a backslash, or an unterminated quote or dollar quote)' };

@@ -1,4 +1,4 @@
-import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, Index } from 'typeorm';
+import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn } from 'typeorm';
 
 /**
  * One code in a `code_pool` partnership card's stock.
@@ -13,7 +13,6 @@ export class PartnershipCode {
   id: string;
 
   @Column({ type: 'uuid' })
-  @Index()
   cardId: string;
 
   @Column({ length: 200 })
@@ -33,6 +32,6 @@ export class PartnershipCode {
   @Column({ type: 'timestamptz', nullable: true })
   claimedAt: Date | null;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 }

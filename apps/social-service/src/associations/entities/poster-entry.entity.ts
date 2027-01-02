@@ -1,4 +1,4 @@
-import { Entity, Column, PrimaryColumn, Index } from 'typeorm';
+import { Entity, Column, PrimaryColumn } from 'typeorm';
 
 /**
  * One association as ONE map has seen it (migration 147, owner 2026-11-08): its on/off switch and
@@ -24,6 +24,5 @@ export class PosterEntry {
 
   /** The zone of THIS map it is placed in; null when unzoned. */
   @Column({ type: 'uuid', nullable: true })
-  @Index()
   zoneId: string | null;
 }

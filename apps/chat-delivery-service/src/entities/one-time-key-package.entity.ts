@@ -42,7 +42,6 @@ export class OneTimeKeyPackage {
    * Nullable only for the rows that predate migration 024, which backfills them from
    * `createdAt + 84 days` - exact for this table, whose rows are inserted once and never updated.
    */
-  @Index()
   @Column({ type: 'timestamptz', nullable: true })
   notAfter: Date | null;
 }

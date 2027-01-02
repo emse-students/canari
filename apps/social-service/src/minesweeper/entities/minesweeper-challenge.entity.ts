@@ -1,4 +1,4 @@
-import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
 
 /**
  * Lifecycle of a ranked Minesweeper attempt. `open` is issued (possibly a spare held in advance),
@@ -18,7 +18,6 @@ export class MinesweeperChallenge {
   id!: string;
 
   /** OIDC subject of the player. */
-  @Index()
   @Column({ type: 'varchar', length: 255 })
   userId!: string;
 

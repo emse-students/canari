@@ -1,4 +1,4 @@
-import { Entity, Column, PrimaryColumn, CreateDateColumn, Index } from 'typeorm';
+import { Entity, Column, PrimaryColumn, CreateDateColumn } from 'typeorm';
 
 /**
  * An image a form question shows (migration 136) - a public asset at the media service, cited from
@@ -13,13 +13,11 @@ export class FormItemImage {
 
   /** The form whose questions may cite it; null until the create page's first save binds it. */
   @Column({ type: 'uuid', nullable: true })
-  @Index()
   formId: string | null;
 
   @Column({ type: 'varchar', length: 255 })
   uploaderId: string;
 
   @CreateDateColumn({ type: 'timestamptz' })
-  @Index()
   createdAt: Date;
 }

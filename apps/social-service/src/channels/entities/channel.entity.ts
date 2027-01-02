@@ -47,7 +47,7 @@ export class Channel {
    * `admins_moderators` restricts posting to roles carrying channel.moderate or workspace.manage;
    * `admins` restricts it to roles carrying workspace.manage. Reading is unaffected.
    */
-  @Column({ type: 'varchar', default: 'everyone' })
+  @Column({ type: 'varchar', length: 32, default: 'everyone' })
   writePolicy: 'everyone' | 'admins_moderators' | 'admins';
 
   /**

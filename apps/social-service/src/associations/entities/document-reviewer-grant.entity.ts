@@ -1,4 +1,4 @@
-import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, Index, Unique } from 'typeorm';
+import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, Unique } from 'typeorm';
 
 /**
  * Global grant allowing a specific user to review every association's *public*
@@ -16,13 +16,12 @@ export class DocumentReviewerGrant {
 
   /** OIDC subject of the granted reviewer. */
   @Column({ type: 'varchar', length: 255 })
-  @Index()
   userId: string;
 
   /** OIDC subject of the admin / BDE super-admin who created the grant. */
   @Column({ type: 'varchar', length: 255 })
   grantedBy: string;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 }

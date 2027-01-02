@@ -57,7 +57,6 @@ export class WebhookDelivery {
    * is exactly what the admin failure list is for.
    */
   @Column({ type: 'timestamptz', nullable: true })
-  @Index()
   nextAttemptAt: Date | null;
 
   /**

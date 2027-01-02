@@ -52,6 +52,7 @@ const mustSkip = {
   'a DELETE': 'DELETE FROM channel_messages;',
   'an unconditional DELETE in a transaction': 'BEGIN; DELETE FROM dm_groups; COMMIT;',
   'a DO block': 'DO $$ BEGIN RAISE EXCEPTION $x$partial$x$; END $$;',
+  'a body deleting after a referential action': 'DO $$ BEGIN ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES u ON DELETE CASCADE; DELETE FROM u; END $$;',
   'an UPDATE backfill': 'UPDATE association_members SET permissions = permissions | 4;',
   'a DROP': 'DROP TABLE IF EXISTS gone;',
   'a TRUNCATE': 'TRUNCATE users;',
@@ -117,6 +118,12 @@ const mustReplay = {
   'a column relaxed (DROP NOT NULL) next to a new column': 'ALTER TABLE t ALTER COLUMN "a" DROP NOT NULL; ALTER TABLE t ADD COLUMN IF NOT EXISTS b timestamptz NULL;',
 };
 for (const [name, sql] of Object.entries(mustReplay)) check(classify(sql).kind === 'schema', `${name} is replayed`);
+
+// A referential action is not a statement, so the reason names what does keep the file out.
+check(
+  classify('DO $$ BEGIN ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES u ON DELETE SET NULL ON UPDATE CASCADE; END $$;').reason === 'DO $$ is not schema-only',
+  'ON DELETE / ON UPDATE of a foreign key is not read as a data-changing body'
+);
 
 // An unterminated quote must END, not loop: run it in a child with a bound.
 const hang = spawnSync(

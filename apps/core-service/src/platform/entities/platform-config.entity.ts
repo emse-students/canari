@@ -3,7 +3,7 @@ import { Column, Entity, PrimaryColumn } from 'typeorm';
 /** Singleton row (id=1) holding platform-wide settings toggled by global admins. */
 @Entity('platform_config')
 export class PlatformConfig {
-  @PrimaryColumn({ type: 'int', default: 1 })
+  @PrimaryColumn({ type: 'int' })
   id!: number;
 
   /** When true, only global admins may authenticate and use authenticated APIs. */

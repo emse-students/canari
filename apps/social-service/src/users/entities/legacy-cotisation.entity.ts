@@ -1,4 +1,4 @@
-import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, Index } from 'typeorm';
+import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn } from 'typeorm';
 
 /**
  * A cotisation recorded by a legacy estate (Le Cercle's pre-2026 database, the BDE's spreadsheet)
@@ -20,7 +20,6 @@ export class LegacyCotisation {
 
   /** Normalized `<lastName>|<firstName>|<promo>`, built by `normalizeMatchKey` - the one implementation. */
   @Column({ length: 200 })
-  @Index()
   matchKey: string;
 
   /** What the source said, verbatim, so a human arbitrating a refused row reads a person. */
@@ -50,6 +49,6 @@ export class LegacyCotisation {
   @Column({ type: 'jsonb', default: '{}' })
   metadata: Record<string, unknown>;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 }

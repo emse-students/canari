@@ -1,4 +1,4 @@
-import { Entity, Column, PrimaryGeneratedColumn, Index } from 'typeorm';
+import { Entity, Column, PrimaryGeneratedColumn } from 'typeorm';
 
 /**
  * A zone of ONE "Carte de la Vie Asso" map (migration 147, owner 2026-11-08): a heading under which
@@ -9,7 +9,6 @@ import { Entity, Column, PrimaryGeneratedColumn, Index } from 'typeorm';
  * map, unzoned ({@link PosterEntry.zoneId} goes null).
  */
 @Entity('poster_zones')
-@Index(['posterProjectId', 'sortOrder'])
 export class PosterZone {
   @PrimaryGeneratedColumn('uuid')
   id: string;

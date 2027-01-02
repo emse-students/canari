@@ -1,4 +1,4 @@
-import { Entity, Column, PrimaryGeneratedColumn, Index } from 'typeorm';
+import { Entity, Column, PrimaryGeneratedColumn } from 'typeorm';
 import type { ProfileSnapshot } from '../miconnect-profile';
 
 /**
@@ -16,7 +16,6 @@ export class ProfileChange {
 
   /** The person whose profile changed. */
   @Column({ type: 'varchar', length: 255 })
-  @Index()
   userId!: string;
 
   /** The global admin who made the change. */
