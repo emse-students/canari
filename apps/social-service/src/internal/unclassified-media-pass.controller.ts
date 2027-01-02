@@ -68,6 +68,7 @@ export class UnclassifiedMediaPassController {
       this.db,
       this.logger,
       ids.filter((i): i is string => typeof i === 'string'),
+      'peer_service',
       reason
     );
     return { queued };

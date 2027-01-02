@@ -41,6 +41,8 @@ export const INTERNAL_REFUSALS = {
   ERASURE_PARAM_UNKNOWN: [400, 'the erasure call carries a parameter this service does not know'],
   IMAGE_UNCHECKABLE: [503, 'The image could not be checked, try again'],
   MEDIA_IDS_INVALID: [400, 'mediaIds must hold 1 to 50 ids'],
+  MEDIA_CURSOR_INVALID: [400, 'after must be the next value of a previous dry run'],
+  MEDIA_JOB_RUNNING: [409, 'This media job is already running'],
 } as const;
 
 export type InternalRefusalCode = keyof typeof INTERNAL_REFUSALS;

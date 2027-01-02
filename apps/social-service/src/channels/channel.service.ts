@@ -1846,6 +1846,7 @@ export class ChannelService implements OnApplicationBootstrap {
         mgr,
         this.logger,
         [workspace?.imageMediaId],
+        'owner_deleted',
         'a community was deleted'
       );
     });
@@ -4120,6 +4121,7 @@ export class ChannelService implements OnApplicationBootstrap {
         this.workspaceRepo.manager,
         this.logger,
         [replaced],
+        'replaced',
         'a community image was replaced',
         { swallow: true }
       );

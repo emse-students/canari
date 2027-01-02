@@ -904,6 +904,7 @@ export class MediaController {
   // ---------------------------------------------------------------------------
   /**
    * `action: 'reserve'` marks the named ids for the caller's `token` in the index section;
+   * `action: 'preview'` answers what `reserve` would and writes nothing (no token);
    * `action: 'release'` drops that token's marks. A reserved id is deleted only by
    * `public-asset-delete` carrying the same token, and a citation (`owned-public`) clears the mark
    * ({@link MediaService.reserveAssetDeletes}). Secret-gated, acts for nobody.
@@ -921,13 +922,19 @@ export class MediaController {
   }> {
     assertInternalSecret(internalSecret);
     const ids = this.boundedIds(body?.mediaIds, 'mediaIds');
+    if (body?.action === 'preview') {
+      const preview = await this.mediaService.previewAssetDeletes(ids, {
+        includeVault: body?.includeVault === true,
+      });
+      return { ...preview, released: 0 };
+    }
     const token = this.reservationToken(body?.token, true);
     if (body?.action === 'release') {
       const released = await this.mediaService.releaseAssetReservations(ids, token);
       return { reserved: [], gone: [], refused: [], pinned: [], released };
     }
     if (body?.action !== 'reserve')
-      throw new BadRequestException('action must be reserve or release');
+      throw new BadRequestException('action must be reserve, release or preview');
     const result = await this.mediaService.reserveAssetDeletes(ids, token, {
       includeVault: body?.includeVault === true,
     });

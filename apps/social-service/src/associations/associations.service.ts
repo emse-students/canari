@@ -60,7 +60,11 @@ import { mediaUrl } from '../internal/service-urls';
 import { MEMBER_CHANGED_MEANWHILE } from '../channels/permissions';
 import { refusedMediaOf } from '../internal/reel-media';
 import { applyMediaRetentionClass } from '../internal/media-retention-class';
-import { lockMediaReferences, queueMediaDeletes } from '../internal/media-delete-outbox';
+import {
+  lockMediaReferences,
+  queueMediaDeletes,
+  type MediaDeleteCause,
+} from '../internal/media-delete-outbox';
 import { citePublicMediaInTx } from '../internal/public-media-ownership';
 import { releaseUncitedPosters } from '../bookings/booking-poster-media';
 import { loadGrid } from '../grid/grid';
@@ -2159,12 +2163,14 @@ export class AssociationsService {
         manager,
         this.logger,
         imageRows.map((r) => r.id),
+        'owner_deleted',
         `association ${id} was deleted`
       );
       await queueMediaDeletes(
         manager,
         this.logger,
         documentRows.map((r) => r.id),
+        'owner_deleted',
         `association ${id} was deleted (vault)`,
         { vault: true }
       );
@@ -2255,6 +2261,7 @@ export class AssociationsService {
    */
   async releaseMedia(
     mediaId: string | null | undefined,
+    cause: MediaDeleteCause,
     why: string,
     options: { vault?: boolean } = {},
     manager?: Pick<EntityManager, 'query'>
@@ -2262,7 +2269,7 @@ export class AssociationsService {
     if (!mediaId) return;
     // Inside the caller's transaction a failed write must abort it (a swallowed error would leave
     // the transaction aborted for the next statement); alone, the delete is the net's to catch up.
-    await queueMediaDeletes(manager ?? this.assoRepo.manager, this.logger, [mediaId], why, {
+    await queueMediaDeletes(manager ?? this.assoRepo.manager, this.logger, [mediaId], cause, why, {
       vault: options.vault,
       swallow: manager === undefined,
     });
@@ -2309,7 +2316,7 @@ export class AssociationsService {
     }
 
     if (oldMediaId && oldMediaId !== mediaId) {
-      await this.releaseMedia(oldMediaId, 'a logo was replaced');
+      await this.releaseMedia(oldMediaId, 'replaced', 'a logo was replaced');
     }
 
     await this.invalidatePostListCaches();
@@ -2330,7 +2337,7 @@ export class AssociationsService {
       slot === 'second' ? { logoMediaId2: null } : { logoMediaId: null, logoUrl: null }
     );
 
-    if (oldMediaId) await this.releaseMedia(oldMediaId, 'a logo was removed');
+    if (oldMediaId) await this.releaseMedia(oldMediaId, 'removed', 'a logo was removed');
 
     await this.invalidatePostListCaches();
     return this.findById(associationId);
@@ -2372,7 +2379,7 @@ export class AssociationsService {
     await this.calendarRepo.update(eventId, { imageMediaId: mediaId, imageUrl });
 
     if (oldMediaId && oldMediaId !== mediaId) {
-      await this.releaseMedia(oldMediaId, 'an event image was replaced');
+      await this.releaseMedia(oldMediaId, 'replaced', 'an event image was replaced');
     }
 
     const updated = await this.calendarRepo.findOne({ where: { id: eventId } });
@@ -2390,7 +2397,7 @@ export class AssociationsService {
     const oldMediaId = ev.imageMediaId;
     await this.calendarRepo.update(eventId, { imageMediaId: null, imageUrl: null });
 
-    if (oldMediaId) await this.releaseMedia(oldMediaId, 'an event image was removed');
+    if (oldMediaId) await this.releaseMedia(oldMediaId, 'removed', 'an event image was removed');
 
     const updated = await this.calendarRepo.findOne({ where: { id: eventId } });
     return this.serializeCalendarEvent(updated);
@@ -6893,7 +6900,7 @@ ${rejectionReason}`
       const targetAssocId = ev.associationId;
       const title = ev.title;
       await this.deleteEventRow(ev, callerOpts?.base);
-      await this.releaseMedia(ev.imageMediaId, 'an event was deleted');
+      await this.releaseMedia(ev.imageMediaId, 'owner_deleted', 'an event was deleted');
       // Told whatever the status READ above: the row was read unlocked, so a demotion committed
       // since would make "it was not pending" a guess - and a deletion is rare.
       void this.tellAdminQueues({ queue: 'agenda', associationId: targetAssocId });
@@ -6919,7 +6926,7 @@ ${rejectionReason}`
         throw partnerOrganiserOnlyRefusal('delete');
       }
       await this.deleteEventRow(ev, callerOpts?.base);
-      await this.releaseMedia(ev.imageMediaId, 'an event was deleted');
+      await this.releaseMedia(ev.imageMediaId, 'owner_deleted', 'an event was deleted');
       // Whatever the status read above, as for a cross-association deletion.
       void this.tellAdminQueues({ queue: 'agenda', associationId: ev.associationId });
       this.logger.debug(
@@ -7157,7 +7164,9 @@ ${rejectionReason}`
     );
 
     // Reliable whatever the caller sent: the blob is owed a delete as soon as its row is gone.
-    await this.releaseMedia(doc.mediaId, 'a vault document was deleted', { vault: true });
+    await this.releaseMedia(doc.mediaId, 'removed', 'a vault document was deleted', {
+      vault: true,
+    });
     return { ok: true };
   }
 

@@ -95,6 +95,15 @@ export class BioErasedBodyDto {
   reason?: unknown;
 }
 
+/** `{ apply, after }`: a media delete job run on demand (`after`: the drain's dry-run cursor). */
+export class RunMediaJobBodyDto {
+  @IsOptional()
+  apply?: unknown;
+
+  @IsOptional()
+  after?: unknown;
+}
+
 /** `{ apply, scope }`: the unclassified-media pass. */
 export class ClassifyUnclassifiedBodyDto {
   @IsOptional()

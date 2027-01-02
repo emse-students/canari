@@ -4349,6 +4349,7 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
       expect(result.iconUrl).toContain('/api/media/public/new-media');
       expect(associationsService.releaseMedia).toHaveBeenCalledWith(
         'old-media',
+        'replaced',
         expect.any(String)
       );
     });
@@ -4390,6 +4391,7 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
       expect(result.iconUrl).toBeNull();
       expect(associationsService.releaseMedia).toHaveBeenCalledWith(
         'old-media',
+        'removed',
         expect.any(String)
       );
     });

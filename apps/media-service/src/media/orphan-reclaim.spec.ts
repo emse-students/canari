@@ -52,6 +52,25 @@ describe('planOrphanReclaim', () => {
     expect(plan.toRegister.map((d) => d.id)).toEqual([id(1)]);
   });
 
+  it('counts every object it does not plan, by cause', () => {
+    const verdicts: Record<string, IndexVerdict> = {
+      [id(3)]: 'live',
+      [id(4)]: 'tombstone-owed',
+    };
+    const plan = planOrphanReclaim(
+      [
+        obj(1, null),
+        obj(2, NOW - 1000),
+        obj(3),
+        obj(4),
+        { id: 'live/x', size: 1, lastModifiedMs: OLD },
+      ],
+      (i) => verdicts[i] ?? 'absent',
+      NOW
+    );
+    expect(plan.ignored).toEqual({ notMediaId: 1, undated: 1, young: 1, live: 1, deleteOwed: 1 });
+  });
+
   it('never plans an untracked object for deletion', () => {
     const plan = planOrphanReclaim([obj(1), obj(2)], () => 'absent', NOW);
     expect(plan.toDelete).toEqual([]);

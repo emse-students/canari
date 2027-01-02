@@ -24,7 +24,10 @@ export const DEPARTURES_MIGRATION = read('108_distribution_departures.sql');
 export const MENTIONS_MIGRATION = read('203_channel_unread_mentions.sql');
 
 /** `media_delete_outbox`: a community image write claims its id (locks it, un-queues it) first. */
-export const MEDIA_OUTBOX_MIGRATION = read('205_media_delete_outbox.sql');
+export const MEDIA_OUTBOX_MIGRATION = [
+  read('205_media_delete_outbox.sql'),
+  read('278_media_delete_outbox_cause.sql'),
+].join('\n');
 
 /** In dependency order. */
 export const CHANNEL_SIDE_TABLE_MIGRATIONS = [

@@ -477,6 +477,7 @@ describe('PartnershipsService claiming, gating and mode validation', () => {
       expect(result.iconUrl).toContain('/api/media/public/new-media');
       expect(associationsService.releaseMedia).toHaveBeenCalledWith(
         'old-media',
+        'replaced',
         expect.any(String)
       );
     });
@@ -518,6 +519,7 @@ describe('PartnershipsService claiming, gating and mode validation', () => {
       expect(result.iconUrl).toBeNull();
       expect(associationsService.releaseMedia).toHaveBeenCalledWith(
         'old-media',
+        'removed',
         expect.any(String)
       );
     });

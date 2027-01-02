@@ -9671,7 +9671,11 @@ export class FormsService {
     const oldMediaId = form.imageMediaId;
     await this.formRepo.update(formId, { imageMediaId: mediaId, imageUrl });
     if (oldMediaId && oldMediaId !== mediaId) {
-      await this.associationsService.releaseMedia(oldMediaId, 'a form banner was replaced');
+      await this.associationsService.releaseMedia(
+        oldMediaId,
+        'replaced',
+        'a form banner was replaced'
+      );
     }
     return this.formRepo.findOne({ where: { id: formId } });
   }
