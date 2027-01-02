@@ -362,16 +362,19 @@ and history pages still paid the chunk loop (F7's second half). It now builds it
 `createRoutedFetch`, the same rule as `window.fetch`: a read of a Canari origin is the WebView's, a write
 stays on the plugin (`TauriMlsService.conformedFetch.test.ts`). Two consequences: the WebView's cache now
 holds the answers of these reads in app storage (below); and its pooled sockets can be ones the OS killed
-during a suspension, so every GET of `MlsDeliveryApi` lives under the `read` deadline and the
-[stuck-read re-send](offline-and-weak-network.md) (`boundedReads`,
-`mlsDeliveryApi.boundedReads.test.ts`). A `keepOnPlugin` read stays on the plugin and is never re-sent:
+during a suspension, so a GET of `MlsDeliveryApi` that brings no bound of its own lives under the
+`read` deadline and the [stuck-read re-send](offline-and-weak-network.md) (`boundedReads`,
+`mlsDeliveryApi.boundedReads.test.ts`; the `revoked-leaves` GET asks for both through `trackedFetch`).
+The key-package peek and claim and the prekey count pass their own `signal`: bounded by their own
+deadline, never re-sent. A `keepOnPlugin` read stays on the plugin and is never re-sent:
 the two key-package claims, which spend a package, and the `no-store` pull, which keeps its own stall ladder.
 **Not read on a device yet.**
 
 **Erasing that cache.** `caches.delete` does not reach it, and Tauri's `clearAllBrowsingData` is the
 cache alone on Android but every WebView store elsewhere (`utils/webViewHttpCache.ts`). So: a factory
-wipe clears it on every app; a sign-out and an account's wipe clear it on Android; **on iOS and desktop a
-sign-out or an account's wipe leaves it** in the app's sandbox, as a browser does on the web. It is never
+wipe clears it on every app (outside Android the erasure may finish after the call answers, so nothing
+is promised to happen before or after it); every sign-out (`clearAuth`) and an
+account's wipe clear it on Android; **on iOS and desktop a sign-out or an account's wipe leaves it** in the app's sandbox, as a browser does on the web. It is never
 reused without asking the server (`no-cache`), which answers each caller for itself. Clearing the cache
 alone on iOS needs a native call, not built.
 

@@ -1443,11 +1443,6 @@ export async function signOutByChoice(): Promise<void> {
   if (!(await confirmChosenSignOut())) return;
   try {
     await endSessionByChoice('chosen');
-    try {
-      await clearWebViewHttpCache(false);
-    } catch (e) {
-      console.warn('[auth] sign-out: the HTTP cache was not cleared:', e);
-    }
     await leaveSignedOut();
   } catch (e) {
     console.error('[auth] sign-out the user chose failed:', e);
@@ -2203,6 +2198,11 @@ async function clearAuthUnderway(
   void import('$lib/linkPreview/senderLinkPreview')
     .then((m) => m.resetComposePreviews())
     .catch((e: unknown) => alog(`link preview reset on sign-out failed: ${String(e)}`));
+  // And the answers the WebView's HTTP cache holds for it (Android; elsewhere left, see the helper).
+  // HERE, under every exit: the PIN gate, the overlays and an expiry never pass `signOutByChoice`.
+  void clearWebViewHttpCache(false).catch((e: unknown) =>
+    console.warn('[A] sign-out: the HTTP cache was not cleared:', e)
+  );
   // And the decrypted file the last share out of Canari left in the cache (phone apps).
   void discardSharedOut('signed out');
   // And the parts of a file the phone was still sending for the app (Android), with their worker.

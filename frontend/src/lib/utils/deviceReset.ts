@@ -291,14 +291,16 @@ export async function wipeDeviceToFactory(): Promise<string[]> {
     // id_token it needs (`stores/passingLeave.ts`), present only when such a leave is owed. Read
     // before the clear and put back after it; the leave removes both once it has run.
     const kept = passingLeaveEntriesToKeep();
-    // The WebView's HTTP cache goes with them. AFTER the read above: on iOS this erases local storage
-    // itself, and what is kept is written back below.
-    await step('the HTTP cache', () => clearWebViewHttpCache(true));
     localStorage.clear();
     sessionStorage.clear();
     for (const [key, value] of kept) localStorage.setItem(key, value);
     if (kept.length > 0)
       console.log(`[RESET] kept ${kept.length} key(s) of the owed passing leave`);
+    // The WebView's HTTP cache goes with them, LAST. Outside Android this erases local storage too,
+    // and may finish AFTER it answers (wry hands WKWebView an empty completion handler), so no write
+    // is protected by coming before or after it. No kept entry is at stake: the installed app never
+    // owes a passing leave (`owePassingLeave` refuses there), and on the web this does nothing.
+    await step('the HTTP cache', () => clearWebViewHttpCache(true));
   });
 
   // LAST, AND THAT IS THE WHOLE POINT. `step()` catches a rejected promise, which is every failure
