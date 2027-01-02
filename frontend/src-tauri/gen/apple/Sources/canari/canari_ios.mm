@@ -7,6 +7,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
 #import <BackgroundTasks/BackgroundTasks.h>
+#import <CallKit/CallKit.h>
 #import <CoreMotion/CoreMotion.h>
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
@@ -907,10 +908,78 @@ static void CanariObserveTheme(void) {
 /// event Android's `DeviceVolumeWatch` sends). The page also PULLS at attach, through
 /// `webkit.messageHandlers.canariDeviceVolume.postMessage('pull')`, so the order of shell and page
 /// never matters (a cold start at volume 0 would otherwise wait for a key press).
-static void CanariPushDeviceVolume(NSString *why) {
+///
+/// `outputVolume` IS ONLY WORTH READING OVER AN ACTIVE SESSION OF THIS PROCESS. WKWebView plays in
+/// WebKit's own processes with their own audio session, so nothing ever activated this one: on the
+/// iPhone the value stayed 0 at a real volume of 0.25 and the KVO never fired (reading of
+/// 2027-01-02). So it is activated as AMBIENT, which by definition mixes with other audio: it
+/// interrupts nothing and takes no route, and this process plays no sound of its own.
+///
+/// ONCE PER STRETCH, OFF THE MAIN THREAD: `setActive:` blocks its caller and the page pulls on every
+/// media play, so the activation runs on a serial queue and is remembered until something takes the
+/// session away (resign active, an interruption, a media services reset, CallKit, a call at the ear).
+/// The two statics below are MAIN THREAD ONLY; the epoch makes an activation that was overtaken by
+/// one of those events count for nothing.
+static BOOL g_canariVolumeSessionActive = NO;
+static NSUInteger g_canariVolumeSessionEpoch = 0;
+/// The page's call holds the sensor (`CanariProximityHandler`): the route is then read exactly as it
+/// was before this session existed, and this session stays released.
+static BOOL g_canariCallAtEar = NO;
+static CXCallObserver *g_canariCallObserver = nil;
+
+static dispatch_queue_t CanariVolumeQueue(void) {
+  static dispatch_queue_t queue;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    queue = dispatch_queue_create("fr.emse.canari.device-volume", DISPATCH_QUEUE_SERIAL);
+  });
+  return queue;
+}
+
+/// Why the session must not be touched now, or nil. Each is a known fact, never a refusal provoked.
+static NSString *CanariVolumeSessionHold(void) {
+  if (!g_isInForeground) {
+    return @"the app is not active";
+  }
+  if (g_canariCallAtEar) {
+    return @"a call is at the ear";
+  }
+  for (CXCall *call in g_canariCallObserver.calls) {
+    if (!call.hasEnded) {
+      return @"CallKit holds a call";
+    }
+  }
+  return nil;
+}
+
+/// Marks the session as no longer ours: the next read activates it again.
+static void CanariForgetVolumeSession(NSString *why) {
+  g_canariVolumeSessionEpoch++;
+  if (g_canariVolumeSessionActive) {
+    NSLog(@"[CanariIOS] volume session to be activated again: %@", why);  // log-safe: a fixed caller label, no content
+  }
+  g_canariVolumeSessionActive = NO;
+}
+
+/// Blocking: on `CanariVolumeQueue` only. Nil when active, else what the OS refused.
+static NSString *CanariActivateVolumeSession(void) {
+  AVAudioSession *session = [AVAudioSession sharedInstance];
+  NSError *error = nil;
+  if (![session.category isEqualToString:AVAudioSessionCategoryAmbient] &&
+      ![session setCategory:AVAudioSessionCategoryAmbient error:&error]) {
+    return [NSString stringWithFormat:@"ambient category refused: %@", CanariErrorReason(error)];
+  }
+  if (![session setActive:YES error:&error]) {
+    return [NSString stringWithFormat:@"audio session not activated: %@", CanariErrorReason(error)];
+  }
+  return nil;
+}
+
+/// Reads and sends. Only over an activated session: anything else is unknown, never sent as 0.
+static void CanariSendDeviceVolume(NSString *why) {
   float volume = [AVAudioSession sharedInstance].outputVolume;
   if (!isfinite(volume) || volume < 0.0f || volume > 1.0f) {
-    NSLog(@"[CanariIOS] device volume unreadable (%f) on %@ - not sent", volume, why);  // log-safe: a float in [0,1] read from the audio session and a fixed caller label, no content
+    NSLog(@"[CanariIOS] ERROR device volume unreadable (%f) on %@ - not sent", volume, why);  // log-safe: a float in [0,1] read from the audio session and a fixed caller label, no content
     return;
   }
   WKWebView *webView = CanariFindWebView();
@@ -930,12 +999,69 @@ static void CanariPushDeviceVolume(NSString *why) {
             }];
 }
 
-@interface CanariDeviceVolumeHandler : NSObject <WKScriptMessageHandler>
+/// Main thread. A held session (see `CanariVolumeSessionHold`) is said and nothing is read.
+static void CanariPushDeviceVolume(NSString *why) {
+  NSString *hold = CanariVolumeSessionHold();
+  if (hold != nil) {
+    NSLog(@"[CanariIOS] device volume not read on %@: %@", why, hold);  // log-safe: two fixed labels, no content
+    return;
+  }
+  if (g_canariVolumeSessionActive) {
+    CanariSendDeviceVolume(why);
+    return;
+  }
+  NSUInteger epoch = g_canariVolumeSessionEpoch;
+  dispatch_async(CanariVolumeQueue(), ^{
+    NSString *refusal = CanariActivateVolumeSession();
+    dispatch_async(dispatch_get_main_queue(), ^{
+      NSString *heldSince = CanariVolumeSessionHold();
+      if (heldSince != nil || epoch != g_canariVolumeSessionEpoch) {
+        // Overtaken (the app left, a call took the session): a refusal here is expected, not a fault.
+        NSLog(@"[CanariIOS] device volume read on %@ overtaken: %@", why, heldSince ?: @"the session changed");  // log-safe: fixed labels, no content
+        return;
+      }
+      if (refusal != nil) {
+        NSLog(@"[CanariIOS] ERROR device volume unreadable on %@: %@", why, refusal);  // log-safe: a fixed caller label and an OS error reason, no content
+        return;
+      }
+      g_canariVolumeSessionActive = YES;
+      CanariSendDeviceVolume(why);
+    });
+  });
+}
+
+/// A call at the ear: the session is released on the queue (behind any activation in flight), then
+/// `released` runs on the main queue.
+static void CanariReleaseVolumeSession(NSString *why, dispatch_block_t released) {
+  CanariForgetVolumeSession(why);
+  dispatch_async(CanariVolumeQueue(), ^{
+    NSError *error = nil;
+    if (![[AVAudioSession sharedInstance] setActive:NO error:&error]) {
+      NSLog(@"[CanariIOS] ERROR volume session not released (%@): %@", why, CanariErrorReason(error));  // log-safe: a fixed caller label and an OS error reason, no content
+    }
+    dispatch_async(dispatch_get_main_queue(), released);
+  });
+}
+
+@interface CanariDeviceVolumeHandler : NSObject <WKScriptMessageHandler, CXCallObserverDelegate>
 @end
 @implementation CanariDeviceVolumeHandler
 - (void)userContentController:(WKUserContentController *)controller
       didReceiveScriptMessage:(WKScriptMessage *)message {
   CanariPushDeviceVolume(@"page pull");
+}
+/// CallKit activates and deactivates this process's session around its calls.
+- (void)callObserver:(CXCallObserver *)callObserver callChanged:(CXCall *)call {
+  CanariForgetVolumeSession(@"CallKit changed");
+  if (call.hasEnded) {
+    CanariPushDeviceVolume(@"CallKit call ended");
+  }
+}
+/// An interruption (an alarm, a phone call) or a media services reset takes the session.
+- (void)sessionLost:(NSNotification *)note {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    CanariForgetVolumeSession(note.name);
+  });
 }
 - (void)observeValueForKeyPath:(NSString *)keyPath
                       ofObject:(id)object
@@ -957,11 +1083,9 @@ static void CanariPushDeviceVolume(NSString *why) {
 static CanariDeviceVolumeHandler *g_canariVolumeHandler = nil;
 static BOOL g_canariVolumeObserving = NO;
 
-/// KVO on `outputVolume` is reliably delivered only while the audio session is active, which WebKit
-/// does for playback; this code NEVER calls `setActive` (it would fight the call category). So the
-/// page re-pulls on a video `play`, and `NSKeyValueObservingOptionInitial` pushes the value once at
-/// registration. A video paused with no playback since launch may show a stale glyph: documented in
-/// video-player.md.
+/// KVO on `outputVolume` is delivered only while this process's audio session is active;
+/// `CanariPushDeviceVolume` activates it, so a registration is followed by a push
+/// (`NSKeyValueObservingOptionInitial`), and a later call (activation after a page load) pushes too.
 static void CanariObserveDeviceVolume(void) {
   WKWebView *webView = CanariFindWebView();
   if (webView == nil) {
@@ -972,8 +1096,19 @@ static void CanariObserveDeviceVolume(void) {
     g_canariVolumeHandler = [CanariDeviceVolumeHandler new];
     [webView.configuration.userContentController addScriptMessageHandler:g_canariVolumeHandler
                                                                     name:@"canariDeviceVolume"];
+    g_canariCallObserver = [CXCallObserver new];
+    [g_canariCallObserver setDelegate:g_canariVolumeHandler queue:dispatch_get_main_queue()];
+    for (NSNotificationName name in @[
+           AVAudioSessionInterruptionNotification, AVAudioSessionMediaServicesWereResetNotification
+         ]) {
+      [[NSNotificationCenter defaultCenter] addObserver:g_canariVolumeHandler
+                                               selector:@selector(sessionLost:)
+                                                   name:name
+                                                 object:nil];
+    }
   }
   if (g_canariVolumeObserving) {
+    CanariPushDeviceVolume(@"activation or page load");
     return;
   }
   [[AVAudioSession sharedInstance] addObserver:g_canariVolumeHandler
@@ -987,6 +1122,8 @@ static void CanariObserveDeviceVolume(void) {
 /// Stops the KVO when the app leaves the foreground: nothing shows a speaker in the background, and
 /// `didBecomeActive` re-registers and the page pulls again at its own attach.
 static void CanariUnobserveDeviceVolume(void) {
+  // iOS may deactivate the session while the app is away: never trust it on return.
+  CanariForgetVolumeSession(@"the app resigns active");
   if (!g_canariVolumeObserving || g_canariVolumeHandler == nil) {
     return;
   }
@@ -1444,6 +1581,17 @@ static void CanariObserveCamera(void) {
     return;
   }
   self.pageWants = [(NSNumber *)message.body boolValue];
+  if (self.pageWants != g_canariCallAtEar) {
+    g_canariCallAtEar = self.pageWants;
+    if (g_canariCallAtEar) {
+      // The route is read off this session: release it, then decide again on the route it had before.
+      CanariReleaseVolumeSession(@"a call is at the ear", ^{
+        [self apply:@"the volume session was released"];
+      });
+    } else {
+      CanariPushDeviceVolume(@"the call left the ear");
+    }
+  }
   [self apply:@"the page asked"];
 }
 

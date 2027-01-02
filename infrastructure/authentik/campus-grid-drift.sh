@@ -8,7 +8,8 @@
 # stored copy with what Canari publishes (`GET /api/public/campus-grid`, or a file in a test) and fails when they
 # differ or the copy is missing: the sign-up page would offer a grid the platform settings no longer say. Run
 # daily by `scheduled.yml` (job `drift`) against production, and by test-blueprints.sh against the test
-# instance. Prints `CAMPUS-GRID-OK` or one `FINDING` per problem; ids and counts only.
+# instance. It also has MiConnect evaluate the enrolment's three stored expressions against that grid (read-only,
+# campus-grid-drift.py). Prints `CAMPUS-GRID-OK` or one `FINDING` per problem; ids and counts only.
 #
 # Exit: 0 clean; 1 a finding or no verdict.
 set -euo pipefail
@@ -46,12 +47,12 @@ output="$({
   printf "PUBLIC = base64.b64decode('%s').decode('utf-8')\n" "$(printf '%s' "$public" | base64 -w0)"
   cat "$here/campus-grid-drift.py"
 } | run_ak_shell "$container" 2>&1)" || true
-printf '%s\n' "$output" | grep -E '^(FINDING|CAMPUS-GRID-OK|MiConnect holds|[0-9]+ finding)' || true
+printf '%s\n' "$output" | grep -E '^(FINDING|CAMPUS-GRID-OK|MiConnect holds|Enrolment expressions|[0-9]+ finding)' || true
 if grep -qx 'CAMPUS-GRID-OK' <<<"$output"; then
   exit 0
 fi
 if grep -q '^FINDING' <<<"$output"; then
-  echo "::error title=MiConnect campus grid::MiConnect does not hold the grid Canari publishes - read the FINDING line above"
+  echo "::error title=MiConnect campus grid::the enrolment does not offer what Canari publishes - read the FINDING lines above"
 else
   printf '%s\n' "$output" | tail -n 15
   echo "::error title=MiConnect campus grid::no verdict - the check did not run to its end"
