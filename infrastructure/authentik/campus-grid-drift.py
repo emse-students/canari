@@ -20,9 +20,14 @@ from django.test import RequestFactory
 findings = []
 
 
+def say(line):
+    """A line the shell script reads: one atomic write (ak-shell.sh), never split by authentik's logger."""
+    ak_marker(line)  # noqa: F821 - defined by run_ak_shell
+
+
 def finding(text):
     findings.append(text)
-    print(f"FINDING  {text}", flush=True)
+    say(f"FINDING  {text}")
 
 
 def brief(grid):
@@ -80,7 +85,7 @@ def evaluate_enrolment(grid):
             else:
                 refused += 1
     if not findings:
-        print(f"Enrolment expressions answer the grid: {len(campuses)} campus choice(s), {accepted} couple(s) accepted, {refused} refused", flush=True)
+        say(f"Enrolment expressions answer the grid: {len(campuses)} campus choice(s), {accepted} couple(s) accepted, {refused} refused")
 
 
 public = json.loads(PUBLIC)  # noqa: F821 - prefixed by campus-grid-drift.sh
@@ -94,13 +99,15 @@ else:
     elif json.dumps(stored, sort_keys=True) != json.dumps(public, sort_keys=True):
         finding(f"MiConnect holds {brief(stored)} and Canari publishes {brief(public)}: the enrolment offers a stale grid (publish again in the platform settings)")
     else:
-        print(f"MiConnect holds the grid Canari publishes ({brief(stored)})", flush=True)
+        say(f"MiConnect holds the grid Canari publishes ({brief(stored)})")
         try:
             evaluate_enrolment(public)
         except Exception as error:  # noqa: BLE001 - an expression that raises is the finding
-            finding(f"the enrolment expressions could not be evaluated ({type(error).__name__}: {str(error)[:200]})")
+            # authentik's wrappers print as "": the cause is `.exc` (a choice prompt) or `.src_exc` (a policy).
+            cause = getattr(error, "exc", None) or getattr(error, "src_exc", None) or error
+            finding(f"the enrolment expressions could not be evaluated ({type(cause).__name__}: {str(cause)[:200]})")
 
 if findings:
-    print(f"{len(findings)} finding(s)", flush=True)
+    say(f"{len(findings)} finding(s)")
     sys.exit(1)
-print("CAMPUS-GRID-OK", flush=True)
+say("CAMPUS-GRID-OK")

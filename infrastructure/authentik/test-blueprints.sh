@@ -388,7 +388,32 @@ if ! bash "$here/apply-blueprints.sh" apply "$worker" >/dev/null 2>&1 || ! bash 
   echo "::error::re-applying the blueprints did not restore the enrolment's couple policy"
   exit 1
 fi
-echo "the enrolment's stored expressions answer the grid, and a lax one is caught"
+# AN EXPRESSION THAT RAISES IS REPORTED WITH ITS CAUSE: authentik wraps it in an exception that prints as "", so
+# a choice prompt and the policy each get a planted failure whose text must reach the finding.
+plant_raise() { # <model import> <object name> <field> <cause>
+  run_ak_shell "$worker" >/dev/null 2>&1 <<PY
+$1 as Model
+planted = Model.objects.get(name="$2")
+planted.$3 = 'raise ValueError("$4")'
+planted.save()
+PY
+}
+for planted in \
+  "from authentik.stages.prompt.models import Prompt|miconnect-enrollment-prompt-formation|placeholder|planted choice failure" \
+  "from authentik.policies.expression.models import ExpressionPolicy|miconnect-enrollment-validate-couple|expression|planted policy failure"; do
+  IFS='|' read -r model name field cause <<<"$planted"
+  plant_raise "$model" "$name" "$field" "$cause"
+  if drift_output="$(bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" 2>&1)" || ! grep -q "could not be evaluated (ValueError: $cause" <<<"$drift_output"; then
+    printf '%s\n' "$drift_output"
+    echo "::error::campus-grid-drift.sh did not report a raising expression with its cause ($cause)"
+    exit 1
+  fi
+  if ! bash "$here/apply-blueprints.sh" apply "$worker" >/dev/null 2>&1 || ! bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" >/dev/null 2>&1; then
+    echo "::error::re-applying the blueprints did not restore $name"
+    exit 1
+  fi
+done
+echo "the enrolment's stored expressions answer the grid; a lax one and a raising one are caught"
 set_grid '{"campuses":[{"slug":"saint-etienne","label":"Saint-Étienne"}],"formations":[{"slug":"ICM","label":"ICM","campuses":["saint-etienne"]}]}'
 if drift_output="$(bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" 2>&1)" || ! grep -q 'stale grid' <<<"$drift_output"; then
   printf '%s\n' "$drift_output"
