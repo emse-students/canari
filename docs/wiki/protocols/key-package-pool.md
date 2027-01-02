@@ -561,6 +561,15 @@ request may have landed with only its answer lost. Bundles already orphaned this
 reclaimed: nothing durable says they were never sent, so the 84-day prune remains their bound.
 Tests: `WebMlsService.keyPackageRound.test.ts`.
 
+**A refused pool is forgotten too (2027-01-02).** The pool's own request can be refused while the
+fallback's succeeded, and a refusal that repeats (a validation the client cannot satisfy) added
+fifty bundles at every connection. `poolRefusedUnstored` (`keyPackages.ts`) forgets the pool only
+when the API itself answered `400`, `401`, `403`, `413` or `429`, each given before any row is
+saved. A `5xx`, a `408`, an edge page, a deadline or no answer keeps it: the save may have landed,
+and republishing or forgetting it would each cost a join. **This does not bound a pool whose answer
+is always lost**, and nothing durable can: the server deletes a row as it hands it out, so "never
+stored" and "all claimed" look alike. The expiry stays that bound.
+
 ## AN EXPIRED LAST-RESORT ROW IS A ROTATION THAT WAITED FOR THE EXPIRY (2026-12-03)
 
 **Measured on production, read-only, 2026-12-03, after `1.8.5`.** 1 108 `key_package` rows: 1 054
@@ -693,7 +702,7 @@ successful round lifts it).
 holds the proof it can never serve again, and today exactly three proofs exist: (1) its KeyPackage
 was consumed by a Welcome this device processed (openmls deletes a one-time bundle in
 `build_from_welcome`, last-resort bundles are kept by construction), (2) the server's own
-`DELETE ... RETURNING` named it, (3) its pool's publication request was never made. Expiry
+`DELETE ... RETURNING` named it, (3) its pool's publication request was never made, or was refused before anything was stored. Expiry
 (`not_after`, 84 days) is the bound for everything else. "The server no longer lists it" stays
 refuted (above): a server confirmation can only ever REMOVE a deletion from this list, never add one.
 

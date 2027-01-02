@@ -37,7 +37,8 @@ import { BaseMlsService } from './BaseMlsService';
 import { MlsCheckpointNotWrittenError, MlsStateWriteRefusedError } from '$lib/utils/hex';
 import { KeyPackageRoundNotWrittenError } from '$lib/mls-client/keyPackages';
 import { WebMlsService } from './WebMlsService';
-import { PrekeyCountUnreadableError } from '$lib/mls-client/mlsDeliveryApi';
+import { DeliveryDeadlineError, PrekeyCountUnreadableError } from '$lib/mls-client/mlsDeliveryApi';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
 import {
@@ -70,7 +71,7 @@ const dated = (bytes: Uint8Array) => ({
 /** The shared publish step and its forget, run as the real `BaseMlsService` methods. */
 const basePublish = BaseMlsService.prototype as unknown as {
   publishMintedRound: unknown;
-  forgetUnsentPool: unknown;
+  forgetUnservablePool: unknown;
 };
 
 function makeCtx(opts: {
@@ -138,7 +139,7 @@ function makeCtx(opts: {
       forgetKeyPackages,
       mintWriteInFlight: null,
       publishMintedRound: basePublish.publishMintedRound,
-      forgetUnsentPool: basePublish.forgetUnsentPool,
+      forgetUnservablePool: basePublish.forgetUnservablePool,
       takeBackUnwrittenMint: (
         WebMlsService.prototype as unknown as { takeBackUnwrittenMint: unknown }
       ).takeBackUnwrittenMint,
@@ -336,6 +337,39 @@ describe('a round whose fallback is not published forgets the pool it never sent
     await expect(round(ctx)).rejects.toThrow('request got no answer');
 
     expect(forgetKeyPackages).not.toHaveBeenCalled();
+  });
+
+  it.each([400, 401, 403, 413, 429])(
+    'forgets the pool the server refused with %i before storing any of it',
+    async (status) => {
+      const refusal = new ApiRefusalError(status, null, 'Failed to publish key packages');
+      const { ctx, forgetKeyPackages } = makeCtx({ poolOnServer: 0, poolPublish: refusal });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      await expect(round(ctx)).rejects.toBe(refusal);
+
+      expect(forgetKeyPackages).toHaveBeenCalledTimes(1);
+      expect(forgetKeyPackages.mock.calls[0][0]).toHaveLength(50);
+      expect(warn.mock.calls.flat().join(' ')).toContain('stored none of it');
+      warn.mockRestore();
+    }
+  );
+
+  it.each([
+    ['a 500', new ApiRefusalError(500, null, 'x')],
+    ['a 502', new ApiRefusalError(502, null, 'x')],
+    ['a 408', new ApiRefusalError(408, null, 'x')],
+    ['an edge page', new ApiRefusalError(403, null, 'x', { origin: 'edge' })],
+    ['a deadline', new DeliveryDeadlineError('publish-key-packages', 1)],
+  ])('keeps the pool after %s, which may follow a save that landed', async (_name, failure) => {
+    const { ctx, forgetKeyPackages } = makeCtx({ poolOnServer: 0, poolPublish: failure });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(round(ctx)).rejects.toBe(failure);
+
+    expect(forgetKeyPackages).not.toHaveBeenCalled();
+    expect(warn.mock.calls.flat().join(' ')).toContain('no proof');
+    warn.mockRestore();
   });
 
   it('the web forget WRITES the smaller state when it removed something, and only then', async () => {

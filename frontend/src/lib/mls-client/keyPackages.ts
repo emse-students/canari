@@ -1,3 +1,5 @@
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+
 /** The generated client, so the slice below is derived from the real contract and never restated. */
 type WasmClient = import('$lib/wasm/mls_wasm.js').WasmMlsClient;
 
@@ -173,6 +175,29 @@ export async function mintKeyPackagesInSteps(
   }
   if (pacing.cancelled()) return null;
   return { fallback, poolPackages };
+}
+
+/**
+ * The statuses a refused pool publication may carry and still prove NOTHING WAS STORED: each is
+ * answered before the delivery service saves a row (auth guard, body validation, size and rate
+ * limits, the banned-device check). An ALLOWLIST: a 5xx, a 408 or no answer at all may follow a
+ * save that landed.
+ */
+const STATUSES_BEFORE_ANY_WRITE = new Set([400, 401, 403, 413, 429]);
+
+/**
+ * Whether a failed one-time pool publication is PROVEN to have stored nothing, so its private halves
+ * are dead and may be forgotten: the API itself (`origin: 'gateway'`) refused it with a status given
+ * before any write. Anything else keeps them, because a peer may be handed a package that did land.
+ *
+ * @param e What the publication threw.
+ */
+export function poolRefusedUnstored(e: unknown): boolean {
+  return (
+    e instanceof ApiRefusalError &&
+    e.origin === 'gateway' &&
+    STATUSES_BEFORE_ANY_WRITE.has(e.status)
+  );
 }
 
 /**
