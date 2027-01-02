@@ -513,6 +513,7 @@ tar czf "$SKYD/sky-backup-20260102-044500.tar.gz" -C "$SKYD/stage" .
 sky_gather() { # DIR PATH HOST SSH_ANSWER -> the facts
   : >"$TMP/ssh.log"
   printf '%s\n' "$4" >"$TMP/ssh.out"
+  # shellcheck disable=SC2030,SC2031 # the fakes are scoped to this subshell on purpose
   ( export PATH="$TMP/bin:$PATH" FAKE_SSH_OUT="$TMP/ssh.out" FAKE_SSH_RC=0 FAKE_GPG_ANSWER="$4" FAKE_SSH_LOG="$TMP/ssh.log"
     SKY_BACKUP_DIR="$1" SKY_BACKUP_SSH_PATH="$2" SKY_BACKUP_SSH_HOST='' BACKUP_SSH_HOST="$3" sky_archive_facts )
 }
@@ -586,6 +587,7 @@ SKY_BACKUP_SSH_HOST="u@h"
 TAB
 : >"$TMP/ssh.log"
 printf '4321\n' >"$TMP/ssh.out"
+# shellcheck disable=SC2030,SC2031 # the fakes are scoped to this subshell on purpose
 (
   unset SKY_BACKUP_DIR SKY_BACKUP_SSH_PATH SKY_BACKUP_SSH_HOST HYPERVISOR_MIRROR_DIR
   export PATH="$TMP/bin:$PATH" FAKE_CRONTAB="$TMP/crontab" FAKE_SSH_OUT="$TMP/ssh.out" FAKE_SSH_RC=0
