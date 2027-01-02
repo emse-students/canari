@@ -5,7 +5,7 @@
 --
 -- Run on production (the lead, read-only), in a read-only transaction so a slip cannot write:
 --   BEGIN TRANSACTION READ ONLY; \i shared-device-ids.sql; ROLLBACK;
-SELECT count(*) AS shared_device_ids, COALESCE(sum(accounts), 0) AS rows_involved
+SELECT count(*) AS shared_device_ids, COALESCE(sum(accounts), 0) AS accounts_holding_them
 FROM (
   SELECT count(DISTINCT "userId") AS accounts
   FROM key_package

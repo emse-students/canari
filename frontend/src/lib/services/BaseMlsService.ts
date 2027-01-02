@@ -6943,8 +6943,16 @@ export abstract class BaseMlsService implements IMlsService {
           'the server refused the pool and stored none of it'
         );
       } else {
+        const answer =
+          e instanceof ApiRefusalError
+            ? `status ${e.status}`
+            : e instanceof DeliveryDeadlineError
+              ? 'deadline'
+              : e instanceof DeviceRevokedError || e instanceof DeviceRevokedByOwnerError
+                ? 'status 403'
+                : 'no answer';
         console.warn(
-          `[MLS] key package round: no proof the pool of ${pool.length} was refused - its private bundles are kept until consumed or expired`
+          `[MLS] key package round: no proof the pool of ${pool.length} was refused (${e instanceof Error ? e.name : typeof e}, ${answer}) - its private bundles are kept until consumed or expired`
         );
       }
       throw e;
@@ -6962,10 +6970,17 @@ export abstract class BaseMlsService implements IMlsService {
     proof: string
   ): Promise<void> {
     if (pool.length === 0) return;
-    const why = cause instanceof Error ? cause.name : typeof cause;
+    let why = cause instanceof Error ? cause.name : typeof cause;
+    // A 400 says THIS CLIENT sent something the server cannot take, and every round will send it
+    // again: that accuses. The other refusals are the session's, the account's or the edge's.
+    let log = console.warn;
+    if (cause instanceof ApiRefusalError) {
+      why = `${why}, status ${cause.status}, code ${cause.code ?? 'none'}`;
+      if (cause.status === 400) log = console.error;
+    }
     try {
       const forgotten = await this.forgetKeyPackages(pool.map((kp) => kp.bytes));
-      console.warn(
+      log(
         `[MLS] key package round: ${proof} (${why}), pool of ${pool.length} - ${forgotten} private bundle(s) forgotten`
       );
     } catch (e) {

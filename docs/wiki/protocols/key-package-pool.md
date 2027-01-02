@@ -564,8 +564,12 @@ Tests: `WebMlsService.keyPackageRound.test.ts`.
 **A refused pool is forgotten too (2027-01-02).** The pool's own request can be refused while the
 fallback's succeeded, and a refusal that repeats (a validation the client cannot satisfy) added
 fifty bundles at every connection. `poolRefusedUnstored` (`keyPackages.ts`) forgets the pool only
-when the API itself answered `400`, `401`, `403`, `413` or `429`, each given before any row is
-saved. A `5xx`, a `408`, an edge page, a deadline or no answer keeps it: the save may have landed,
+on a `400`, `401`, `403`, `413` or `429` answered in JSON. nginx's own error pages count, because
+on this route every layer that can give one of those sits in front of the single transactional
+save: the handler's checks, guards, pipe and body parser, and nginx's `auth_request`,
+`client_max_body_size` and `limit_req` before `proxy_pass` (no interceptor or exception filter,
+`proxy_intercept_errors` off, a POST never retried upstream). A `5xx`, a `408`, a non-JSON page, a
+deadline or no answer keeps it: the save may have landed,
 and republishing or forgetting it would each cost a join. **This does not bound a pool whose answer
 is always lost**, and nothing durable can: the server deletes a row as it hands it out, so "never
 stored" and "all claimed" look alike. The expiry stays that bound.

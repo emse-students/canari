@@ -35,9 +35,13 @@ vi.mock('$lib/mls-client/mlsStatePersisterRegistry', async (importOriginal) => (
 
 import { BaseMlsService } from './BaseMlsService';
 import { MlsCheckpointNotWrittenError, MlsStateWriteRefusedError } from '$lib/utils/hex';
-import { KeyPackageRoundNotWrittenError } from '$lib/mls-client/keyPackages';
+import { KeyPackageRoundNotWrittenError, type DatedKeyPackage } from '$lib/mls-client/keyPackages';
 import { WebMlsService } from './WebMlsService';
-import { DeliveryDeadlineError, PrekeyCountUnreadableError } from '$lib/mls-client/mlsDeliveryApi';
+import {
+  DeliveryDeadlineError,
+  MlsDeliveryApi,
+  PrekeyCountUnreadableError,
+} from '$lib/mls-client/mlsDeliveryApi';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
@@ -345,30 +349,83 @@ describe('a round whose fallback is not published forgets the pool it never sent
       const refusal = new ApiRefusalError(status, null, 'Failed to publish key packages');
       const { ctx, forgetKeyPackages } = makeCtx({ poolOnServer: 0, poolPublish: refusal });
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       await expect(round(ctx)).rejects.toBe(refusal);
 
       expect(forgetKeyPackages).toHaveBeenCalledTimes(1);
       expect(forgetKeyPackages.mock.calls[0][0]).toHaveLength(50);
-      expect(warn.mock.calls.flat().join(' ')).toContain('stored none of it');
+      const said = [...warn.mock.calls, ...error.mock.calls].flat().join(' ');
+      expect(said).toContain('stored none of it');
       warn.mockRestore();
+      error.mockRestore();
     }
   );
 
+  it('reads nginx own 429 page, thrown by the real publish call, as a pool nobody stored', async () => {
+    const api = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
+      historyUrl: 'https://example.test',
+      getToken: async () => 'token',
+      fetchImpl: vi.fn(
+        async () =>
+          new Response('{"statusCode":429,"message":"too many requests"}', {
+            status: 429,
+            headers: { 'content-type': 'application/json' },
+          })
+      ) as unknown as typeof fetch,
+    });
+    const { ctx, forgetKeyPackages } = makeCtx({ poolOnServer: 0 });
+    ctx.publishKeyPackages = vi.fn((pool: DatedKeyPackage[]) => api.publishKeyPackages(pool));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(round(ctx)).rejects.toBeInstanceOf(ApiRefusalError);
+
+    expect(forgetKeyPackages).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   it.each([
-    ['a 500', new ApiRefusalError(500, null, 'x')],
-    ['a 502', new ApiRefusalError(502, null, 'x')],
-    ['a 408', new ApiRefusalError(408, null, 'x')],
-    ['an edge page', new ApiRefusalError(403, null, 'x', { origin: 'edge' })],
-    ['a deadline', new DeliveryDeadlineError('publish-key-packages', 1)],
-  ])('keeps the pool after %s, which may follow a save that landed', async (_name, failure) => {
+    [400, 'error', 'KEY_PACKAGE_IDENTITY_INVALID'],
+    [401, 'warn', null],
+    [403, 'warn', null],
+    [413, 'warn', null],
+    [429, 'warn', null],
+  ] as const)('says a %i at %s, with its status and code', async (status, level, code) => {
+    const refusal = new ApiRefusalError(status, code, 'x');
+    const { ctx } = makeCtx({ poolOnServer: 0, poolPublish: refusal });
+    const spies = {
+      warn: vi.spyOn(console, 'warn').mockImplementation(() => {}),
+      error: vi.spyOn(console, 'error').mockImplementation(() => {}),
+    };
+
+    await expect(round(ctx)).rejects.toBe(refusal);
+
+    const other = level === 'warn' ? 'error' : 'warn';
+    const line = `status ${status}, code ${code ?? 'none'}`;
+    expect(spies[level].mock.calls.flat().join(' ')).toContain(line);
+    expect(spies[other].mock.calls.flat().join(' ')).not.toContain(line);
+    spies.warn.mockRestore();
+    spies.error.mockRestore();
+  });
+
+  it.each([
+    ['a 500', new ApiRefusalError(500, null, 'x'), 'status 500'],
+    ['a 502', new ApiRefusalError(502, null, 'x'), 'status 502'],
+    ['a 408', new ApiRefusalError(408, null, 'x'), 'status 408'],
+    ['a non-JSON page', new ApiRefusalError(403, null, 'x', { origin: 'edge' }), 'status 403'],
+    ['a deadline', new DeliveryDeadlineError('publish-key-packages', 1), 'deadline'],
+    ['a lost link', new TypeError('Failed to fetch'), 'no answer'],
+  ])('keeps the pool after %s, which proves nothing', async (_name, failure, answer) => {
     const { ctx, forgetKeyPackages } = makeCtx({ poolOnServer: 0, poolPublish: failure });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     await expect(round(ctx)).rejects.toBe(failure);
 
     expect(forgetKeyPackages).not.toHaveBeenCalled();
-    expect(warn.mock.calls.flat().join(' ')).toContain('no proof');
+    const said = warn.mock.calls.flat().join(' ');
+    expect(said).toContain('no proof');
+    expect(said).toContain(`, ${answer})`);
     warn.mockRestore();
   });
 
