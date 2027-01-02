@@ -542,6 +542,79 @@ for case_ in "|skipped" "rel/dir|relative" "$TMP/nowhere|unreadable"; do
   fi
 done
 
+printf '\nthe crontab, read as cron reads it, and gather wired end to end\n'
+# -----------------------------------------------------------------------------
+ENVTAB='SKY_BACKUP_DIR="/srv/q"
+  SKY_BACKUP_SSH_PATH = '"'"'/srv/off sky'"'"'  
+NAME = /x
+EMPTY=""
+BOTH="'"'"'y'"'"'"
+# C=1
+15 4 * * * D=1 /srv/x.sh'
+want='SKY_BACKUP_DIR=/srv/q
+SKY_BACKUP_SSH_PATH=/srv/off sky
+NAME=/x
+EMPTY=
+BOTH='"'"'y'"'"
+if [ "$(cron_env "$ENVTAB")" = "$want" ]; then
+  pass "crontab-wide lines: one pair of quotes stripped, blanks around = allowed, schedules ignored"
+else
+  fail "cron_env read: $(cron_env "$ENVTAB")"
+fi
+if [ "$(cron_var 'BACKUP_SSH_HOST = "u@h"
+15 4 * * * /srv/le-cercle-backups/backup.sh' le-cercle-backups/backup.sh BACKUP_SSH_HOST)" = "u@h" ]; then
+  pass "cron_var reads a spaced crontab-wide line too"
+else
+  fail "cron_var missed a spaced crontab-wide line"
+fi
+
+# `gather` itself, against a fake crontab: nothing else calls it, so a dropped call would pass.
+cat >"$TMP/bin/crontab" <<'FAKE'
+#!/bin/sh
+cat "$FAKE_CRONTAB"
+FAKE
+printf '#!/bin/sh\nexit 1\n' >"$TMP/bin/docker"
+chmod +x "$TMP/bin/crontab" "$TMP/bin/docker"
+mkdir -p "$TMP/canari"
+cat >"$TMP/crontab" <<TAB
+BACKUP_DIR=$TMP/canari
+BACKUP_SSH_HOST=
+RESTIC_PASSWORD_FILE=$TMP/no-password
+SKY_BACKUP_DIR = "$SKYD"
+SKY_BACKUP_SSH_PATH='/off/sky'
+SKY_BACKUP_SSH_HOST="u@h"
+TAB
+: >"$TMP/ssh.log"
+printf '4321\n' >"$TMP/ssh.out"
+(
+  unset SKY_BACKUP_DIR SKY_BACKUP_SSH_PATH SKY_BACKUP_SSH_HOST HYPERVISOR_MIRROR_DIR
+  export PATH="$TMP/bin:$PATH" FAKE_CRONTAB="$TMP/crontab" FAKE_SSH_OUT="$TMP/ssh.out" FAKE_SSH_RC=0
+  export FAKE_GPG_ANSWER=4321 FAKE_SSH_LOG="$TMP/ssh.log"
+  gather "$TMP/gathered"
+)
+G="$(cat "$TMP/gathered")"
+if [ "$(fact "$G" sky_configured)" = yes ] && [ "$(fact "$G" sky_dir_state)" = read ] &&
+  [ "$(fact "$G" sky_archive)" = sky-backup-20260102-044500.tar.gz ] && [ "$(fact "$G" sky_offsite_size)" = 4321 ] &&
+  grep -q 'u@h stat -c %s /off/sky/sky-backup-20260102-044500.tar.gz.gpg' "$TMP/ssh.log"; then
+  pass "gather exports the quoted, spaced SKY_* crontab lines and reads Sky's archive and offsite copy"
+else
+  fail "gather did not carry Sky: $(grep '^sky' "$TMP/gathered") / $(cat "$TMP/ssh.log")"
+fi
+case "$(text_of "$TMP/gathered")" in
+  *"sky         : sky-backup-20260102-044500.tar.gz"*"no Sky archive in 26 h"*) pass "the gathered Sky facts are judged" ;;
+  *) fail "the gathered facts did not judge Sky's archive" ;;
+esac
+
+# A verdict that is there and cannot be read is not a test that never ran. A directory at the path is
+# the shape every OS can make; the permission one is added where the account cannot read past it.
+mkdir -p "$VF/dir.result"
+vf_is "verdict_facts calls a result path it cannot read unreadable" "$VF/dir.result" "unreadable|0||"
+printf 'status=ok\n' >"$VF/locked"
+chmod 000 "$VF/locked"
+if [ ! -r "$VF/locked" ]; then
+  vf_is "verdict_facts calls a file without read permission unreadable" "$VF/locked" "unreadable|0||"
+fi
+
 printf '\n'
 if [ "$FAIL" -ne 0 ]; then
   printf '%s of %s assertions FAILED\n' "$FAIL" "$((PASS + FAIL))"

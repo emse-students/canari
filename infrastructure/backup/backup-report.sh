@@ -113,6 +113,24 @@ last_fire() {
   printf '%s' "$t"
 }
 
+# `cron_env TAB` prints "NAME=VALUE" for each crontab-wide assignment, read as cron reads it: blanks
+# allowed before the name and around `=`, and one pair of matching quotes around the value removed.
+cron_env() {
+  printf '%s\n' "$1" | awk -v q="'" '
+    /^[[:space:]]*[A-Z_][A-Z0-9_]*[[:space:]]*=/ {
+      eq = index($0, "=")
+      name = substr($0, 1, eq - 1)
+      val = substr($0, eq + 1)
+      gsub(/[[:space:]]/, "", name)
+      sub(/^[[:space:]]+/, "", val)
+      sub(/[[:space:]]+$/, "", val)
+      f = substr(val, 1, 1)
+      if (length(val) >= 2 && (f == "\"" || f == q) && substr(val, length(val), 1) == f)
+        val = substr(val, 2, length(val) - 2)
+      print name "=" val
+    }'
+}
+
 # `cron_var TAB SCRIPT VAR` prints the value cron hands VAR on the first active line running SCRIPT:
 # the line's own prefix wins over a crontab-wide `VAR=value` (indented or not) written above it;
 # prints `<unset>` when neither sets it. The prefix is read through any `cd DIR &&` and `env`
@@ -130,7 +148,11 @@ cron_var() {
     !found {
       line = $0
       sub(/^[[:space:]]+/, "", line)
-      if (index(line, v "=") == 1) { val = unquote(substr(line, length(v) + 2)); has = 1; next }
+      if (match(line, "^" v "[[:space:]]*=[[:space:]]*")) {
+        val = substr(line, RLENGTH + 1)
+        sub(/[[:space:]]+$/, "", val)
+        val = unquote(val); has = 1; next
+      }
     }
     !found && index($0, s) && $1 !~ /=/ {
       for (i = 6; i <= NF; i++) {
@@ -145,11 +167,12 @@ cron_var() {
 }
 
 # `verdict_facts PREFIX FILE` prints the facts of a restore-test verdict file (key=value: epoch,
-# archive, status, detail): state is absent (no file), ok, failed or unreadable (any other status).
+# archive, status, detail): state is absent (no file), ok, failed or unreadable (any other status, or
+# a file that is there and cannot be read: that is not a test that never ran).
 # Shared by Canari's, Le Cercle's and Sky's, which write the same format.
 verdict_facts() {
   local pre="$1" f="$2" st="absent" ep=0 ar="" de=""
-  if [ -r "$f" ]; then
+  if [ -f "$f" ] && [ -r "$f" ]; then
     # ONLY THE FIRST line of each key, control characters dropped: a duplicated key or a planted
     # `::error::` line in a value cannot reach the report.
     st="$(sed -n '/^status=/{s///p;q}' "$f" | tr -d '\000-\037')"
@@ -158,6 +181,8 @@ verdict_facts() {
     de="$(sed -n '/^detail=/{s///p;q}' "$f" | tr -d '\000-\037')"
     case "$st" in ok | failed) : ;; *) st="unreadable" ;; esac
     case "$ep" in '' | *[!0-9]*) ep=0 ;; esac
+  elif [ -e "$f" ] || { [ -d "${f%/*}" ] && [ ! -x "${f%/*}" ]; }; then
+    st="unreadable"
   fi
   printf '%s_state=%q\n' "$pre" "$st"
   printf '%s_epoch=%q\n' "$pre" "$ep"
@@ -283,7 +308,7 @@ gather() {
   local line
   while IFS= read -r line; do
     [ -n "$line" ] && export "${line?}"
-  done <<<"$(printf '%s\n' "$tab" | grep -E '^[A-Z_][A-Z0-9_]*=')"
+  done <<<"$(cron_env "$tab")"
   # shellcheck source=backup-config.sh
   . "$SCRIPT_DIR/backup-config.sh"
 
