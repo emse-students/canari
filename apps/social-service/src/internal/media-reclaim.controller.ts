@@ -1,4 +1,12 @@
-import { Body, ConflictException, Controller, Headers, Logger, Post } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  Headers,
+  Logger,
+  Post,
+} from '@nestjs/common';
 import { assertInternalSecret } from './internal-secret.util';
 import {
   MediaDeleteOutbox,
@@ -9,6 +17,8 @@ import {
 } from './media-delete-outbox';
 import { internalAreaRefusal } from '../common/internal-refusal-codes';
 import { RunMediaJobBodyDto } from './internal-bodies.dto';
+
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * THE TWO DELETE JOBS ON DEMAND, so a dry run is read the moment it is wanted and not at the next
@@ -23,7 +33,10 @@ export class MediaReclaimController {
 
   constructor(private readonly outbox: MediaDeleteOutbox) {}
 
-  /** One drain of the delete outbox (`MEDIA_DELETE_OUTBOX_APPLY`). */
+  /**
+   * One drain of the delete outbox (`MEDIA_DELETE_OUTBOX_APPLY`). A dry run reads the page after
+   * `after` (absent: from the top) and answers `next`, a cursor of the caller's own.
+   */
   @Post('drain-outbox')
   async drain(
     @Body() body: RunMediaJobBodyDto | undefined,
@@ -31,7 +44,7 @@ export class MediaReclaimController {
   ): Promise<DrainSummary> {
     assertInternalSecret(secret);
     const apply = this.applyAsked('drain-outbox', body, outboxApplyOn());
-    return this.ran(await this.outbox.drainNow(apply));
+    return this.ran(await this.outbox.drainNow(apply, this.cursor(body?.after)));
   }
 
   /** One public-image reclaim (`MEDIA_RECLAIM_APPLY`): an apply QUEUES, the drain deletes. */
@@ -43,6 +56,15 @@ export class MediaReclaimController {
     assertInternalSecret(secret);
     const apply = this.applyAsked('reclaim-public-images', body, reclaimApplyOn());
     return this.ran(await this.outbox.reclaimNow(apply));
+  }
+
+  private cursor(after: unknown): string | null {
+    if (after === undefined || after === null) return null;
+    if (typeof after !== 'string' || !UUID_SHAPE.test(after)) {
+      this.logger.warn('[MEDIA_JOB] refused: `after` is not a media id');
+      throw new BadRequestException(internalAreaRefusal('MEDIA_CURSOR_INVALID'));
+    }
+    return after.toLowerCase();
   }
 
   private applyAsked(job: string, body: RunMediaJobBodyDto | undefined, on: boolean): boolean {

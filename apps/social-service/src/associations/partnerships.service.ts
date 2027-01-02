@@ -343,7 +343,11 @@ export class PartnershipsService {
     const saved = await this.cardRepo.save(card);
 
     if (oldMediaId && oldMediaId !== mediaId) {
-      await this.associationsService.releaseMedia(oldMediaId, 'a partner icon was replaced');
+      await this.associationsService.releaseMedia(
+        oldMediaId,
+        'replaced',
+        'a partner icon was replaced'
+      );
     }
     return saved;
   }
@@ -358,7 +362,11 @@ export class PartnershipsService {
     const saved = await this.cardRepo.save(card);
 
     if (oldMediaId) {
-      await this.associationsService.releaseMedia(oldMediaId, 'a partner icon was removed');
+      await this.associationsService.releaseMedia(
+        oldMediaId,
+        'removed',
+        'a partner icon was removed'
+      );
     }
     return saved;
   }

@@ -2186,7 +2186,11 @@ export class ProductsService {
     if (!product) throw new NotFoundException(associationRefusal('PRODUCT_NOT_FOUND'));
     if (product.type !== 'membership') {
       await this.productRepo.remove(product);
-      await this.associationsService.releaseMedia(product.iconMediaId, 'a product was deleted');
+      await this.associationsService.releaseMedia(
+        product.iconMediaId,
+        'owner_deleted',
+        'a product was deleted'
+      );
       return;
     }
     await this.productRepo.manager.transaction(async (manager) => {
@@ -2232,7 +2236,13 @@ export class ProductsService {
       const iconMediaId = current.iconMediaId;
       await manager.remove(current);
       // In the delete's own transaction: the row exists if and only if the tier is gone.
-      await this.associationsService.releaseMedia(iconMediaId, 'a tier was deleted', {}, manager);
+      await this.associationsService.releaseMedia(
+        iconMediaId,
+        'owner_deleted',
+        'a tier was deleted',
+        {},
+        manager
+      );
       // `remove` clears the entity's id, so the log names the one asked for.
       this.logger.log(
         `[COTISATION] tier ${productId.slice(0, 8)} of association=${associationId.slice(0, 8)} deleted`
@@ -2338,7 +2348,11 @@ export class ProductsService {
     const saved = await this.productRepo.save(product);
 
     if (oldMediaId && oldMediaId !== mediaId) {
-      await this.associationsService.releaseMedia(oldMediaId, 'a product icon was replaced');
+      await this.associationsService.releaseMedia(
+        oldMediaId,
+        'replaced',
+        'a product icon was replaced'
+      );
     }
     return this.toSafeProduct(saved);
   }
@@ -2353,7 +2367,11 @@ export class ProductsService {
     const saved = await this.productRepo.save(product);
 
     if (oldMediaId) {
-      await this.associationsService.releaseMedia(oldMediaId, 'a product icon was removed');
+      await this.associationsService.releaseMedia(
+        oldMediaId,
+        'removed',
+        'a product icon was removed'
+      );
     }
     return this.toSafeProduct(saved);
   }

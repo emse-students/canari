@@ -82,9 +82,9 @@ maybe('the media delete outbox against PostgreSQL', () => {
       extra: { options: `-c search_path=${schema}` },
     });
     await ds.initialize();
-    await ds.query(
-      readFileSync(join(__dirname, '..', 'migrations', '205_media_delete_outbox.sql'), 'utf8')
-    );
+    for (const file of ['205_media_delete_outbox.sql', '278_media_delete_outbox_cause.sql']) {
+      await ds.query(readFileSync(join(__dirname, '..', 'migrations', file), 'utf8'));
+    }
   });
 
   afterAll(async () => {

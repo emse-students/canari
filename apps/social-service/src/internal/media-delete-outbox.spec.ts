@@ -102,6 +102,7 @@ describe('queueMediaDeletes', () => {
       manager,
       logger,
       [A, A.toUpperCase(), null, 'not-a-uuid'],
+      'removed',
       'why'
     );
     expect(n).toBe(1);
@@ -111,9 +112,13 @@ describe('queueMediaDeletes', () => {
 
   it('throws inside a transaction but swallows (and logs) when asked to', async () => {
     const manager = { query: jest.fn().mockRejectedValue(new Error('db down')) };
-    await expect(queueMediaDeletes(manager, logger, [A], 'why')).rejects.toThrow('db down');
+    await expect(queueMediaDeletes(manager, logger, [A], 'removed', 'why')).rejects.toThrow(
+      'db down'
+    );
     logger.error.mockClear();
-    expect(await queueMediaDeletes(manager, logger, [A], 'why', { swallow: true })).toBe(0);
+    expect(await queueMediaDeletes(manager, logger, [A], 'removed', 'why', { swallow: true })).toBe(
+      0
+    );
     expect(logger.error).toHaveBeenCalled();
   });
 });
@@ -304,13 +309,16 @@ describe('MediaDeleteOutbox.drain', () => {
     const reserve = jest.fn((_u: string, body: { mediaIds: string[] }) =>
       of({ data: { reserved: body.mediaIds } })
     );
-    const { outbox, http, queries } = harness({ rows: [row(A)], reserve });
+    const { outbox, http, queries } = harness({
+      rows: [{ ...row(A), cause: 'replaced' }],
+      reserve,
+    });
     const s = await outbox.drain(false);
     expect(s).toMatchObject({
       applied: false,
       wouldDelete: 1,
       wouldDeleteIds: [A],
-      wouldDeleteByReason: { r: 1 },
+      wouldDeleteByCause: { replaced: 1 },
       deleted: 0,
     });
     expect(reserve.mock.calls.map((c) => (c[1] as { action?: string }).action)).toEqual([
@@ -366,7 +374,7 @@ describe('MediaDeleteOutbox.drain', () => {
     const reserve = jest.fn(() => of({ data: { pinned: [A] } }));
     const { outbox, http, queries } = harness({ rows: [row(A)], reserve });
     const out = await outbox.drain(true);
-    expect(out.failed).toBe(1);
+    expect(out).toMatchObject({ failed: 1, pinned: 1 });
     expect(http.deletePost).not.toHaveBeenCalled();
     expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(false);
   });
@@ -374,6 +382,37 @@ describe('MediaDeleteOutbox.drain', () => {
 
 describe('MediaDeleteOutbox dry-run report', () => {
   const row = (id: string, vault = false) => ({ mediaId: id, reason: 'r', vault, attempts: 0 });
+
+  it('groups by the typed cause, never by the sentence that names an id', async () => {
+    const reserve = jest.fn((_u: string, body: { mediaIds: string[] }) =>
+      of({ data: { reserved: body.mediaIds } })
+    );
+    const { outbox } = harness({
+      rows: [
+        { ...row(A), cause: 'owner_deleted', reason: 'association 1 was deleted' },
+        { ...row(B), cause: 'owner_deleted', reason: 'association 2 was deleted' },
+      ],
+      reserve,
+    });
+    expect((await outbox.drain(false)).wouldDeleteByCause).toEqual({ owner_deleted: 2 });
+  });
+
+  it("an on-demand page never moves the cron's cursor, and the cron never moves the caller's", async () => {
+    const full = Array.from({ length: 200 }, (_, i) => ({
+      ...row(`00000000-0000-4000-8000-${String(i).padStart(12, '0')}`),
+      cause: 'removed',
+    }));
+    const last = full[199].mediaId;
+    const { outbox, queries } = harness({ rows: full });
+    const cursors = () =>
+      queries.filter((q) => q.sql.includes('LIMIT $1')).map((q) => q.params?.[1]);
+    expect((await outbox.drain(false, null)).next).toBe(last);
+    await outbox.drain(false); // the cron: still at the top
+    await outbox.drain(false, A); // the caller's own
+    await outbox.drain(false); // the cron: its own second page
+    await outbox.drain(false, null); // the caller asks for the top again
+    expect(cursors()).toEqual([null, null, A, last, null]);
+  });
   const C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
   const D = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
   const E = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';

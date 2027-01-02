@@ -95,6 +95,7 @@ export async function queueMediaDeletes(
   manager: Pick<EntityManager, 'query'>,
   logger: Pick<Logger, 'log' | 'error' | 'debug'>,
   mediaIds: ReadonlyArray<string | null | undefined>,
+  cause: MediaDeleteCause,
   reason: string,
   options: { vault?: boolean; swallow?: boolean } = {}
 ): Promise<number> {
@@ -109,10 +110,10 @@ export async function queueMediaDeletes(
   logger.log(`[MEDIA_OUTBOX] queue ${ids.length} delete(s): ${reason}`);
   try {
     await manager.query(
-      `INSERT INTO media_delete_outbox ("mediaId", reason, vault)
-       SELECT id::uuid, $2, $3 FROM unnest($1::text[]) AS id
+      `INSERT INTO media_delete_outbox ("mediaId", reason, vault, cause)
+       SELECT id::uuid, $2, $3, $4 FROM unnest($1::text[]) AS id
        ON CONFLICT ("mediaId") DO NOTHING`,
-      [ids, reason, options.vault === true]
+      [ids, reason, options.vault === true, cause]
     );
     return ids.length;
   } catch (err) {
@@ -126,10 +127,28 @@ export async function queueMediaDeletes(
   }
 }
 
+/**
+ * WHY a delete is owed, as a code: what a report groups by. The free-text `reason` beside it is the
+ * detail for a log line and may name an id.
+ */
+export type MediaDeleteCause =
+  /** A newer image took its place. */
+  | 'replaced'
+  /** The image or document was taken off something that stays. */
+  | 'removed'
+  /** What held it was deleted (association, event, product, community). */
+  | 'owner_deleted'
+  /** The public-image reclaim found no row citing it. */
+  | 'reclaim'
+  /** Another service said it is no longer used. */
+  | 'peer_service';
+
 /** One queued row as the drain reads it. */
 interface QueuedRow {
   mediaId: string;
   reason: string;
+  /** `unrecorded`: queued before migration 278, or by an older image. */
+  cause: MediaDeleteCause | 'unrecorded';
   vault: boolean;
   attempts: number;
 }
@@ -204,14 +223,16 @@ export interface DrainSummary {
   applied: boolean;
   /** Rows this run read (one page). */
   queued: number;
+  /** Dry run: pass it back as `after` for the next page; `null` once the page reached the end. */
+  next: string | null;
   /** Every row of the queue, the ones this page did not read or that are backing off included. */
   waiting: number;
   /** Rows no delete was tried for because a table could not be read: they wait. */
   undecided: number;
   /** With the switch off: the rows that WOULD be deleted (uncited AND on media-service's allowlist). */
   wouldDelete: number;
-  /** `wouldDelete`, split by the reason the row was queued for. */
-  wouldDeleteByReason: Record<string, number>;
+  /** `wouldDelete`, split by the cause the row was queued for ({@link MediaDeleteCause}). */
+  wouldDeleteByCause: Record<string, number>;
   /** The ids of `wouldDelete`, for the operator to check by hand. */
   wouldDeleteIds: string[];
   deleted: number;
@@ -295,7 +316,7 @@ export class MediaDeleteOutbox {
   private readonly logger = new Logger(MediaDeleteOutbox.name);
   private draining = false;
   private reclaiming = false;
-  /** Dry-run only: the last id of the previous page, so each dry run forecasts the next rows. */
+  /** The CRON's dry runs only: the last id of its previous page. An on-demand one carries its own. */
   private dryRunAfter: string | null = null;
 
   constructor(
@@ -318,18 +339,30 @@ export class MediaDeleteOutbox {
     }
   }
 
-  /** One drain under the single-flight flag the cron uses; `null` when one is already running. */
-  async drainNow(apply: boolean): Promise<DrainSummary | null> {
+  /**
+   * One drain under the single-flight flag the cron uses; `null` (a 409) when one is already running.
+   * `after` is an on-demand dry run's own cursor (see {@link drain}).
+   *
+   * THE FLAG IS PER PROCESS: two replicas can each run a drain. An apply run stays safe across them
+   * because of the protocol, not of this flag: each chunk takes `pg_advisory_xact_lock` per media id,
+   * reads the queue again under it, and deletes only under its own per-chunk reservation token, which
+   * media-service checks (a replaced token refuses the delete).
+   */
+  async drainNow(apply: boolean, after?: string | null): Promise<DrainSummary | null> {
     if (this.draining) return null;
     this.draining = true;
     try {
-      return await this.drain(apply);
+      return await this.drain(apply, after);
     } finally {
       this.draining = false;
     }
   }
 
-  /** One public-image reclaim under the cron's flag; `null` when one is already running. */
+  /**
+   * One public-image reclaim under the cron's flag; `null` when one is already running. Per process
+   * too: an apply run only QUEUES (an id already queued keeps its row), and the delete is the drain's,
+   * under the per-id `pg_advisory_xact_lock` and the per-chunk reservation token of media-service.
+   */
   async reclaimNow(apply: boolean): Promise<ReclaimSummary | null> {
     if (this.reclaiming) return null;
     this.reclaiming = true;
@@ -344,15 +377,18 @@ export class MediaDeleteOutbox {
    * Handles up to {@link OUTBOX_BATCH} rows: asks the references, deletes what nothing cites, drops
    * what something still cites, and keeps a row (attempts + 1, error stored) whose delete failed.
    * `apply` defaults to the `MEDIA_DELETE_OUTBOX_APPLY` switch; off, it reads and reports only.
+   * A dry run pages by `after`: a caller's own cursor (`null` = from the top), or, when omitted (the
+   * cron), the one this process keeps. A caller's page never moves the cron's.
    */
-  async drain(apply = outboxApplyOn()): Promise<DrainSummary> {
+  async drain(apply = outboxApplyOn(), after?: string | null): Promise<DrainSummary> {
     const summary: DrainSummary = {
       applied: apply,
       queued: 0,
+      next: null,
       waiting: 0,
       undecided: 0,
       wouldDelete: 0,
-      wouldDeleteByReason: {},
+      wouldDeleteByCause: {},
       wouldDeleteIds: [],
       deleted: 0,
       alreadyGone: 0,
@@ -372,24 +408,25 @@ export class MediaDeleteOutbox {
     const rows = (
       apply
         ? await this.db.query(
-            `SELECT "mediaId", reason, vault, attempts FROM media_delete_outbox
+            `SELECT "mediaId", reason, cause, vault, attempts FROM media_delete_outbox
               WHERE ${eligible}
               ORDER BY "lastAttemptAt" NULLS FIRST, "createdAt" LIMIT $1`,
             [OUTBOX_BATCH]
           )
         : await this.db.query(
-            `SELECT "mediaId", reason, vault, attempts FROM media_delete_outbox
+            `SELECT "mediaId", reason, cause, vault, attempts FROM media_delete_outbox
               WHERE ${eligible} AND ($2::uuid IS NULL OR "mediaId" > $2::uuid)
               ORDER BY "mediaId" LIMIT $1`,
-            [OUTBOX_BATCH, this.dryRunAfter]
+            [OUTBOX_BATCH, after === undefined ? this.dryRunAfter : after]
           )
     ) as QueuedRow[];
     if (!apply) {
       // Wraps to the start when the page is short: the next dry run begins again from the top.
-      this.dryRunAfter =
+      summary.next =
         rows.length < OUTBOX_BATCH ? null : rows[rows.length - 1].mediaId.toLowerCase();
+      if (after === undefined) this.dryRunAfter = summary.next;
       this.logger.log(
-        `[MEDIA_OUTBOX] dry-run page of ${rows.length} row(s), next starts ${this.dryRunAfter ?? 'at the top'}`
+        `[MEDIA_OUTBOX] dry-run page of ${rows.length} row(s) (${after === undefined ? 'cron cursor' : 'caller cursor'}), next starts ${summary.next ?? 'at the top'}`
       );
     }
     summary.queued = rows.length;
@@ -527,8 +564,8 @@ export class MediaDeleteOutbox {
           if (would.has(id)) {
             summary.wouldDelete += 1;
             summary.wouldDeleteIds.push(id);
-            summary.wouldDeleteByReason[row.reason] =
-              (summary.wouldDeleteByReason[row.reason] ?? 0) + 1;
+            summary.wouldDeleteByCause[row.cause] =
+              (summary.wouldDeleteByCause[row.cause] ?? 0) + 1;
           } else if (gone.has(id)) summary.alreadyGone += 1;
           else if (refused.has(id)) summary.refused += 1;
           else if (pinned.has(id)) summary.pinned += 1;
@@ -909,6 +946,7 @@ export class MediaDeleteOutbox {
         this.db,
         this.logger,
         toQueue,
+        'reclaim',
         'reclaim: no row cites this public image'
       );
     }

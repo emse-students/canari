@@ -80,7 +80,11 @@ object survives and a failed delete is retried.
   media-service `action: "preview"` (the reservation's allowlist, writing nothing), so `wouldDelete` never
   counts what the delete would refuse; the report splits kept rows by what cites them (`citedBy`), and the
   others into `alreadyGone`, `refused`, `pinned`, `undecided` (a table unread), `unchecked` (media-service
-  unreachable). The orphan report counts every ignored object by cause.
+  unreachable). `wouldDeleteByCause` groups by the row's `cause` code (migration 278; `reason` is the detail). A
+  dry drain pages by its caller's own `after`/`next`. The orphan report counts every ignored object by cause.
+- **Where the reservation route is reachable.** `media/internal/public-asset-reservation` falls under nginx
+  `location /api/media`, which blanks `X-Internal-Secret`: the route's own secret check is what refuses a call
+  coming that way.
 - **Ordering protocol** (the media-service index section is the one ordering point, because no database
   transaction spans an HTTP call). Per chunk the drain: (1) RESERVES the ids with a fresh token
   (`internal/public-asset-reservation`, stored as `deleteReservation`; an already-tombstoned id answers `gone`);
