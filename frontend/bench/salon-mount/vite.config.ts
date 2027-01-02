@@ -12,6 +12,7 @@ import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
+import { transcriptionSwitchDefine } from '../../transcriptionRuntime.js';
 
 const root = resolve(import.meta.dirname, '../..');
 const here = import.meta.dirname;
@@ -23,6 +24,8 @@ export default defineConfig({
   logLevel: 'warn',
   plugins: [tailwindcss(), svelte({ configFile: false })],
   define: {
+    // The app's own compile switch: without it the bundle throws on load (a bare global).
+    ...transcriptionSwitchDefine(root),
     // The app's build stamps its version here; the bench is no release.
     'import.meta.env.VITE_APP_VERSION': JSON.stringify('bench'),
   },

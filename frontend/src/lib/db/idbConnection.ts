@@ -44,6 +44,8 @@ import { Log } from '$lib/utils/Log';
  *
  * - `closed`: found closed at the throw; the cache is dropped and the NEXT call reopens.
  *   {@link IdbConnection.transaction} answers it itself by reopening once.
+ * - `server-lost`: WebKit lost its IndexedDB server during a transaction already begun
+ *   ({@link classifyIdbFailure}); that operation failed, the NEXT one reopens.
  * - `closed-again`: the one reopen was closed too, before its first transaction - the system is
  *   refusing the store, not merely suspending the page.
  * - `closed-by-owner`: the owner's `close()` landed while this transaction was being begun.
@@ -53,6 +55,7 @@ import { Log } from '$lib/utils/Log';
  */
 export type IdbClosedReason =
   | 'closed'
+  | 'server-lost'
   | 'closed-again'
   | 'closed-by-owner'
   | 'deleted'
@@ -70,8 +73,8 @@ export interface IdbCloseOptions {
 }
 
 /**
- * A `db.transaction()` was refused because the connection is closed (or closing), classified at the
- * throw from the DOMException's NAME - a type, never its message - and carrying WHY as
+ * The connection is closed (or closing), classified where the platform says so - at the throw of
+ * `db.transaction()`, or on a request or commit of a transaction already begun - and carrying WHY as
  * {@link IdbClosedReason}.
  */
 export class IdbConnectionClosedError extends Error {
@@ -143,24 +146,39 @@ export interface IdbConnectionSpec {
  */
 const WEBKIT_SERVER_LOST_TEXT = 'Connection to Indexed Database server lost';
 
+/** True for {@link WEBKIT_SERVER_LOST_TEXT}'s shape, whichever path raised it. */
+function isServerLost(e: unknown): boolean {
+  if (typeof e !== 'object' || e === null) return false;
+  const { name, message } = e as { name?: unknown; message?: unknown };
+  return (
+    name === 'UnknownError' &&
+    typeof message === 'string' &&
+    message.includes(WEBKIT_SERVER_LOST_TEXT)
+  );
+}
+
+/**
+ * The failure of a request or a commit, typed when it is WebKit's lost server: the same
+ * {@link IdbConnectionClosedError} the throw path raises. Every other failure (a full disk, a
+ * constraint, an abort) is returned untouched. The connection itself is dropped by the
+ * {@link IdbConnection} that began the transaction, not here.
+ */
+export function classifyIdbFailure(error: unknown, dbName: string): unknown {
+  return isServerLost(error) ? new IdbConnectionClosedError(dbName, 'server-lost', error) : error;
+}
+
 /**
  * True for the refusal of a `db.transaction()` on a connection that is closed or closing.
  *
  * `InvalidStateError` is also what `transaction()` throws while an upgrade transaction runs on the
  * connection - which never happens here: a connection is handed out only after `onsuccess`, when its
  * upgrade has finished, so the name names the closed connection and nothing else. WebKit's other
- * shape (`UnknownError`, {@link WEBKIT_SERVER_LOST_TEXT}) is matched HERE, once, at the throw, and
- * leaves as the typed {@link IdbConnectionClosedError}: no consumer reads the platform's text.
+ * shape ({@link isServerLost}) leaves as the typed {@link IdbConnectionClosedError} too: no consumer
+ * reads the platform's text.
  */
 function isClosedConnectionThrow(e: unknown): boolean {
   if (typeof e !== 'object' || e === null) return false;
-  const { name, message } = e as { name?: unknown; message?: unknown };
-  if (name === 'InvalidStateError') return true;
-  return (
-    name === 'UnknownError' &&
-    typeof message === 'string' &&
-    message.includes(WEBKIT_SERVER_LOST_TEXT)
-  );
+  return (e as { name?: unknown }).name === 'InvalidStateError' || isServerLost(e);
 }
 
 /**
@@ -382,12 +400,36 @@ export class IdbConnection {
       const ended = () => void this.running.delete(tx);
       tx.addEventListener('complete', ended, { once: true });
       tx.addEventListener('abort', ended, { once: true });
+      this.watchServerLost(db, tx, mode);
       return tx;
     } catch (e) {
       if (!isClosedConnectionThrow(e)) throw e;
       this.drop(db);
       throw new IdbConnectionClosedError(this.spec.name, 'closed', e);
     }
+  }
+
+  /**
+   * WebKit's lost server can also surface AFTER `transaction()` returned: on a request (its `error`
+   * bubbles to the transaction) or on the commit (`abort`). Either drops the cached connection, so
+   * the next call opens a fresh one. Nothing is retried here: the failure stays the caller's.
+   */
+  private watchServerLost(db: IDBDatabase, tx: IDBTransaction, mode: IDBTransactionMode): void {
+    const watch = (event: Event) => {
+      const source = event.target as { error?: unknown } | null;
+      if (!isServerLost(source?.error ?? tx.error)) return;
+      // Said once per connection: its other transactions fail the same way, already dropped.
+      if (this.live !== db) return;
+      Log.w('idbConnection.serverLost', {
+        db: idbLogName(this.spec.name),
+        mode,
+        on: event.type,
+        note: 'the IndexedDB server was lost during a transaction - the next one reopens',
+      });
+      this.drop(db);
+    };
+    tx.addEventListener('error', watch);
+    tx.addEventListener('abort', watch);
   }
 
   /** Aborts every transaction still running: their writes are part of what is being discarded. */

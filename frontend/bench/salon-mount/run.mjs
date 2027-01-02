@@ -3,7 +3,7 @@
  * NOT GATED BY CI: a hand-run instrument whose numbers are a SHAPE, never a phone's number.
  *
  *   bun bench/salon-mount/run.mjs [--scene pane|hub] [--runs 7] [--rows 200] [--shape own|mixed]
- *                                 [--days 1] [--cpu 4] [--profile <dir>] [--no-build] [--compare <dir>]
+ *                                 [--days 1] [--salons 9] [--cpu 4] [--profile <dir>] [--no-build] [--compare <dir>]
  *
  * What it answers: how long a salon whose page is already in memory takes to show its last
  * messages, how many rows were mounted to get there, which long tasks it cost, and how many
@@ -47,6 +47,8 @@ const ROWS = Number(opt('rows', 200));
 const SHAPE = opt('shape', 'own');
 /** Days the messages span, ending today: one day separator each (1 = the bench seed's shape). */
 const DAYS = Number(opt('days', 1));
+/** Salon rows per community on the `hub` scene. */
+const SALONS = Number(opt('salons', 9));
 const CPU = Number(opt('cpu', 4));
 const PROFILE_DIR = opt('profile', null);
 const COMPARE = opt('compare', null);
@@ -218,7 +220,13 @@ try {
       if (await evaluate(cx, 'typeof window.__salonBench === "object"').catch(() => false)) break;
       await new Promise((r) => setTimeout(r, 25));
     }
-    const options = JSON.stringify({ rows: ROWS, shape: SHAPE, days: DAYS, settleMs: 1500 });
+    const options = JSON.stringify({
+      rows: ROWS,
+      shape: SHAPE,
+      days: DAYS,
+      salons: SALONS,
+      settleMs: 1500,
+    });
     for (const which of ['first', 'reopen']) {
       const profiling = PROFILE_DIR && run === 1 && arm === 'this';
       if (profiling) {
@@ -269,6 +277,22 @@ try {
   }
 }
 
+// The icons of the first run of each open: a count is a property of the DOM, not of the clock.
+for (const [arm, which] of Object.keys(ARMS).flatMap((a) => [
+  [a, 'first'],
+  [a, 'reopen'],
+])) {
+  const { icons } = readings[arm][which][0] ?? {};
+  if (!icons) continue;
+  const names = Object.entries(icons.byName)
+    .sort(([, a], [, b]) => b - a)
+    .map(([name, n]) => `${name} x${n}`)
+    .join(', ');
+  console.log(
+    `  icons ${arm} ${which}: ${icons.total} at reveal, ${icons.inRows} inside message rows (${names})`
+  );
+}
+
 console.log(
   `\n${SCENE}: ${ROWS} rows (${SHAPE}, ${DAYS} day(s)), cpu x${CPU}, ${VIEWPORT.width}x${VIEWPORT.height}, ${RUNS} runs - medians:`
 );
@@ -283,6 +307,6 @@ for (const [arm, which] of Object.keys(ARMS).flatMap((a) => [
   const tail = rs.map((r) => r.longTasks.filter(([s]) => s > 20).reduce((a, [, d]) => a + d, 0));
   const tailCount = rs.map((r) => r.longTasks.filter(([s]) => s > 20).length);
   console.log(
-    `  ${arm.padEnd(4)} ${which.padEnd(6)} gesture ${median(rs.map((r) => r.mountMs)).toFixed(0)} ms, reveal ${median(rs.map((r) => r.revealMs)).toFixed(0)} ms, longest task ${median(longest)} ms, long tasks after the gesture ${median(tailCount)} (${median(tail)} ms), rows at reveal ${median(rs.map((r) => r.rowsAtReveal))}, settled ${median(rs.map((r) => r.rowsSettled))}, layouts ${median(rs.map((r) => r.layouts))} (${median(rs.map((r) => r.layoutMs)).toFixed(0)} ms), styles ${median(rs.map((r) => r.styles))} (${median(rs.map((r) => r.styleMs)).toFixed(0)} ms), engine warnings ${median(rs.map((r) => r.warnings))}`
+    `  ${arm.padEnd(4)} ${which.padEnd(6)}${SCENE === 'hub' ? ` hub drawn in ${median(rs.map((r) => r.hubMountMs)).toFixed(0)} ms,` : ''} gesture ${median(rs.map((r) => r.mountMs)).toFixed(0)} ms, reveal ${median(rs.map((r) => r.revealMs)).toFixed(0)} ms, longest task ${median(longest)} ms, long tasks after the gesture ${median(tailCount)} (${median(tail)} ms), rows at reveal ${median(rs.map((r) => r.rowsAtReveal))}, settled ${median(rs.map((r) => r.rowsSettled))}, layouts ${median(rs.map((r) => r.layouts))} (${median(rs.map((r) => r.layoutMs)).toFixed(0)} ms), styles ${median(rs.map((r) => r.styles))} (${median(rs.map((r) => r.styleMs)).toFixed(0)} ms), engine warnings ${median(rs.map((r) => r.warnings))}`
   );
 }

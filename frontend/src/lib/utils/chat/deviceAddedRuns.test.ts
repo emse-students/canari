@@ -36,6 +36,18 @@ describe('collapseDeviceAddedRuns', () => {
     ]);
   });
 
+  it('folds the lines of one user whatever language each was stored in, and keeps users apart', () => {
+    const out = collapseDeviceAddedRuns([
+      device('u-a:web-u-a-1-aaaa|01', 'A a ajouté un appareil'),
+      device('u-a:ios-u-a-2-bbbb|02', 'A added a device'),
+      device('u-b:web-u-b-3-cccc|03', 'A added a device'),
+    ]);
+    expect(ids(out)).toEqual([
+      deviceAddedLineId('g1', 'u-a:ios-u-a-2-bbbb|02'),
+      deviceAddedLineId('g1', 'u-b:web-u-b-3-cccc|03'),
+    ]);
+  });
+
   it('keeps a real message between two device lines, and a different contact apart', () => {
     const talk = row('m1', 'salut');
     const out = collapseDeviceAddedRuns([

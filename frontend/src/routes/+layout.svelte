@@ -89,7 +89,7 @@
   } from '$lib/stores/user';
   import { feedStoreAccess } from '$lib/posts/feedStore';
   import { unlockUnattendedFor } from '$lib/stores/unlockPath.svelte';
-  import { bindPeerNames } from '$lib/utils/users/peerNameStore';
+  import { followPeerNames } from '$lib/utils/users/followPeerNames.svelte';
   import { bindLocalCopies } from '$lib/localCopies/localCopyStore.svelte';
   import { accountLiveness, clearAuthLocally } from '$lib/stores/auth';
   import { honourOwedNotificationErase } from '$lib/sharing/shareTargetsNative';
@@ -430,18 +430,18 @@
   // ── The device's own names, read before the network (slow-link chantier, 2026-11-11) ──────
   // The directory opens with the SAME gate as the feed's stored pages: the account on screen, its
   // device key, an unlocked session. While no key is in hand it is closed and rows wait as before.
-  $effect(() => {
-    const access = feedStoreAccess({
+  const localAccess = () =>
+    feedStoreAccess({
       currentUserId: currentUserId(),
       sessionUserId: globalSession.userId,
       deviceKeyB64: globalSession.deviceKeyB64,
       isLoggedIn: globalSession.isLoggedIn,
       unattendedFor: unlockUnattendedFor(),
     });
-    bindPeerNames(access);
-    // The notification list and the profiles already opened, under the same gate and the same epoch.
-    bindLocalCopies(access);
-  });
+  // BEFORE ANY CHILD'S EFFECT: the feed waits on the names read this starts (`followPeerNames`).
+  followPeerNames(localAccess);
+  // The notification list and the profiles already opened, under the same gate and the same epoch.
+  $effect(() => bindLocalCopies(localAccess()));
 
   // ── The calls channel's Do Not Disturb ask (Android, Canari's ring, 2026-11-01) ──────
   // Once the user is IN - logged in and past the PIN - never on the login screen, once per page load.

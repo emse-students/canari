@@ -4,6 +4,7 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
+    "core:webview:allow-clear-all-browsing-data",
     "core:window:allow-show",
     "core:window:allow-hide",
     "core:window:allow-set-focus",

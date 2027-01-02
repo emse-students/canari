@@ -16,12 +16,21 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 // display name resolves for it, are one fact. This file held a private second copy of it.
 import { SYSTEM_SENDER_ID } from '$lib/utils/chat/messageUtils';
 import { noteAbsentUser } from './absentUsers';
+import { nameFromColumns } from './nameFromColumns';
 import { noteDeletedAccount, noteResolvedName } from './nameMirror';
 import { noteRosterIdentity } from './rosterIdentity';
 import { forgetPeerName, notePeerName, readPeerName } from './peerNameDirectory';
 import { notificationNicknameScope, visibleNickname } from './conversationNicknames.svelte';
 
 const displayNameCache = new Map<string, string>();
+/**
+ * What the lookups answered, REACTIVE, and read on a MISS only: a row drawn as pending re-reads when
+ * the answer lands, whether it is a name, "Deleted account" or a profile naming nobody. Written from
+ * the lookup's own callbacks, never from a sync read, which runs inside `$derived`.
+ */
+const answered = new SvelteMap<string, string>();
+/** Bumped at a reconnect: a row still pending re-reads, and its component asks again. */
+const linkSpell = new SvelteMap<'n', number>([['n', 0]]);
 const inFlight = new Map<string, Promise<string | null>>();
 const failedAt = new Map<string, number>();
 
@@ -98,6 +107,8 @@ export function displayNameLookupStats(): {
 connectivity.onReconnect(() => {
   noAnswerSaid = false;
   if (failedAt.size === 0) return;
+  // After `failedAt` is cleared below: the effects this wakes run in a later microtask.
+  linkSpell.set('n', (linkSpell.get('n') ?? 0) + 1);
   console.log(
     `[DISPLAYNAME] connectivity returned - retrying ${failedAt.size} suppressed lookup(s)`
   );
@@ -149,25 +160,7 @@ export function formatProfileDisplayName(profile: {
   lastName?: string | null;
   displayName?: string | null;
 }): string {
-  const first = profile.firstName?.trim();
-  const last = profile.lastName?.trim();
-
-  if (first && last) {
-    return `${first} ${last}`;
-  }
-  if (first) {
-    return first;
-  }
-  if (last) {
-    return last;
-  }
-
-  const display = profile.displayName?.trim();
-  if (display) {
-    return display;
-  }
-
-  return m.user_unknown_label();
+  return nameFromColumns(profile) || m.user_unknown_label();
 }
 
 /**
@@ -262,6 +255,11 @@ export function getUserDisplayNameSync(userId: string, fallback?: string, scope?
   // `peerNameDirectory.ts`): a cold start on a slow link names its rows on the first frame.
   const remembered = readPeerName(currentUserId(), normalized);
   if (remembered) return remembered;
+
+  // NOTHING KNOWN YET: this read subscribes the caller to the answer and to the next reconnect.
+  linkSpell.get('n');
+  const landed = answered.get(normalized);
+  if (landed) return landed;
 
   // A FAILED LOOKUP MAY NOT OVERRULE A NAME THE CALLER ALREADY HAS. There used to be a branch here
   // returning the label during the backoff window, whose stated purpose - "don't flicker between the
@@ -415,6 +413,7 @@ export async function resolveUserDisplayName(userId: string): Promise<string | n
       // pins exactly that). The dead `failedAt.set` is gone because a resolved fetch is not a
       // failure, whatever the profile turned out to contain.
       displayNameCache.set(normalized, value);
+      answered.set(normalized, value);
       // Mirrored only when the profile carries a name: the unknown-user LABEL is this app's word
       // for "no name", and a banner would print it as if it were one (WP-MENTION-NAME).
       if (profileHasName(profile)) {
@@ -464,6 +463,7 @@ export async function resolveUserDisplayName(userId: string): Promise<string | n
           { userId: normalized }
         );
         displayNameCache.set(normalized, label);
+        answered.set(normalized, label);
         failedAt.delete(normalized);
         return label;
       }
@@ -486,6 +486,7 @@ export async function resolveUserDisplayName(userId: string): Promise<string | n
         if (cached) return cached;
         const label = m.user_unknown_label();
         displayNameCache.set(normalized, label);
+        answered.set(normalized, label);
         failedAt.delete(normalized);
         return label;
       }

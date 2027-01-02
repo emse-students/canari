@@ -1261,13 +1261,21 @@ export class PushController {
         signal: AbortSignal.timeout(5_000),
       });
       if (!upstream.ok) {
+        // 404 and 410 are the object's own answer (absent, purged); anything else accuses.
+        const line = `getMediaForPush: ${mediaId.slice(0, 8)} media-service answered ${upstream.status}`;
+        if (upstream.status === 404 || upstream.status === 410) this.logger.log(line);
+        else this.logger.warn(line);
+        await this.cancelBody(upstream);
         res.status(upstream.status).send();
         return;
       }
       // Reject oversized blobs (e.g. an uncompressed video) before buffering them into memory.
       const declared = Number(upstream.headers.get('content-length') ?? '0');
       if (declared > PUSH_MEDIA_MAX_BYTES) {
-        this.logger.debug(`getMediaForPush: ${mediaId} is ${declared}B > cap - text fallback`);
+        this.logger.debug(
+          `getMediaForPush: ${mediaId.slice(0, 8)} is ${declared}B > cap - text fallback`
+        );
+        await this.cancelBody(upstream);
         res.status(413).send();
         return;
       }
@@ -1283,9 +1291,19 @@ export class PushController {
           'Cache-Control': 'no-store, no-cache, must-revalidate, private',
         })
         .send(buffer);
-    } catch {
+    } catch (e) {
+      // A transport failure, the 5 s timeout, or a store failure while the body streamed.
+      const reason = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+      this.logger.warn(`getMediaForPush: ${mediaId.slice(0, 8)} failed - ${reason}`);
       res.status(503).send();
     }
+  }
+
+  /** Releases a body nobody will read: media-service streams, and an abandoned one holds its socket. */
+  private async cancelBody(upstream: globalThis.Response): Promise<void> {
+    await upstream.body
+      ?.cancel()
+      .catch((e) => this.logger.warn(`getMediaForPush: cancel failed: ${String(e)}`));
   }
 
   /**

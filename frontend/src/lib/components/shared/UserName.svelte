@@ -1,5 +1,6 @@
 <script lang="ts">
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
+  import { m } from '$lib/paraglide/messages';
   import { userDisplayName } from '$lib/utils/users/displayNames.svelte';
   import { isAbsentUser } from '$lib/utils/users/absentUsers';
   import { profileHref } from '$lib/utils/users/profileHref';
@@ -26,7 +27,8 @@
   // `displayNames.svelte.ts` for why the sync read comes first and why a `null` resolve is ignored.
   const resolved = userDisplayName(
     () => userId,
-    () => fallback,
+    // A name not answered yet is not an unknown user: a neutral mark until the lookup says.
+    () => fallback || (userId ? m.user_name_pending() : undefined),
     () => scope
   );
   const displayName = $derived(resolved.current);

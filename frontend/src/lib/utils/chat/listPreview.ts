@@ -20,6 +20,19 @@ export function deviceAddedLineId(groupId: string, key: string): string {
   return `${DEVICE_ADDED_LINE_PREFIX}${groupId}:${key}`;
 }
 
+/**
+ * The user a device notice is about, read from its id: the key ends in `userId:deviceId|fingerprint`
+ * (`deviceEventKey`), and neither half carries a colon. `null` for any other id.
+ *
+ * THIS IS THE LINE'S TYPED FACT. The row's stored sentence was worded in the writer's language at
+ * write time, so a line written (or relayed by a history bundle) in French read French in an
+ * English UI; the reader words it again from the id.
+ */
+export function deviceAddedLineUser(id: string): string | null {
+  if (!isDeviceAddedLine(id)) return null;
+  return /:([^:|]+):[^:|]+\|[^:|]*$/.exec(id)?.[1] ?? null;
+}
+
 /** Whether `id` is a device notice's ({@link deviceAddedLineId}). */
 export function isDeviceAddedLine(id: string): boolean {
   return id.startsWith(DEVICE_ADDED_LINE_PREFIX);

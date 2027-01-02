@@ -13,6 +13,7 @@
  *  - the sender's delete releases ITS hold, and the file only when it was the last;
  *  - the salon purge's allowlist: the row's author must be the uploader, and a chat hold must exist.
  */
+import { Readable } from 'stream';
 import { BadRequestException, HttpException, HttpStatus } from '@nestjs/common';
 import { CHAT_REEL_OVER_BUDGET, MediaService } from './media.service';
 import { memoryIndex } from './media-index-memory';
@@ -69,13 +70,7 @@ function serviceWith(items: Record<string, Entry>, sizes: Record<string, number>
     },
     get: (id: string) =>
       Promise.resolve(
-        id in items && !deleted.includes(id)
-          ? {
-              async *[Symbol.asyncIterator]() {
-                yield Buffer.from('ciphertext');
-              },
-            }
-          : null
+        id in items && !deleted.includes(id) ? Readable.from([Buffer.from('ciphertext')]) : null
       ),
     size: (id: string) => Promise.resolve(deleted.includes(id) ? null : (sizes[id] ?? 10)),
     listObjects: () =>
@@ -257,11 +252,13 @@ describe('one file, two holds: published on CanaReels and sent to conversations'
     expect(deleted).toEqual([]);
     expect(items[FILE].retentionClass).toBe('chat-reel');
     expect(items[FILE].holds?.post).toBe(false);
-    expect((await at(NOW + 2 * DAY, () => service.download(FILE))).status).toBe('ok');
+    expect((await at(NOW + 2 * DAY, () => service.openDownload(FILE, undefined))).status).toBe(
+      'ok'
+    );
 
     await at(NOW + WINDOW + DAY, sweep);
     expect(deleted).toEqual([FILE]);
-    expect((await service.download(FILE)).status).toBe('purged');
+    expect((await service.openDownload(FILE, undefined)).status).toBe('purged');
   });
 
   it("survives its post's RETENTION end the same way", async () => {
@@ -277,7 +274,9 @@ describe('one file, two holds: published on CanaReels and sent to conversations'
 
     await at(NOW + WINDOW + DAY, sweep);
     expect(deleted).toEqual([]);
-    expect((await at(NOW + WINDOW + DAY, () => service.download(FILE))).status).toBe('ok');
+    expect((await at(NOW + WINDOW + DAY, () => service.openDownload(FILE, undefined))).status).toBe(
+      'ok'
+    );
 
     // The post ends after the chat hold lapsed: nothing keeps the file any more.
     const results = await service.purgeReels(
@@ -288,7 +287,7 @@ describe('one file, two holds: published on CanaReels and sent to conversations'
     expect(results).toEqual({ [FILE]: 'deleted' });
     expect(deleted).toEqual([FILE]);
     expect(items[FILE].purgeReason).toBe('reel_expired');
-    expect((await service.download(FILE)).status).toBe('purged');
+    expect((await service.openDownload(FILE, undefined)).status).toBe('purged');
   });
 
   it('goes AT ONCE on a feed moderation purge, chat hold or not, and reads 410 after', async () => {
@@ -299,7 +298,7 @@ describe('one file, two holds: published on CanaReels and sent to conversations'
     ).toEqual({ [FILE]: 'deleted' });
     expect(deleted).toEqual([FILE]);
     expect(items[FILE].purgeReason).toBe('reel_moderated');
-    expect((await service.download(FILE)).status).toBe('purged');
+    expect((await service.openDownload(FILE, undefined)).status).toBe('purged');
     // NEVER "expired": a publisher told so would upload moderated content again.
     expect((await service.claimReels([FILE], ALICE)).expired).toEqual([]);
   });
@@ -348,7 +347,7 @@ describe('one file, two holds: published on CanaReels and sent to conversations'
     });
     expect(deleted).toEqual([FILE]);
     expect(items[FILE].purgeReason).toBe('reel_moderated');
-    expect((await service.download(FILE)).status).toBe('purged');
+    expect((await service.openDownload(FILE, undefined)).status).toBe('purged');
   });
 
   it("the sender's delete releases the chat hold only; the post keeps the file; a repeat succeeds", async () => {
@@ -390,7 +389,7 @@ describe("the sender's delete of a chats-only file", () => {
 
     expect(await service.removeChatReel(CHAT_ONLY, ALICE)).toBe('deleted');
     expect(deleted).toEqual([CHAT_ONLY]);
-    expect((await service.download(CHAT_ONLY)).status).toBe('purged');
+    expect((await service.openDownload(CHAT_ONLY, undefined)).status).toBe('purged');
     // The sender took it back: refused to a claim, never "expired".
     expect(items[CHAT_ONLY].purgeReason).toBe('reel_deleted');
     expect((await service.claimReels([CHAT_ONLY], ALICE)).expired).toEqual([]);

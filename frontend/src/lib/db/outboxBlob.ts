@@ -1,6 +1,6 @@
 import { fromBase64, toBase64 } from '$lib/utils/hex';
 import { Log } from '$lib/utils/Log';
-import { IdbConnection } from './idbConnection';
+import { classifyIdbFailure, IdbConnection } from './idbConnection';
 import { appendLog } from '$lib/utils/sessionLog';
 import { OutboxPayloadUnreadableError } from './outboxCodec';
 import type { OutboxBlobRef, OutboxEntry } from './types';
@@ -146,7 +146,7 @@ export async function closeOutboxBlobStores(): Promise<number> {
 export function idbRequest<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onerror = () => reject(classifyIdbFailure(req.error, req.transaction?.db.name ?? ''));
   });
 }
 
@@ -164,15 +164,14 @@ export function idbRequest<T>(req: IDBRequest<T>): Promise<T> {
  */
 export function idbCommitted(tx: IDBTransaction): Promise<void> {
   const done = new Promise<void>((resolve, reject) => {
+    const fail = (error: unknown) => reject(classifyIdbFailure(error, tx.db?.name ?? ''));
     tx.oncomplete = () => resolve();
     tx.onerror = (ev) => {
       const req = ev.target as IDBRequest | null;
-      reject(
-        req?.error ?? tx.error ?? new DOMException('IndexedDB request failed', 'UnknownError')
-      );
+      fail(req?.error ?? tx.error ?? new DOMException('IndexedDB request failed', 'UnknownError'));
     };
     tx.onabort = () =>
-      reject(tx.error ?? new DOMException('IndexedDB transaction aborted', 'AbortError'));
+      fail(tx.error ?? new DOMException('IndexedDB transaction aborted', 'AbortError'));
   });
   // Marked handled up front: a synchronous throw between opening the transaction and awaiting it
   // (a DataCloneError on `put`) would otherwise leave an unhandled rejection behind the real one.

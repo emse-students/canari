@@ -34,6 +34,7 @@ This page holds the rules for tests that must give the same verdict everywhere, 
 - **Enumerate the WRITERS of a piece of state, not the callers of the helper, then make the helper the only writer and lock it with a test that greps the source.** Because a state with several writers drifts at the one nobody listed. See [chat-group-lifecycle](frontend/modules/chat-group-lifecycle.md).
 - **A dead code path made reachable is new code: audit it before enabling it.** Because it re-opens every check the path never had. See [chat-envelope-and-events](frontend/modules/chat-envelope-and-events.md).
 - **A batch of maintenance jobs catches and logs PER JOB, and subscriber isolation is a `try` per subscriber or it does not exist.** Because a comment claiming independence is not independence. See [chat](frontend/modules/chat.md).
+- **An empty rejection handler is a TAIL or it is a swallowed failure.** Before writing `.catch(() => {})`, `=> undefined` or `=> null`, ask whether it is the ONLY reader of the rejection. Another reader has it: keep it, and name that reader in a comment. A value the caller branches on: the branch logs. Nobody else reads it: `swallowed(tag, what)` (`utils/swallowed.ts`), or `readJsonBody` for a refusal's body. Do not log a tail: the failure would be said twice. `silentCatchRatchet.test.ts` holds the count per file.
 
 ## See also
 

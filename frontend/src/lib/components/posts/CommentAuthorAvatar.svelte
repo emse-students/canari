@@ -3,6 +3,7 @@
   import AnonymousAvatar from '$lib/components/shared/AnonymousAvatar.svelte';
   import AssociationAvatar from '$lib/components/shared/AssociationAvatar.svelte';
   import { commentAuthorKind } from '$lib/posts/commentAuthor';
+  import { nameFromColumns } from '$lib/utils/users/nameFromColumns';
   import type { PostComment } from '$lib/posts/api';
 
   /**
@@ -34,5 +35,7 @@
 {:else if kind === 'anonymous'}
   <span class="block {box}"><AnonymousAvatar fill /></span>
 {:else if comment.userId}
-  <span class="block {box}"><Avatar userId={comment.userId} fill /></span>
+  <span class="block {box}">
+    <Avatar userId={comment.userId} fallbackLabel={nameFromColumns(comment)} fill />
+  </span>
 {/if}
