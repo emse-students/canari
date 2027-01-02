@@ -3446,7 +3446,11 @@ export class MlsDeliveryApi {
       const awaiting = await awaitingAdmissionFrom(res, groupId);
       if (awaiting) throw awaiting;
       if (!res.ok) throw await refusalFromResponse(res, 'getGroupUserMembers failed');
-      return await res.json();
+      // The API's own 2xx or nothing: a roster of this account alone ends a retry (R-E9).
+      return (await readApiJson(
+        res,
+        `GET /api/mls/groups/user-members (group ${groupId.slice(0, 8)})`
+      )) as GroupUserMemberRow[];
     };
     return opts?.fresh ? read() : this.joinInFlight(`user-members:${groupId}`, read);
   }

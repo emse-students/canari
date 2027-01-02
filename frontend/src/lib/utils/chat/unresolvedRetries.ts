@@ -9,9 +9,11 @@
 //   - `seat-unreadable` (R-E11): the server answered the recovery's question about THIS device's seat
 //     with a pending row that lacks the facts every deployed server writes, so the pass was skipped.
 //
-// WHAT ENDS EACH (decided 2026-12-29). `peer-unresolved` ends on the group's roster read ANSWERED
-// twice, in two separate sessions, naming no peer other than this account ({@link noteNoPeerAnswer});
-// the group is then drawn as a group. `seat-unreadable` ends on nothing but the server answering: it
+// WHAT ENDS EACH (decided 2026-12-29). `peer-unresolved` ends on the group's roster read twice, with
+// a document load between, as this account alone ({@link noteNoPeerAnswer}); the group is then drawn
+// as a group. ONLY THAT ROSTER ANSWER COUNTS: the decision said "any status below 500", and the lead
+// narrowed it on 2027-01-02, because an expired token or an edge page is a status that says nothing
+// about the roster. `seat-unreadable` ends on nothing but the server answering: it
 // is a server anomaly, and its counter is the alarm.
 //
 // WHAT A COUNTER IS HERE, AND WHAT IT IS NOT. It is EVIDENCE that a retry has not ended, kept in
@@ -39,8 +41,10 @@ export type UnresolvedKind = 'peer-unresolved' | 'seat-unreadable';
 export const UNRESOLVED_REPORT_RUNGS: readonly number[] = [10, 100, 1_000, 10_000, 100_000];
 
 /**
- * This document's identity. One load of the app (a page, a webview, a worker) is one session: a
- * second read inside it may be the same cached or transient answer, so it proves nothing more.
+ * This document's identity (a page, a webview, a worker). A second read inside one document may be the
+ * same transient answer, so it proves nothing more. It promises no independence in time: two tabs at
+ * once, or a reload a second later, are two identities. That is acceptable because the row drawn on
+ * the proof stays promotable to a direct conversation.
  */
 const SESSION_STAMP = crypto.randomUUID();
 
@@ -93,11 +97,11 @@ export function noteUnresolvedPass(userId: string, groupId: string, kind: Unreso
 }
 
 /**
- * Records that the server ANSWERED the roster of `groupId` and named no peer other than this account,
- * and says whether that is now PROVEN: an earlier session recorded the same answer and nothing
- * cleared it since ({@link clearUnresolvedPasses} does, on any other outcome of a pass).
+ * Records that the API returned the roster of `groupId` holding this account alone, and says whether
+ * that is now PROVEN: another document recorded the same read and nothing cleared it since
+ * ({@link clearUnresolvedPasses} does, on any other outcome of a pass).
  *
- * The caller must not call this for a roster read that was not answered. False when the storage is
+ * The caller calls this for that answer only, never for a refusal or an unanswered read. False when the storage is
  * unavailable: nothing was proven.
  */
 export function noteNoPeerAnswer(userId: string, groupId: string): boolean {
@@ -108,7 +112,7 @@ export function noteNoPeerAnswer(userId: string, groupId: string): boolean {
     if (first === null) {
       localStorage.setItem(k, SESSION_STAMP);
       console.info(
-        `[RETRIES] ${groupId.slice(0, 8)}... roster answered with no peer - a later session must answer the same before it is believed`
+        `[RETRIES] ${groupId.slice(0, 8)}... roster read as this account alone - believed once it reads the same after a document load`
       );
       return false;
     }

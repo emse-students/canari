@@ -357,13 +357,15 @@ export async function resolveDirectPeerId(
  * `answered: false` the roster read failed at the transport or with a 5xx, which says nothing about
  * the group and must never be counted as one more pass of a peer that stays unresolved.
  *
- * `refusal` is set when the server answered with a refusal instead of a roster: `not-a-member` (the
- * definite 403 "no seat") or the HTTP status of any other one.
+ * `roster` is set only when the answer says something definite about the group's members:
+ * `self-alone` (the API returned a roster holding this account and nobody else) or `not-a-member`
+ * (its 403 `NOT_A_MEMBER`). Any other refusal (an expired token whose renewal failed, an edge page)
+ * is counted as an answer and says nothing about the roster.
  */
 export type DirectPeerResolution = {
   peer: string | null;
   answered: boolean;
-  refusal?: 'not-a-member' | number;
+  roster?: 'self-alone' | 'not-a-member';
 };
 
 /**
@@ -396,7 +398,7 @@ export async function resolveDirectPeer(
     return {
       peer: null,
       answered: true,
-      refusal: roster.kind === 'refused' ? roster.status : 'not-a-member',
+      ...(roster.kind === 'not-a-member' ? { roster: 'not-a-member' as const } : {}),
     };
   }
   const peer = roster.members.map((m) => m.userId.toLowerCase()).find((u) => u !== self) ?? null;
@@ -407,7 +409,9 @@ export async function resolveDirectPeer(
   } else {
     say(`[DM_PEER] ${groupId.slice(0, 8)}... roster has no peer yet - deferring`);
   }
-  return { peer, answered: true };
+  // An EMPTY roster is not "this account alone": it names nobody, this account included.
+  const selfAlone = !peer && roster.members.length > 0;
+  return { peer, answered: true, ...(selfAlone ? { roster: 'self-alone' as const } : {}) };
 }
 
 /** Number of messages loaded from local DB on first display. Older messages load on scroll-up. */

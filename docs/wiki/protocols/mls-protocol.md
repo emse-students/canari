@@ -3346,8 +3346,8 @@ assert that the OLD PROSE no longer classifies. **Until 2026-10-27 the codes wer
 `includes` in the message**, so any text naming one bought its recovery - `altered`'s irreversible
 rotation included; the classifier tests now assert that a message naming each code, without the
 type, is `unknown`. **Since step 2 (PK1, 2026-10-17) a damaged FRAMED
-state exits by itself** (`altered` rotates); a damaged LEGACY blob still exits only through
-`onForgotPinReset` until its first rewrite, since its bytes cannot say it was altered.
+state exits by itself** (`altered` rotates); a damaged LEGACY blob still offers only the old
+PIN or the reset (`onForgotPinReset`) until its first rewrite, since its bytes cannot say it was altered.
 
 ### The state blob's framing - read-first, write-later
 

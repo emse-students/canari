@@ -1049,12 +1049,12 @@ async function drawConversationForServerGroup(
   // (transport error, or roster transiently self-only mid re-add) is skipped, not shown as self.
   let drawnAsGroup = group.isGroup;
   let directPeer: string | null = null;
-  let rosterRefusal: 'not-a-member' | number | undefined;
+  let rosterSays: 'self-alone' | 'not-a-member' | undefined;
   if (!group.isGroup) {
     const resolution = await resolveDirectPeer(mlsService, groupId, group.name || '', userId, log);
     directPeer = resolution.peer;
     if (!resolution.answered) signals.rosterUnanswered = true;
-    rosterRefusal = resolution.refusal;
+    rosterSays = resolution.roster;
   }
   // A GROUP THIS DEVICE HOLDS IS DRAWN FROM ITS OWN TREE, NOT FROM THE SERVER'S NAME (review of
   // #5363): a foreign group named `me::alice` joined in the background must not be drawn as the DM
@@ -1080,18 +1080,17 @@ async function drawConversationForServerGroup(
   let drawnOnNoPeerProof = false;
   if (!drawnAsGroup && !directPeer) {
     // No seat at all is its own definite answer: nothing to draw, and recovery ends on it.
-    if (rosterRefusal === 'not-a-member') return 'not-a-member';
-    // THE EXIT OF R-E9. A roster ANSWERED in two sessions with no peer but this account is what the
-    // group is: it is drawn as a group, like a held group whose tree says so, and can be joined and
-    // deleted instead of being retried for ever. A transport failure or a 5xx never reaches the
-    // proof, and neither does a 429: a throttle terminates nothing.
-    const answered = !signals.rosterUnanswered && rosterRefusal !== 429;
-    if (!answered || !noteNoPeerAnswer(userId, groupId)) {
+    if (rosterSays === 'not-a-member') return 'not-a-member';
+    // THE EXIT OF R-E9. A roster read twice, a document load between, as this account alone is what
+    // the group is: it is drawn as a group, like a held group whose tree says so, and can be joined
+    // and deleted instead of being retried for ever. ONLY THE ROSTER ITSELF FEEDS THE PROOF: a
+    // refusal (a 401 from a failed token renewal, an edge 403 or 404) says nothing about it.
+    if (rosterSays !== 'self-alone' || !noteNoPeerAnswer(userId, groupId)) {
       log(`[DISCOVERY] DM "${groupIdShort(groupId)}" peer unresolved - skip (retry next sync)`);
       return 'peer-unresolved';
     }
     log(
-      `[DISCOVERY] ${groupIdShort(groupId)} roster answered with no peer in two separate sessions - drawn as a group`
+      `[DISCOVERY] ${groupIdShort(groupId)} roster read as this account alone before and after a document load - drawn as a group`
     );
     drawnAsGroup = true;
     drawnOnNoPeerProof = true;

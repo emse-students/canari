@@ -100,7 +100,9 @@ describe('resolveDirectPeer says whether the roster ANSWERED', () => {
     const down = await resolveDirectPeer(mockMls(new Error('network down')), GROUP, ME, ME);
     expect(down).toEqual({ peer: null, answered: false });
     const alone = await resolveDirectPeer(mockMls([{ userId: ME }]), GROUP, ME, ME);
-    expect(alone).toEqual({ peer: null, answered: true });
+    expect(alone).toEqual({ peer: null, answered: true, roster: 'self-alone' });
+    const empty = await resolveDirectPeer(mockMls([]), GROUP, ME, ME);
+    expect(empty).toEqual({ peer: null, answered: true });
     const named = await resolveDirectPeer(
       mockMls([{ userId: ME }, { userId: PEER }]),
       GROUP,

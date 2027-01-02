@@ -12,6 +12,7 @@ import { ensureConversationForServerGroup } from './serverGroupConversation';
 import { readUnresolvedPasses } from './unresolvedRetries';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { DeliveryRenewalFailedError } from '$lib/mls-client/mlsDeliveryApi';
 
 /**
  * R-E9: discovery meets a direct conversation whose peer neither the name nor the roster gives, and
@@ -149,19 +150,32 @@ describe('a direct group whose roster names no peer in two sessions is drawn as 
     expect(readUnresolvedPasses('me', GROUP.groupId, 'peer-unresolved')).toBe(0);
   });
 
-  it('counts an answered refusal (404), never a transport failure, a 5xx or a 429', async () => {
-    const refusal = (status: number) => mls([], new ApiRefusalError(status, null, 'refused'));
-    for (const silent of [mls([], true), refusal(503), refusal(429)]) {
-      await ensureConversationForServerGroup(GROUP, deps(silent));
+  it('feeds the proof with the roster only: no refusal and no unanswered read', async () => {
+    const refused = (status: number, origin: 'gateway' | 'edge' = 'gateway') =>
+      mls([], new ApiRefusalError(status, null, 'refused', { origin }));
+    const silent = [
+      mls([], true),
+      mls([]),
+      refused(503),
+      refused(429),
+      refused(404),
+      refused(403, 'edge'),
+      // The auth service down with an expired token: a 401 that says nothing about the group.
+      mls([], new DeliveryRenewalFailedError('roster', new TypeError('Failed to fetch'))),
+    ];
+    for (const service of silent) {
+      const d = deps(service);
+      expect(await ensureConversationForServerGroup(GROUP, d)).toBe('peer-unresolved');
       expect(localStorage.getItem(proofKey)).toBeNull();
+      expect(d.conversations.size).toBe(0);
     }
-    await ensureConversationForServerGroup(GROUP, deps(refusal(404)));
+    // One real answer is recorded; no refusal of a later session completes it.
+    await ensureConversationForServerGroup(GROUP, deps(mls(['me'])));
     nextSession();
-    // A session where the server does not answer proves nothing, and keeps what was recorded.
-    expect(await ensureConversationForServerGroup(GROUP, deps(refusal(429)))).toBe(
-      'peer-unresolved'
-    );
-    expect(await ensureConversationForServerGroup(GROUP, deps(refusal(404)))).toBe('created');
+    for (const service of silent) {
+      expect(await ensureConversationForServerGroup(GROUP, deps(service))).toBe('peer-unresolved');
+    }
+    expect(await ensureConversationForServerGroup(GROUP, deps(mls(['me'])))).toBe('created');
   });
 
   it('forgets the recorded answer when a pass ends otherwise', async () => {
