@@ -2,8 +2,8 @@
 
 {% comment %}
 authentik's own if/error.html (the server-rendered 400, 403, 404 and 500 pages) with ONE change: its
-titles are hard-coded in English in authentik's views and "Not Found", "Bad Request" and "Server Error"
-have no French entry in authentik's catalog, so a French page showed an English heading. Everything
+titles are hard-coded in English in authentik's views and its fr_FR catalog has no entry for them, so a
+French page showed an English heading. Everything
 else is upstream's, and test-blueprints.sh fails when upstream's file changes (UPSTREAM_ERROR_SHA256),
 so this copy is refreshed, never left behind. Deployed by hand: the release does not copy it
 (docs/wiki/infrastructure/authentik-blueprints.md).
@@ -21,6 +21,7 @@ so this copy is refreshed, never left behind. Deployed by hand: the release does
 {% if LANGUAGE|slice:":2" != "fr" %}{% trans title %}
 {% elif title == "Not Found" %}Page introuvable
 {% elif title == "Bad Request" %}Requête invalide
+{% elif title == "Forbidden" %}Accès interdit
 {% elif title == "Server Error" %}Erreur du serveur
 {% else %}{% trans title %}
 {% endif %}

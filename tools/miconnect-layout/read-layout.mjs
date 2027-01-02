@@ -27,7 +27,9 @@ export const READ_LAYOUT = `(() => {
   // The identification stage's own sentence under the title: a bare <p> of its form, in its shadow root.
   const intro = pick('.pf-c-form > p').find((p) => p.getRootNode().host?.tagName === 'AK-STAGE-IDENTIFICATION');
   return {
-    viewport: innerWidth,
+    // The layout viewport, which GROWS with a too-wide element on an emulated phone: evidence only, never
+    // the screen the rules judge against (findingsOf takes the requested width).
+    innerWidth,
     scrollWidth: Math.max(document.documentElement.scrollWidth, document.body?.scrollWidth ?? 0),
     tags: [...new Set(all.map((e) => e.tagName.toLowerCase()).filter((t) => t.startsWith('ak-stage') || t === 'ak-flow-executor'))],
     intro: intro ? { ...describe(intro), align: getComputedStyle(intro).textAlign } : null,
@@ -41,4 +43,27 @@ export const READ_LAYOUT = `(() => {
       align: getComputedStyle(el).textAlign,
     })),
   };
+})()`;
+
+/**
+ * Whether the page has finished drawing, as a fact about the page: its fonts are loaded, every Lit element
+ * has completed its update, every stylesheet link and image has arrived, and no spinner or loading
+ * overlay is on screen. Resolves to the list of what is still pending, empty when settled.
+ */
+export const PENDING = `(async () => {
+  const all = [];
+  const walk = (root) => { for (const el of root.querySelectorAll('*')) { all.push(el); if (el.shadowRoot) walk(el.shadowRoot); } };
+  await document.fonts.ready;
+  walk(document);
+  await Promise.all(all.filter((el) => el.updateComplete).map((el) => el.updateComplete));
+  all.length = 0;
+  walk(document);
+  const pending = [];
+  if (document.readyState !== 'complete') pending.push('document ' + document.readyState);
+  for (const el of all) {
+    if (el.matches('link[rel=stylesheet]') && !el.sheet) pending.push('stylesheet ' + el.href);
+    if (el.matches('img') && !el.complete) pending.push('image ' + el.src.slice(0, 80));
+    if (el.matches('ak-spinner, ak-loading-overlay, .pf-c-spinner') && el.getClientRects().length > 0) pending.push('loading ' + el.tagName.toLowerCase());
+  }
+  return pending;
 })()`;

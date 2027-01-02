@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { findingsOf, parseStates, STAGES } from './layout.mjs';
+import { PENDING, READ_LAYOUT } from './read-layout.mjs';
 
 /** A stage that holds its layout at 360 px. */
 const good = () => ({
-  viewport: 360,
+  innerWidth: 360,
   scrollWidth: 360,
   tags: ['ak-stage-identification'],
   card: { x: 0, y: 180, w: 360, h: 500 },
@@ -52,12 +53,12 @@ const good = () => ({
 const broken = (change) => {
   const seen = good();
   change(seen);
-  return findingsOf(seen, { centredIntro: true });
+  return findingsOf(seen, { centredIntro: true, flow: true }, 360);
 };
 
 describe('findingsOf', () => {
   test('says nothing of a layout that holds, an input parked off screen included', () => {
-    expect(findingsOf(good(), { centredIntro: true })).toEqual([]);
+    expect(findingsOf(good(), { centredIntro: true, flow: true }, 360)).toEqual([]);
   });
 
   test.each([
@@ -81,14 +82,40 @@ describe('findingsOf', () => {
     ],
     ['a left-aligned intro', (s) => (s.intro.align = 'left'), /not centred \(left\)/],
     ['a missing intro', (s) => (s.intro = null), /not centred \(absent\)/],
+    ['a card the reader lost', (s) => (s.card = null), /the card was not found/],
+    [
+      'a language selector the reader lost',
+      (s) => (s.locale = null),
+      /language selector was not found/,
+    ],
   ])('reports %s', (_name, change, message) => {
     expect(broken(change).join('\n')).toMatch(message);
+  });
+
+  test('reports the overflow of an emulated phone, whose layout viewport grew with the button', () => {
+    // What Chrome reads with mobile emulation on 360 px and a 500 px button on a device-width page.
+    const seen = good();
+    seen.innerWidth = 500;
+    seen.scrollWidth = 500;
+    seen.card.w = 500;
+    seen.controls[0].w = 500;
+    const found = findingsOf(seen, STAGES['sign-in'], 360).join('\n');
+    expect(found).toMatch(/scrolls sideways \(500 px on a 360 px screen\)/);
+    expect(found).toMatch(/the card leaves the screen/);
+    expect(found).toMatch(/h1 "Connexion" leaves the screen/);
+  });
+
+  test('asks no card or selector of a server-rendered page that has none of the latter', () => {
+    const seen = good();
+    seen.locale = null;
+    seen.controls[0].text = 'Page introuvable';
+    expect(findingsOf(seen, STAGES['not-found'], 360)).toEqual([]);
   });
 
   test('holds the 404 page to its French title', () => {
     const seen = good();
     seen.controls[0].text = 'Not Found';
-    expect(findingsOf(seen, STAGES['not-found']).join('\n')).toMatch(/Page introuvable/);
+    expect(findingsOf(seen, STAGES['not-found'], 360).join('\n')).toMatch(/Page introuvable/);
   });
 });
 
@@ -109,5 +136,14 @@ describe('parseStates', () => {
       { name: 'sign-in', path: '/if/flow/a/', cookie: null },
       { name: 'terms', path: '/o/authorize/?a=1&b=2', cookie: 'abc.def' },
     ]);
+  });
+});
+
+describe('the page scripts', () => {
+  test.each([
+    ['READ_LAYOUT', READ_LAYOUT],
+    ['PENDING', PENDING],
+  ])('%s parses: it reaches the browser as text, so no import checks it', (_name, script) => {
+    expect(() => new Function(`return ${script}`)).not.toThrow();
   });
 });

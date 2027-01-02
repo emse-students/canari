@@ -24,14 +24,14 @@ const title = (seen) => seen.controls.find((c) => c.tag === 'h1')?.text ?? '';
  * cookie, a flow that moved) fails rather than reading another page's layout as this one's.
  */
 export const STAGES = {
-  'sign-in': { drawn: has('ak-stage-identification'), centredIntro: true },
+  'sign-in': { drawn: has('ak-stage-identification'), flow: true, centredIntro: true },
   'not-found': { drawn: (s) => title(s) !== '', title: 'Page introuvable' },
-  password: { drawn: has('ak-stage-password') },
-  'second-factor': { drawn: has('ak-stage-authenticator-validate') },
-  terms: { drawn: has('ak-stage-prompt') },
+  password: { drawn: has('ak-stage-password'), flow: true },
+  'second-factor': { drawn: has('ak-stage-authenticator-validate'), flow: true },
+  terms: { drawn: has('ak-stage-prompt'), flow: true },
   'access-denied': { drawn: (s) => title(s) === 'Permission refusée' },
-  'totp-setup': { drawn: has('ak-stage-authenticator-totp') },
-  'first-sign-in': { drawn: has('ak-stage-prompt') },
+  'totp-setup': { drawn: has('ak-stage-authenticator-totp'), flow: true },
+  'first-sign-in': { drawn: has('ak-stage-prompt'), flow: true },
 };
 
 /**
@@ -49,25 +49,32 @@ export function parseStates(log) {
 
 /**
  * What is wrong with one stage at one width, in words; an empty list is a layout that holds.
+ *
+ * THE SCREEN IS THE WIDTH THAT WAS ASKED FOR, never the page's own `innerWidth`: on an emulated phone a
+ * `width=device-width` page with a too-wide element GROWS its layout viewport (a 500 px button gives
+ * `innerWidth` = `scrollWidth` = 500 on a 360 px screen), so judged against itself it always fits.
  * @param {object} seen what `READ_LAYOUT` returned
- * @param {{ title?: string, centredIntro?: boolean }} stage
+ * @param {{ title?: string, centredIntro?: boolean, flow?: boolean }} stage `flow`: drawn by the flow
+ *   executor, which always has a card and a language selector
+ * @param {number} width the screen's width, in CSS pixels
  * @returns {string[]}
  */
-export function findingsOf(seen, stage) {
+export function findingsOf(seen, stage, width) {
   const findings = [];
   const within = (r, left, right) => r.x >= left - SLACK && r.x + r.w <= right + SLACK;
   const name = (c) => `${c.tag} "${c.text}"`;
   const shown = seen.controls.filter((c) => c.x > OFF_SCREEN);
 
-  if (seen.scrollWidth > seen.viewport + SLACK)
-    findings.push(
-      `the page scrolls sideways (${seen.scrollWidth} px on a ${seen.viewport} px screen)`
-    );
+  // A reader that stops finding them (an authentik rename) would turn their rules off without a word.
+  if (stage.flow && !seen.card) findings.push('the card was not found');
+  if (stage.flow && !seen.locale) findings.push('the language selector was not found');
+
+  if (seen.scrollWidth > width + SLACK)
+    findings.push(`the page scrolls sideways (${seen.scrollWidth} px on a ${width} px screen)`);
   for (const c of shown)
-    if (!within(c, 0, seen.viewport))
-      findings.push(`${name(c)} leaves the screen (${c.x}..${c.x + c.w})`);
+    if (!within(c, 0, width)) findings.push(`${name(c)} leaves the screen (${c.x}..${c.x + c.w})`);
   if (seen.card) {
-    if (!within(seen.card, 0, seen.viewport)) findings.push('the card leaves the screen');
+    if (!within(seen.card, 0, width)) findings.push('the card leaves the screen');
     // The language selector sits in the page corner and the footer under the card, both outside it.
     for (const c of shown.filter((x) => x.inCard))
       if (!within(c, seen.card.x, seen.card.x + seen.card.w))

@@ -938,8 +938,8 @@ gate_port="$(docker port "${project}-gate-1" 8080/tcp | awk -F: '!/^\[/ && !seen
 gate="http://127.0.0.1:$gate_port"
 page_accept='text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
 fixtures="$(git -C "$here" rev-parse --show-toplevel)/libs/leave-in-app-browser/fixtures.json"
-# One line per case: "gated|let" TAB user agent. Python reads the JSON - the CI job installs no bun,
-# and the runner's interpreter is `python3` (PYTHON overrides it on a machine that names it otherwise);
+# One line per case: "gated|let" TAB user agent. Python reads the JSON, so this gate needs no bun
+# (the layout check at the end does); the runner's interpreter is `python3` (PYTHON overrides it on a machine that names it otherwise);
 # the shell only drives curl.
 cases="$("${PYTHON:-python3}" -c 'import json, sys
 for c in json.load(open(sys.argv[1], encoding="utf-8"))["cases"]:
@@ -987,6 +987,23 @@ UPSTREAM_ERROR_SHA256=90ed2ab52b27301f5ed61f54cb238e4b0793f5363f3e35cd38b696683d
 upstream_now="$(docker exec "${project}-server-1" sha256sum //authentik/core/templates/if/error.html | awk '{print $1}')"
 if [ "$upstream_now" != "$UPSTREAM_ERROR_SHA256" ]; then
   echo "::error::authentik's if/error.html changed (sha256 ${upstream_now:-unreadable}): redo custom-templates/if/error.html from it, then record the new hash here"
+  exit 1
+fi
+
+# THE FOUR ERROR TITLES, IN FRENCH: the template is rendered as a French browser gets it.
+echo "error pages: rendering the four titles in French"
+if ! run_ak_shell "$worker" 2>&1 <<'PY' | tee >(cat >&2) | grep -x 'ERROR-TITLES-OK' >/dev/null; then
+from django.template.loader import render_to_string
+from django.utils import translation
+
+for title, french in {"Not Found": "Page introuvable", "Bad Request": "Requête invalide", "Forbidden": "Accès interdit", "Server Error": "Erreur du serveur"}.items():
+    with translation.override("fr-fr"):
+        page = render_to_string("if/error.html", {"title": title, "message": ""})
+    heading = " ".join(page.split('data-test-id="card-title">', 1)[1].split("</h1>", 1)[0].split())
+    assert heading == french, f"the {title!r} page is headed {heading!r}, not {french!r}"
+ak_marker("ERROR-TITLES-OK")
+PY
+  echo "::error::an error page's title is not French - read the assertion above"
   exit 1
 fi
 
