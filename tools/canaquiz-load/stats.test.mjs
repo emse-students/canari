@@ -77,3 +77,15 @@ describe('failedCall', () => {
     expect(r.body.code).toBe('TRANSPORT_FAILURE');
   });
 });
+
+describe('the state read every screen makes on a frame', () => {
+  it('is a limit when it is slow or fails, and absent from an older step', () => {
+    const step = {
+      ...held(100),
+      state: { n: 98, p50: 900, p95: 3400, max: 4000 },
+      stateFailures: 2,
+    };
+    expect(limitsHit(step)).toEqual(['2 state reads failed', 'state p95 3400 ms over 2000 ms']);
+    expect(limitsHit(held(100))).toEqual([]);
+  });
+});

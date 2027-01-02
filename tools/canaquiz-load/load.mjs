@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
 /**
  * CanaQuiz load run: joins N guests through the PUBLIC routes plus ONE host game, in steps
- * (default 50, 100, 250, 500), and reads two things per step: the latency of an answer (every guest
- * answers the first question at once) and the fan-out lag (from the host's `next` request to the
- * first game frame each guest's gateway socket receives). It names the FIRST step that hit a limit
+ * (default 50, 100, 250, 500), and reads three things per step: the latency of an answer (every guest
+ * answers the first question at once), the fan-out lag (from the host's `next` request to the first
+ * game frame each guest's gateway socket receives) and the state read every guest's screen makes on
+ * that frame, all at once as the app does. It names the FIRST step that hit a limit
  * and why (`stats.mjs`). See README.md. It never runs by itself: a person points it at a server.
  *
  *   CANAQUIZ_LOAD_TOKEN=<host access token> bun tools/canaquiz-load/load.mjs \
@@ -83,7 +84,11 @@ function openSocket(base, gameId, guest, index) {
       `&caps=&platform=web&app_version=load&token=${encodeURIComponent(guest.token)}`;
     const frames = [];
     const ws = new WebSocket(url);
-    const done = (ok) => resolve({ ws, frames, ok });
+    const socket = { ws, frames, ok: false, guest, onFrame: null };
+    const done = (ok) => {
+      socket.ok = ok;
+      resolve(socket);
+    };
     const timer = setTimeout(() => done(false), 15_000);
     ws.onopen = () => {
       clearTimeout(timer);
@@ -103,6 +108,7 @@ function openSocket(base, gameId, guest, index) {
         const frame = JSON.parse(String(event.data));
         if (frame.type === GAME_FRAME && frame.data?.gameId === gameId) {
           frames.push({ at: performance.now(), event: frame.data.event });
+          socket.onFrame?.();
         }
       } catch {
         // A frame that is not JSON is not ours: ignored, the run counts only game frames.
@@ -185,8 +191,27 @@ export async function runStep(opts, players) {
 
   // The census BEFORE `next`: a guest that never opened or already closed is not a lost frame.
   const live = open.filter((s) => s.ws.readyState === WebSocket.OPEN);
-  log(`step ${players}: ${guests.length} joined, ${open.length} sockets opened, ${live.length} still open`);
-  for (const s of open) s.frames.length = 0;
+  log(
+    `step ${players}: ${guests.length} joined, ${open.length} sockets opened, ${live.length} still open`
+  );
+  // What a real screen does on a frame: read its own state. Only the first frame of each guest counts.
+  const stateMs = [];
+  const stateReads = [];
+  let stateFailures = 0;
+  for (const s of open) {
+    s.frames.length = 0;
+    s.onFrame = () => {
+      s.onFrame = null;
+      stateReads.push(
+        call(base, `/api/public/canaquiz/games/${gameId}/state`, { bearer: s.guest.token }).then(
+          (r) => {
+            if (r.ok) stateMs.push(r.ms);
+            else stateFailures++;
+          }
+        )
+      );
+    };
+  }
   const sent = performance.now();
   const next = await call(base, `/api/canaquiz/games/${gameId}/next`, {
     method: 'POST',
@@ -195,6 +220,7 @@ export async function runStep(opts, players) {
   });
   if (!next.ok) log(`step ${players}: next refused (${next.status})`);
   await sleep(Math.min(10_000, 2000 + players * 10));
+  await Promise.all(stateReads);
   const fanoutMs = open.flatMap((s) => (s.frames[0] ? [s.frames[0].at - sent] : []));
 
   await call(base, `/api/canaquiz/games/${gameId}/end`, { method: 'POST', bearer: token });
@@ -208,6 +234,8 @@ export async function runStep(opts, players) {
     answers: summarize(answerMs),
     answerFailures,
     fanout: summarize(fanoutMs),
+    state: summarize(stateMs),
+    stateFailures,
     sockets: fanoutMs.length,
     socketsOpened: open.length,
     socketsLive: live.length,

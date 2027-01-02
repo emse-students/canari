@@ -57,6 +57,7 @@ import {
 } from './canaquiz-game-view';
 import { validateCharacter } from './canaquiz-character';
 import { AnswerWindowCache } from './canaquiz-answer-window';
+import { NextBatch } from './canaquiz-state-batch';
 import { GuestJoinBounds } from './canaquiz-guest-bounds';
 import { CanaquizDirectory } from './canaquiz-directory';
 import { CanaquizClock, CanaquizEvents, type CanaquizGameEvent } from './canaquiz-events';
@@ -165,6 +166,29 @@ export interface BrainstormState {
   groups?: { groupId: number; ideas: { ideaId: string; text: string; hidden: boolean }[] }[];
   /** Vote step, everyone: the groups to choose among; `mine` marks a group only the caller wrote (it takes no vote). */
   choices?: { groupId: number; text: string; ideaCount: number; mine: boolean }[];
+}
+
+/**
+ * Everything the screens of one game are drawn from, loaded ONCE for all the readers of a batch (see
+ * {@link NextBatch}). Per-caller facts (who they are, their own result) are derived from it in memory.
+ */
+interface GameSnapshot {
+  game: QuizGame | null;
+  /** Every player row, removed ones included (a removed phone must learn it was removed). */
+  players: QuizPlayer[];
+  /** The ranking of the players still in, computed once for the batch. */
+  ranked: RankedPlayer[];
+  /** The current question's answers, of players still in; empty in the lobby. */
+  answers: QuizAnswer[];
+  /** An open brainstorm's ideas and votes. */
+  brainstormRows: {
+    ideas: IdeaRow[];
+    votes: { playerId: string; groupId: number }[];
+  } | null;
+  /** The reveal of the current question, as the host or a player sees it; null outside `reveal`. */
+  reveal: { host: RevealView; player: RevealView } | null;
+  /** The stored character spec of every player that has one. */
+  characters: Map<string, unknown>;
 }
 
 /**
@@ -279,6 +303,8 @@ export class CanaquizGameService {
   private readonly guestBounds: GuestJoinBounds;
   /** The open question of each live game, so a room's answers cost one game read (see the cache). */
   private readonly answerWindows: AnswerWindowCache;
+  /** One load of a game's data for all the screens asking at once (see {@link NextBatch}). */
+  private readonly snapshots = new NextBatch<GameSnapshot>((id) => this.loadSnapshot(id));
 
   constructor(
     @InjectRepository(Quiz) private readonly quizRepo: Repository<Quiz>,
@@ -1334,12 +1360,13 @@ export class CanaquizGameService {
 
   /**
    * The state a caller sees: the host, or a player. Anyone else gets 404. Closes the open question
-   * first when its time is over, so every reader sees the same transition whoever asks first.
+   * first when its time is over, so every reader sees the same transition whoever asks first. The
+   * game's data is loaded once for all the callers asking at the same time.
    */
   async stateFor(gameId: string, who: GameActor): Promise<GameState> {
     this.logger.debug(`[CANAQUIZ] state game=${gameId.slice(0, 8)} for ${actorLabel(who)}`);
-    await this.settle(gameId);
-    return this.buildState(this.dataSource.manager, gameId, who);
+    const snapshot = await this.snapshots.join(gameId.toLowerCase());
+    return this.renderState(snapshot, gameId, who);
   }
 
   /**
@@ -1399,14 +1426,21 @@ export class CanaquizGameService {
       where: { id: gameId },
       select: { id: true, status: true, questionClosesAt: true },
     });
-    if (
-      !peek ||
-      peek.status !== 'question' ||
-      !peek.questionClosesAt ||
-      this.clock.now() <= peek.questionClosesAt.getTime()
-    ) {
-      return;
-    }
+    if (!peek || !this.isExpired(peek)) return;
+    await this.closeExpired(gameId);
+  }
+
+  /** Whether a game's open question ran out of time, on the server's clock. */
+  private isExpired(game: Pick<QuizGame, 'status' | 'questionClosesAt'>): boolean {
+    return (
+      game.status === 'question' &&
+      !!game.questionClosesAt &&
+      this.clock.now() > game.questionClosesAt.getTime()
+    );
+  }
+
+  /** The locked half of {@link settle}: re-checks under the fence, so it closes exactly once. */
+  private async closeExpired(gameId: string): Promise<void> {
     this.logger.debug(`[CANAQUIZ] settle: question of game ${gameId.slice(0, 8)} is over, locking`);
     const events: CanaquizGameEvent[] = [];
     await this.dataSource.transaction(async (m) => {
@@ -1414,14 +1448,7 @@ export class CanaquizGameService {
       const game = await m
         .getRepository(QuizGame)
         .findOne({ where: { id: gameId }, lock: { mode: 'pessimistic_write' } });
-      if (
-        !game ||
-        game.status !== 'question' ||
-        !game.questionClosesAt ||
-        this.clock.now() <= game.questionClosesAt.getTime()
-      ) {
-        return;
-      }
+      if (!game || !this.isExpired(game)) return;
       this.logger.log(
         `[CANAQUIZ] question ${game.currentIndex} of game ${gameId.slice(0, 8)} timed out, closing`
       );
@@ -1474,7 +1501,7 @@ export class CanaquizGameService {
       await m.getRepository(QuizGame).save(game);
     });
     this.publish(events);
-    return this.buildState(this.dataSource.manager, gameId, userId);
+    return this.stateFor(gameId, userId);
   }
 
   /** Opens question `index`; a slide has no timer. */
@@ -1652,9 +1679,87 @@ export class CanaquizGameService {
     };
   }
 
-  private async buildState(m: EntityManager, gameId: string, who: GameActor): Promise<GameState> {
-    const game = await m.getRepository(QuizGame).findOne({ where: { id: gameId } });
-    const player = await playerOf(m, gameId, who);
+  /**
+   * Reads a game once for a batch of screens. The game row is read first and the rows that a close
+   * writes after it, so a reader never pairs a closed game with points not yet added. An expired
+   * question is closed here, ONCE for the batch.
+   */
+  private async loadSnapshot(gameId: string): Promise<GameSnapshot> {
+    this.logger.debug(`[CANAQUIZ] state load of game ${gameId.slice(0, 8)}`);
+    const m = this.dataSource.manager;
+    const games = m.getRepository(QuizGame);
+    let game = await games.findOne({ where: { id: gameId } });
+    if (game && this.isExpired(game)) {
+      await this.closeExpired(gameId);
+      game = await games.findOne({ where: { id: gameId } });
+    }
+    if (!game) {
+      return {
+        game: null,
+        players: [],
+        ranked: [],
+        answers: [],
+        brainstormRows: null,
+        reveal: null,
+        characters: new Map(),
+      };
+    }
+    const players = await m.getRepository(QuizPlayer).find({ where: { gameId } });
+    const present = new Set(players.filter((p) => !p.removedAt).map((p) => p.id));
+    const q = game.currentIndex >= 0 ? game.questions[game.currentIndex] : undefined;
+    let answers: QuizAnswer[] = [];
+    let brainstormRows: GameSnapshot['brainstormRows'] = null;
+    let reveal: GameSnapshot['reveal'] = null;
+    if (q && game.status !== 'lobby') {
+      answers = (
+        await m
+          .getRepository(QuizAnswer)
+          .find({ where: { gameId, questionIndex: game.currentIndex } })
+      ).filter((a) => present.has(a.playerId));
+      if (q.kind === 'brainstorm' && game.status === 'question') {
+        brainstormRows = {
+          ideas: await this.ideasOf(m, gameId, game.currentIndex),
+          votes: await this.votesOf(m, gameId, game.currentIndex),
+        };
+      }
+      if (game.status === 'reveal') {
+        const rows = answers.map((a) => ({
+          playerId: a.playerId,
+          answer: a.answer,
+          correct: a.correct,
+          points: a.points,
+          textHidden: !!a.textHiddenAt,
+        }));
+        reveal = {
+          host: buildReveal(game.currentIndex, q, rows, true),
+          player: buildReveal(game.currentIndex, q, rows, false),
+        };
+        if (q.kind === 'brainstorm') {
+          const brainstorm = await this.brainstormRevealOf(m, gameId, game.currentIndex);
+          reveal.host.brainstorm = brainstorm;
+          reveal.player.brainstorm = brainstorm;
+        }
+      }
+    }
+    const characters = await this.directory.charactersOf(players.map((p) => p.id));
+    return {
+      game,
+      players,
+      ranked: rankedFrom(players),
+      answers,
+      brainstormRows,
+      reveal,
+      characters,
+    };
+  }
+
+  /** What one caller sees of a loaded game: the host, or a player. Anyone else gets 404. */
+  private renderState(snapshot: GameSnapshot, gameId: string, who: GameActor): GameState {
+    const { game, players, ranked, answers, brainstormRows } = snapshot;
+    const player =
+      (typeof who === 'string'
+        ? players.find((p) => p.userId === who)
+        : players.find((p) => p.id === who.guestPlayerId && p.userId === null)) ?? null;
     const isHost = typeof who === 'string' && game?.hostId === who;
     if (!game || (!isHost && !player)) {
       this.logger.log(
@@ -1698,55 +1803,22 @@ export class CanaquizGameService {
         },
       };
     }
-    const everyone = await m.getRepository(QuizPlayer).find({ where: { gameId } });
-    const ranked = rankedFrom(everyone);
-    const present = new Set(everyone.filter((p) => !p.removedAt).map((p) => p.id));
-    let reveal: RevealView | null = null;
     let result: NonNullable<GameState['me']>['result'] = null;
     let answeredCount: number | undefined;
     let answered = false;
-    let answers: QuizAnswer[] = [];
-    let brainstormRows: {
-      ideas: IdeaRow[];
-      votes: { playerId: string; groupId: number }[];
-    } | null = null;
+    let reveal: RevealView | null = null;
     if (q && game.status !== 'lobby') {
-      answers = (
-        await m
-          .getRepository(QuizAnswer)
-          .find({ where: { gameId, questionIndex: game.currentIndex } })
-      ).filter((a) => present.has(a.playerId));
       answered = !!player && answers.some((a) => a.playerId === player.id);
       if (isHost && game.status === 'question') answeredCount = answers.length;
-      if (q.kind === 'brainstorm' && game.status === 'question') {
-        brainstormRows = {
-          ideas: await this.ideasOf(m, gameId, game.currentIndex),
-          votes: await this.votesOf(m, gameId, game.currentIndex),
-        };
-        if (game.phase === 'vote') {
-          const voters = new Set(brainstormRows.votes.map((v) => v.playerId));
-          if (isHost) answeredCount = voters.size;
-          answered = !!player && voters.has(player.id);
-        }
+      if (brainstormRows && game.phase === 'vote') {
+        const voters = new Set(brainstormRows.votes.map((v) => v.playerId));
+        if (isHost) answeredCount = voters.size;
+        answered = !!player && voters.has(player.id);
       }
-      if (game.status === 'reveal') {
-        reveal = buildReveal(
-          game.currentIndex,
-          q,
-          answers.map((a) => ({
-            playerId: a.playerId,
-            answer: a.answer,
-            correct: a.correct,
-            points: a.points,
-            textHidden: !!a.textHiddenAt,
-          })),
-          isHost
-        );
-        if (q.kind === 'brainstorm') {
-          reveal.brainstorm = await this.brainstormRevealOf(m, gameId, game.currentIndex);
-        }
-        const mine = answers.find((a) => a.playerId === player?.id);
+      if (snapshot.reveal) {
+        reveal = isHost ? snapshot.reveal.host : snapshot.reveal.player;
         if (player) {
+          const mine = answers.find((a) => a.playerId === player.id);
           result = {
             correct: mine?.correct ?? (isScoredKind(q.kind) ? false : null),
             gained: mine?.points ?? 0,
@@ -1781,7 +1853,11 @@ export class CanaquizGameService {
       ...(lobbyPlayers ?? []).map((p) => p.playerId),
       ...(player ? [player.id] : []),
     ]);
-    const characters = Object.fromEntries(await this.directory.charactersOf([...shown]));
+    const characters = Object.fromEntries(
+      [...shown].flatMap((id) =>
+        snapshot.characters.has(id) ? [[id, snapshot.characters.get(id)]] : []
+      )
+    );
     return {
       gameId,
       status: game.status,
