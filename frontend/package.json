@@ -45,7 +45,7 @@
     "@expo-google-fonts/nunito": "^0.4.2",
     "@fontsource-variable/fredoka": "^6.0.0",
     "@fontsource-variable/nunito": "^5.3.1",
-    "@fontsource/chewy": "^5.3.1",
+    "@fontsource/chewy": "^6.0.0",
     "@fontsource/leckerli-one": "^5.3.1",
     "@huggingface/transformers": "4.3.2",
     "@humanspeak/svelte-markdown": "^2.5.1",
