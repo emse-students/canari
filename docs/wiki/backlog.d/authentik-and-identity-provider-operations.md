@@ -22,12 +22,13 @@ the next pre-release, production from the next stable; until the copy each then 
 
 No host or account detail belongs here.
 
-### P2 - the release does not take the other services' pins from the repository
+### P3 - one-off: let the runner write each stack's compose file
 
-An image pinned in the repo may not reach a hand-managed stack: `plan_other_services` reads the pins from the HOST's
-compose file, which is copied by hand. **Left, owner:** a change to `deploy-stack.sh` that takes those pins from
-`--compose` and persists them (proposed in this entry's pull request). Until then, or instead: change the service's
-image line in the stack's compose file and `docker compose up -d --no-deps <service>`.
+The release now takes the other services' pins from the repository and writes a moved one on the host's `image:`
+line ([release deploy](../infrastructure/authentik-release-deploy.md#what-one-run-does)), so a hand
+`docker compose up -d` keeps it. **Left, on the host, per stack** ([MIGRATION](../../../infrastructure/MIGRATION.md)): the
+same group write the `.env` has, on the compose file; until then each deploy warns with the line to set by hand.
+**Lead reading, after the first stable that carries it:** its MiConnect log recreates `gate` on the repository's pin.
 
 ### P3 - the release deploys MiConnect's version, not its compose file; the test stack is on PostgreSQL 16
 

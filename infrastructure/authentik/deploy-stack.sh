@@ -481,6 +481,7 @@ state_before=""
 pull_config=""
 env_override=""
 env_override_file=""
+stale_pins=()
 preflight_log=""
 if [ "$mode" = preflight ]; then
   # A PREFLIGHT LEAVES NO FILE (review of #3486, 2026-11-19): it runs every morning and first in every
@@ -749,14 +750,60 @@ is_database_service() {
   return 1
 }
 
+# major_of <image reference> - the leading number of its tag, or nothing.
+major_of() { local ref="${1%%@*}"; case "${ref##*/}" in *:*) sed -n 's/^\([0-9][0-9]*\).*/\1/p' <<<"${ref##*:}" ;; esac; }
+
+# persist_pin <service> <image> - writes <image> on the service's `image:` line of the host's compose
+# file, so a hand `docker compose up -d` does not put the old image back (`.env` cannot carry it:
+# server and worker take the whole file as their environment, and a new name there reads as a staged
+# change). Only that line changes, so no other service's config hash moves. The file is the LAST of the
+# stack's files that names the service's image; it is rewritten in place (inode, owner, mode kept),
+# verified, and put back on a failure. A line that cannot be written is a `::warning::` naming the edit:
+# the release already runs the pin, so it does not fail the run.
+persist_pin() {
+  local service="$1" image="$2" f target="" files old="" ok=no
+  # shellcheck disable=SC2016 # awk's own $1, and the literal ${ it looks for.
+  # NO `next` here: the rewrite below prints every line these rules read.
+  local walk='/^[^[:space:]#]/ { i = /^services:/ }
+    i && /^  [A-Za-z0-9_.-]+:[[:space:]]*$/ { svc = $1; sub(/:$/, "", svc) }'
+  IFS=',' read -r -a files <<<"$config_files"
+  for f in "${files[@]}"; do
+    if awk -v s="$service" "$walk"' i && svc == s && $1 == "image:" && !index($2, "${") { found = 1 } END { exit !found }' "$f" 2>/dev/null; then target="$f"; fi
+  done
+  if [ -n "$target" ] && [ -w "$target" ]; then
+    trap '' INT TERM
+    # Named like the environment override and the .env's temporary copy, so the retention takes any
+    # a killed run left.
+    if env_override_file="$(mktemp "$dump_dir/$stamp-env-override.XXXXXX" 2>/dev/null)" &&
+      old="$(mktemp "$dump_dir/$stamp-env-next.XXXXXX" 2>/dev/null)" &&
+      cp -- "$target" "$old" 2>>"$compose_log" &&
+      awk -v s="$service" -v new="$image" "$walk"' i && svc == s && $1 == "image:" { sub(/image:.*/, "image: " new) } { print }' "$old" >"$env_override_file"; then
+      if { cat -- "$env_override_file" >"$target"; } 2>/dev/null && cmp -s -- "$env_override_file" "$target"; then
+        ok=yes
+      else
+        { cat -- "$old" >"$target"; } 2>/dev/null || err "$service: the host's compose file could not be written NOR put back - look at it before any 'docker compose' command"
+      fi
+    fi
+    rm -f -- "$env_override_file" "$old"
+    env_override_file=""
+    arm_traps
+  fi
+  if [ "$ok" = yes ]; then
+    log "other services: the host's compose file now pins $service to $image"
+    return 0
+  fi
+  echo "::warning title=MiConnect ($project)::the release could not write $service's image line in the host's compose file. Set it to $image by hand (or let the runner account write the file, infrastructure/MIGRATION.md): until then a hand 'docker compose up -d' puts the old image back."
+}
+
 # plan_other_services - fills `other_drift` with `service|running image|pinned image` for every service
 # other than server and worker whose running container's image differs from the pin compose resolves.
 # Read-only, deterministic (the order is compose's service names, sorted), and logged. A service with no
 # running container is said and skipped: a release upgrades a running stack, it never creates a
 # service. A database whose image differs is warned about, never recreated and never a refusal.
 plan_other_services() {
-  local json service pinned id running had_log=no
+  local json service pinned declared id running had_log=no
   other_drift=()
+  stale_pins=()
   log "other services: comparing each service's pinned image with the one it runs"
   if [ -e "$compose_log" ]; then had_log=yes; fi
   json="$(compose_cmd --errlog "AUTHENTIK_TAG=$pin_tag" config --format json)" ||
@@ -765,13 +812,31 @@ plan_other_services() {
   if [ "$had_log" = no ] && [ ! -s "$compose_log" ]; then rm -f -- "$compose_log"; fi
   while IFS=' ' read -r service pinned; do
     [ -n "$service" ] || continue
+    # THE REPOSITORY'S PIN WINS: the host's compose file is copied by hand, so a pin moved here never
+    # reached it (production's gate, 2027-01-01). A service --compose does not name keeps the host's.
+    declared="$(awk -v s="$service" '/^services:/ { i = 1; next } /^[^[:space:]#]/ { i = 0 }
+      i && /^  [A-Za-z0-9_.-]+:[[:space:]]*$/ { svc = $1; sub(/:$/, "", svc); next }
+      i && svc == s && $1 == "image:" { img = $2; gsub(/^["\047]|["\047]$/, "", img); print img; exit }' "$compose" | tr -d '\r')"
+    # shellcheck disable=SC2016 # the literal `${` is what is searched for, not an expansion.
+    case "$declared" in '' | *'${'*) declared="" ;; esac
+    if [ -n "$declared" ] && [ "$declared" != "$pinned" ]; then
+      log "other services: the host's compose file pins $service to ${pinned:-nothing}, the release to $declared - the release's pin is used"
+      # A database's line is never rewritten: a hand `up` would then recreate the database.
+      if ! is_database_service "$service" "$declared"; then stale_pins+=("$service|$declared"); fi
+      pinned="$declared"
+    fi
     if [ -z "$pinned" ]; then log "other services: $service has no image to compare (built or empty) - skipped"; continue; fi
     id="$(container_of "$service")"
     if [ -z "$id" ]; then log "other services: $service has no running container - skipped (a release never creates one)"; continue; fi
     running="$(image_of "$id")"
     if [ "$running" = "$pinned" ]; then log "other services: $service runs its pin - unchanged"; continue; fi
     if is_database_service "$service" "$pinned" || is_database_service "$service" "$running"; then
-      echo "::warning title=MiConnect ($project)::$service (a database) runs ${running:-an unreadable image} but is pinned $pinned. A release never recreates a database: when the change is wanted, dump it, then recreate it by hand in the stack's directory with 'docker compose up -d --no-deps $service'. The run goes on without it."
+      if [ -n "$(major_of "$running")" ] && [ "$(major_of "$running")" != "$(major_of "$pinned")" ]; then
+        echo "::warning title=MiConnect ($project)::$service (a database) runs ${running} but is pinned $pinned, ANOTHER MAJOR VERSION: that is a data migration, never a recreate (docs/wiki/infrastructure/authentik.md, 'Database and backup'). Do not change its image line alone. The run goes on without it."
+        log "other services: $service is a database on another major version - warned, never recreated"
+        continue
+      fi
+      echo "::warning title=MiConnect ($project)::$service (a database) runs ${running:-an unreadable image} but is pinned $pinned. A release never recreates a database: when the change is wanted, dump it, set that image on its line of the stack's compose file, then recreate it by hand in the stack's directory with 'docker compose up -d --no-deps $service'. The run goes on without it."
       log "other services: $service is a database whose image differs - warned, never recreated"
       continue
     fi
@@ -816,7 +881,18 @@ converge_other_services() {
     pull_config=""
     [ "$st" -eq 0 ] || { err "cannot pull $pinned - $service was not recreated (it still runs ${running:-its old image})"; return 1; }
     old_id="$(container_of "$service")"
-    if ! compose_cmd --log up -d --no-deps --pull never "$service"; then
+    # In the dump directory under the environment override's name, so that on_signal removes it and the
+    # retention selects one a killed run left.
+    env_override_file="$(mktemp "$dump_dir/$stamp-env-override.XXXXXX" 2>/dev/null)" ||
+      { env_override_file=""; err "no temporary file for $service's image override - $service was not recreated"; return 1; }
+    printf 'services:\n  %s:\n    image: %s\n' "$service" "$pinned" >"$env_override_file"
+    env_override="$env_override_file"
+    st=0
+    compose_cmd --log up -d --no-deps --pull never "$service" || st=$?
+    env_override=""
+    rm -f -- "$env_override_file"
+    env_override_file=""
+    if [ "$st" -ne 0 ]; then
       err "$service: compose could not recreate it on $pinned (its messages: $(shown "$compose_log")). Server and worker are on the new version and healthy."
       restore_old_container "$service" "$old_id" || true
       return 1
@@ -840,8 +916,12 @@ converge_other_services() {
 # converge_and_prune - converge_other_services, THEN the retention whatever it said, so a failure of
 # the gate never skips the prune; returns the convergence's status.
 converge_and_prune() {
-  local st=0
+  local st=0 entry
   converge_other_services || st=1
+  # Only a stack that converged has its host file moved: a pin that did not start stays out of it.
+  if [ "$st" -eq 0 ]; then
+    for entry in "${stale_pins[@]}"; do persist_pin "${entry%%|*}" "${entry#*|}"; done
+  fi
   prune_copies || err "the retention failed (above); the daily drift job's prune fails red until it is fixed"
   return "$st"
 }
@@ -965,6 +1045,10 @@ case "$decision" in
     # .env ALWAYS NAMES WHAT RUNS: a line on another tag is set to the running one, as `record` does.
     if [ "$env_tag" != "$kept" ]; then record_line "$kept"; fi
     after_checks "$kept" || { err "$project runs authentik $kept (newer than the pin) and its checks fail - nothing was restarted"; exit 1; }
+    # AN OLDER RELEASE'S PINS ARE NOT APPLIED: this tree would move the other services backwards.
+    log "other services: this release is older than what $project runs - none is recreated"
+    other_drift=()
+    stale_pins=()
     converge_and_prune || exit 1
     exit 0
     ;;
