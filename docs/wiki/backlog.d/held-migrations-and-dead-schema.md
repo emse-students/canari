@@ -10,17 +10,17 @@ files, so this release changes nothing for a database that has them. This entry 
 makes the consolidation real: delete `apps/*/src/migrations/*.sql` named by a `canari:replaces` line
 (about 305 files), in one reviewed pull request. It is gated on facts, never on a date.
 
-**Run Proof 1 (below, read-only) on production AND dev BEFORE cutting the stable that ships the baselines**,
-not after: it is the check that every replaced file is in each ledger, which is what makes "past" true. A
-non-empty result means that estate is "partial" or "unused" and the first deploy would refuse or replay.
+**Proof 1 is DONE (read 2027-01-02 from the deploy logs, no query needed).** The runner records a baseline as
+"past" only when the ledger lists EVERY file it replaces (a part of them is refused), and the first deploy
+that carried the baselines said so for all 305 (62 chat-delivery, 44 core, 4 media, 195 social): dev in the
+`v1.10.1-alpha.1` release run (`48536480259`, 2026-12-10), production in the `v1.10.1` one
+(`49012464755`, 2026-12-12). Both estates have deployed many releases since, never back to a build older
+than the baselines, and now log "the baseline itself is recorded".
 
-**Safest order**
+**Left, in this order:**
 
-1. The release carrying the baselines is installed on dev, then production. Each baseline is only
-   RECORDED (state "past"); the logs say so.
-2. One release cycle passes with no rollback to a build older than the baselines.
-3. The lead runs the READ-ONLY proofs below on production AND dev, and pastes the outputs here.
-4. Then, and only then, the deletion pull request: the files go, the `canari:replaces` lines stay (they
+1. The lead runs Proof 2 below on production AND dev, and writes the result here.
+2. Then, and only then, the deletion pull request: the files go, the `canari:replaces` lines stay (they
    are what the "past" check reads, from the ledger, never from disk), and `canari:cut` may move.
 
 **What the deletion pull request owes, given the baseline is frozen at its cut tag**
@@ -36,32 +36,22 @@ non-empty result means that estate is "partial" or "unused" and the first deploy
 - A moved `canari:cut` is a regeneration from the new tag (`bun cli.mjs generate --cut-tag <tag>`), reviewed
   as one diff, and its replaced list is `filesAtTag` of the new tag.
 
-**Proof 1 - every replaced file is in the ledger** (read-only; run on production and on dev, against the
-database the runner migrates). `replaced.txt` is the list from the headers:
-`grep -h 'canari:replaces' apps/*/src/baseline/baseline.sql | sed 's/.*replaces //'`.
-
-```sql
--- must return 0 rows: a replaced file the ledger does not list
-SELECT f FROM unnest(string_to_array(:'replaced', E'\n')) AS f
-WHERE f <> '' AND NOT EXISTS (SELECT 1 FROM schema_migrations m WHERE m.filename = f);
--- and the baselines themselves are recorded (4 rows once the release ran)
-SELECT filename, applied_at FROM schema_migrations WHERE filename LIKE '%/baseline/baseline.sql' ORDER BY 1;
-```
-
-**Proof 2 - the live schema is the baseline's schema** (this is what the change itself could not prove,
-having no production access): a schema-only dump of production and of dev through the tool's normaliser,
-compared with the baselines + newer files built on a throwaway database.
+**Proof 2 - the live schema is the baseline's schema** (the one thing no log can show): a schema-only dump
+of each estate, compared by one command with the baselines + the files of the release that estate runs,
+built on a throwaway database ([how it compares](../infrastructure/migration-baseline.md#comparing-a-live-estate)).
+The services' dependencies must be installed, as for `check`.
 
 ```sh
+git fetch -f origin tag prod-released tag dev-deployed tag v1.9.2
 pg_dump --schema-only --no-owner --no-privileges <prod connection> > prod.sql   # read-only
-bun tools/migration-baseline/cli.mjs normalise prod.sql > prod.norm
-# and the same for dev; compare each with the normalised dump of `bun cli.mjs check`'s fresh database
+bun tools/migration-baseline/cli.mjs compare prod.sql --release prod-released
+# and dev: dev.sql, --release dev-deployed
 ```
 
-Any block that differs is either an object a migration forgot (fix it in a NEW migration first) or drift
-on the box (name it). The deletion does not proceed over a difference.
+Any block it prints is either an object a migration forgot (fix it in a NEW migration first) or drift on the
+box (name it). The deletion does not proceed over a difference.
 
-**Not in this entry:** dropping dead objects (built, below).
+**Not in this entry:** dropping dead objects (built).
 
 **Code owed in the same pull request:** the runner's "unused" state (tables exist, no replaced file
 recorded, no baseline row: it runs the replaced files from disk, and is already refused in production by
@@ -73,8 +63,8 @@ refusal everywhere, with its test and a mutation proof like the other states.
 Found by `bun tools/migration-baseline/churn.mjs`: filled by `DEFAULT now()` in migration `168`, never named by
 `lydia-contract-flux.ts`. Write-only, and probably an intentional audit stamp, so **the verdict is the owner's, parked in [open-questions](../open-questions.md)**: drop it
 only if nothing is to be audited (a one-line column drop in a held social migration once decided). Indexes were NOT scanned
-by the churn tool: `pg_stat_user_indexes.idx_scan = 0` on production over a full release cycle would name an unused one
-(a read-only query for the lead).
+by the churn tool: the lead reads `tools/read-only-sql/unused-indexes.sql` on production once its counters span a
+release cycle.
 
 ### P3 - drop the three notepad columns of `users` once every notepad has moved
 
@@ -108,7 +98,7 @@ and no code of the image names `association_push_mutes`). Chat-delivery `250` dr
 `dm_group_members_role_enum`; social `272` drops `canari_push_mute_to_bell()` (after its trigger) and
 `association_push_mutes`, and the erasure coverage no longer lists the table, which closes the accepted
 erasure window ([register](../compliance/register-of-processing.md)). Each header carries its COUNT BEFORE,
-rollback floor (`1.12.5`) and rollback note, and each has an integration spec run by its service's CI job. **Their approval lines are merged (`infrastructure/migration-approvals.txt`), with core `060` and social `273`: they run on dev with the `1.12.6` pre-release and on production with its stable. Delete this section after the production read.** (Chat-delivery `247` and social `264` shipped in `1.12.5` with their lines and need no more than a ledger read.)
+rollback floor (`1.12.5`) and rollback note, and each has an integration spec run by its service's CI job. **Their approval lines are merged (`infrastructure/migration-approvals.txt`), with core `060` and social `273`: they run on dev with the `1.12.6` pre-release and on production with its stable. Delete this section after the production read.**
 
 Lead's read-only production proof, 2027-01-01: `association_push_mutes` holds 4 rows, all with a matching `account_bells`
 row at level `none` (0 rows without one; the mirror trigger is present), so 272 loses no choice; `dm_group_members.role`

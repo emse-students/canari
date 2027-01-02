@@ -10,12 +10,14 @@
 // Run: cd tools/migration-baseline && bun test (the services' node_modules must be installed: the
 // entities are compiled with tsc to get decorator metadata).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { check } from './cli.mjs';
+import { LIVE_ONLY, check, compare, diffBlocks, parseCompareArgs } from './cli.mjs';
 import { deadCandidates, statementKinds } from './churn.mjs';
 import {
-  EMPTY_DATABASE_NOOPS, REPO, RETIRED_COLUMNS, SERVICES, buildCutReference, buildHeadReference, canonArrayCasts, cleanBuilds, compileService,
+  EMPTY_DATABASE_NOOPS, REPO, RETIRED_COLUMNS, SERVICES, buildCutReference, buildFromBaseline, buildHeadReference, dumpSchema, canonArrayCasts, cleanBuilds, compileService,
   cutOf, filesAtTag, tagCommit, verifyCutCommit, generateBaselines, listMigrations, newDb, newerFiles, normaliseDump, ORM_SERVICES, parseDump,
   readBaselines, replacedFiles, seedBlocks, splitStatements
 } from './lib.mjs';
@@ -199,6 +201,114 @@ describe('equivalence with the whole chain, and the proof the test can fail', ()
     const diffs = await check({ baselines: rest, newer: newerFiles(rest).filter((f) => !f.includes('media-service')), reference });
     expect(diffs.length).toBeGreaterThan(0);
   }, 15 * MINUTES);
+});
+
+describe('a live dump compared with the baselines (Proof 2 of the deletion)', () => {
+  // The "live" database: what a deploy of the cut built, plus what only a running estate holds.
+  let built;
+  let live;
+  const release = cutOf(baselines);
+  beforeAll(async () => {
+    built = await buildFromBaseline({ baselines, newer: [] });
+    await built.exec(`CREATE TABLE schema_migrations (filename TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now());
+      CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS unaccent;`);
+    live = await dumpSchema(built);
+  }, 15 * MINUTES);
+  afterAll(async () => built?.close());
+
+  test('the ledger and the boot-time extensions are excused by name, CRLF included', async () => {
+    const { differences, expected } = await compare(live.replaceAll(NL, String.fromCharCode(13) + NL), { release });
+    expect(differences).toEqual([]);
+    expect(expected.map((e) => e.split(' - ')[0]).sort()).toEqual(Object.keys(LIVE_ONLY).sort());
+  }, 15 * MINUTES);
+
+  test('MUTATION: a forgotten column, a drifted one and an extra table are each reported with their SQL', async () => {
+    await built.exec(`CREATE TABLE smuggled (a integer);
+      ALTER TABLE users ADD COLUMN drifted integer;`);
+    const { differences } = await compare(await dumpSchema(built), { release });
+    expect(differences.find((d) => d.startsWith('TABLE|smuggled: only on the live database'))).toContain('CREATE TABLE public.smuggled');
+    expect(differences.find((d) => d.startsWith('TABLE|users: differs'))).toContain('drifted integer');
+    await built.exec('DROP TABLE smuggled; DROP TABLE mail_check_round;');
+    const after = await compare(await dumpSchema(built), { release });
+    expect(after.differences.some((d) => d.startsWith('TABLE|mail_check_round: missing on the live database'))).toBe(true);
+  }, 15 * MINUTES);
+
+  test('an input with no schema block is refused, not read as an empty database', async () => {
+    await expect(compare('pg_dump: error: connection refused', { release })).rejects.toThrow(/no schema block/);
+  });
+
+  test('a truncated dump is refused by its missing footer, not read as missing objects', async () => {
+    const cut = live.slice(0, Math.floor(live.length / 2));
+    await expect(compare(cut, { release })).rejects.toThrow(/truncated/);
+  });
+
+  test('a function body with a blank line then a comment stays one block', async () => {
+    const other = await buildFromBaseline({ baselines, newer: [] });
+    try {
+      await other.exec(`CREATE FUNCTION public.commented() RETURNS integer LANGUAGE plpgsql AS $$
+BEGIN
+
+-- a comment after a blank line
+RETURN 1;
+END $$;`);
+      const { differences } = await compare(await dumpSchema(other), { release });
+      const mine = differences.filter((d) => d.startsWith('FUNCTION|commented'));
+      expect(mine).toHaveLength(1);
+      expect(mine[0]).toContain('a comment after a blank line');
+      expect(mine[0]).toContain('RETURN 1;');
+      expect(differences).toHaveLength(1);
+    } finally {
+      await other.close();
+    }
+  }, 15 * MINUTES);
+
+  test('the newer files of a release are listed AND read at its tag, never from the working tree', async () => {
+    // A throwaway repository: its tag holds a file this checkout does not have, plus a replaced one that must be skipped.
+    const root = mkdtempSync(join(tmpdir(), 'baseline-tag-'));
+    const git = (...args) => {
+      const identity = { GIT_AUTHOR_NAME: 'fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid', GIT_COMMITTER_NAME: 'fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid' };
+      const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', env: { ...process.env, ...identity } });
+      if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    const added = 'apps/social-service/src/migrations/999_fixture_of_the_tag.sql';
+    const replaced = Object.values(baselines).flatMap(replacedFiles)[0];
+    const other = await buildFromBaseline({ baselines, newer: [] });
+    try {
+      git('init', '-q');
+      for (const [path, sql] of [[added, 'CREATE TABLE fixture_tagged (a integer);'], [replaced, 'THIS WOULD FAIL IF IT RAN;']]) {
+        mkdirSync(join(root, path, '..'), { recursive: true });
+        writeFileSync(join(root, path), sql);
+      }
+      git('add', '-A');
+      const commit = git('commit-tree', git('write-tree'), '-m', 'fixture');
+      git('update-ref', 'refs/tags/fixture-release', commit);
+      writeFileSync(join(root, added), 'CREATE TABLE from_the_working_tree (a integer);');
+      await other.exec('CREATE TABLE fixture_tagged (a integer);');
+      const result = await compare(await dumpSchema(other), { release: 'fixture-release', root });
+      expect(result.differences).toEqual([]);
+      expect(result.commit).toBe(commit);
+    } finally {
+      await other.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 15 * MINUTES);
+
+  test('a live-only key named like a prototype member is a difference, not an excused block', () => {
+    const { differences, expected } = diffBlocks(new Map(), new Map([['constructor', ['x']], ['EXTENSION|pg_trgm', ['y']]]));
+    expect(differences).toHaveLength(1);
+    expect(differences[0]).toStartWith('constructor: only on the live database');
+    expect(expected).toHaveLength(1);
+  });
+
+  test('the arguments of compare: both spellings of --release, and nothing it does not know', () => {
+    expect(parseCompareArgs(['a.sql'])).toEqual({ file: 'a.sql', release: undefined });
+    expect(parseCompareArgs(['a.sql', '--release', 't'])).toEqual({ file: 'a.sql', release: 't' });
+    expect(parseCompareArgs(['--release=t', 'a.sql'])).toEqual({ file: 'a.sql', release: 't' });
+    for (const args of [[], ['a.sql', '--relase', 't'], ['a.sql', '--relase=t'], ['a.sql', '--verbose'], ['a.sql', '--release'], ['a.sql', '--release='], ['a.sql', 'b.sql'], ['a.sql', '--release', 't', '--release=u']]) {
+      expect(() => parseCompareArgs(args)).toThrow();
+    }
+  });
 });
 
 describe('the baselines are frozen at their cut', () => {
