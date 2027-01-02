@@ -121,7 +121,11 @@ import {
 } from '$lib/mls-client/stateLedgers';
 import { adoptLegacyLedgers } from '$lib/mls-client/stateLedgerMigration';
 import { sealedFrameEpoch } from '$lib/mls-client/sealedFrameEpoch';
-import { fingerprintKeyPackage, type DatedKeyPackage } from '$lib/mls-client/keyPackages';
+import {
+  fingerprintKeyPackage,
+  poolRefusedUnstored,
+  type DatedKeyPackage,
+} from '$lib/mls-client/keyPackages';
 import { noteOwnLeafRefreshed, refreshLeafIfDue } from '$lib/mls-client/leafRefresh';
 import { readerFrames } from '$lib/utils/stackFrames';
 import { UnpublishedBranchError } from '$lib/mls-client/publishedBranch';
@@ -6902,7 +6906,7 @@ export abstract class BaseMlsService implements IMlsService {
    * Publishes what a key package round minted - the fallback, then the pool - the ONE copy of that
    * order for the web and the native round.
    *
-   * A POOL THAT WAS NEVER SENT IS FORGOTTEN. The round persists the private bundles BEFORE it
+   * A POOL NO PEER CAN HOLD IS FORGOTTEN. The round persists the private bundles BEFORE it
    * publishes (a published package whose private half is not on disk is a `NoMatchingKeyPackage`),
    * and the pool's request is only issued once the fallback's succeeded. So when the fallback's
    * publication throws - whatever the cause, a refusal or a lost connection - the pool's request
@@ -6912,8 +6916,11 @@ export abstract class BaseMlsService implements IMlsService {
    * (`DeviceLimitReachedError` at every round): 11 600 one-time bundles from 232 rounds, a
    * 31 593 KiB `mls.bin`, and a notification extension killed at its memory limit on every push.
    *
-   * The proof is the order of two requests, not a guess about the server: a pool whose own request
-   * failed is NOT forgotten here, because that request may have landed (only its answer lost).
+   * The proof is the order of two requests, not a guess about the server. A pool whose OWN request
+   * failed is forgotten only when the server refused it before writing anything
+   * ({@link poolRefusedUnstored}): a refusal repeated at every connection would otherwise add fifty
+   * bundles a round. Any other failure keeps the pool, because the request may have landed with only
+   * its answer lost.
    */
   protected async publishMintedRound(
     fallback: DatedKeyPackage,
@@ -6922,31 +6929,63 @@ export abstract class BaseMlsService implements IMlsService {
     try {
       await this.publishKeyPackage(fallback);
     } catch (e) {
-      await this.forgetUnsentPool(pool, e);
+      await this.forgetUnservablePool(pool, e, 'the fallback was not published');
       throw e;
     }
-    if (pool.length > 0) {
+    if (pool.length === 0) return;
+    try {
       await this.publishKeyPackages(pool);
+    } catch (e) {
+      if (poolRefusedUnstored(e)) {
+        await this.forgetUnservablePool(
+          pool,
+          e,
+          'the server refused the pool and stored none of it'
+        );
+      } else {
+        const answer =
+          e instanceof ApiRefusalError
+            ? `status ${e.status}`
+            : e instanceof DeliveryDeadlineError
+              ? 'deadline'
+              : e instanceof DeviceRevokedError || e instanceof DeviceRevokedByOwnerError
+                ? 'status 403'
+                : 'no answer';
+        console.warn(
+          `[MLS] key package round: no proof the pool of ${pool.length} was refused (${e instanceof Error ? e.name : typeof e}, ${answer}) - its private bundles are kept until consumed or expired`
+        );
+      }
+      throw e;
     }
   }
 
   /**
-   * Drops the private bundles of a pool whose publication was never requested - see
-   * {@link publishMintedRound}. Best-effort: the round already failed and says so to its caller; a
-   * forget that fails leaves the bundles to the 84-day prune, and is said at error because that is
-   * the leak coming back.
+   * Drops the private bundles of a pool no peer can hold - see {@link publishMintedRound} for the two
+   * proofs. Best-effort: the round already failed and says so to its caller; a forget that fails
+   * leaves the bundles to the 84-day prune, and is said at error because that is the leak coming back.
    */
-  private async forgetUnsentPool(pool: DatedKeyPackage[], cause: unknown): Promise<void> {
+  private async forgetUnservablePool(
+    pool: DatedKeyPackage[],
+    cause: unknown,
+    proof: string
+  ): Promise<void> {
     if (pool.length === 0) return;
-    const why = cause instanceof Error ? cause.name : typeof cause;
+    let why = cause instanceof Error ? cause.name : typeof cause;
+    // A 400 says THIS CLIENT sent something the server cannot take, and every round will send it
+    // again: that accuses. The other refusals are the session's, the account's or the edge's.
+    let log = console.warn;
+    if (cause instanceof ApiRefusalError) {
+      why = `${why}, status ${cause.status}, code ${cause.code ?? 'none'}`;
+      if (cause.status === 400) log = console.error;
+    }
     try {
       const forgotten = await this.forgetKeyPackages(pool.map((kp) => kp.bytes));
-      console.warn(
-        `[MLS] key package round: the fallback was not published (${why}), so its pool of ${pool.length} was never sent - ${forgotten} private bundle(s) forgotten`
+      log(
+        `[MLS] key package round: ${proof} (${why}), pool of ${pool.length} - ${forgotten} private bundle(s) forgotten`
       );
     } catch (e) {
       console.error(
-        `[MLS] key package round: the unsent pool of ${pool.length} could NOT be forgotten - its private bundles stay on disk until they expire: ${String(e).slice(0, 200)}`
+        `[MLS] key package round: the pool of ${pool.length} no peer can hold could NOT be forgotten - its private bundles stay on disk until they expire: ${String(e).slice(0, 200)}`
       );
     }
   }
