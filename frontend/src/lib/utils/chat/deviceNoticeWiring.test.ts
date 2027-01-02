@@ -239,6 +239,7 @@ describe('registerDeviceNotices - an uninvited entry is decided on the device, n
       refused: new Set<string>(),
       revoked: new Map<string, string[]>(),
       awaiting: new Map<string, string[]>(),
+      departed: new Map(),
     }));
     const membershipEvidence = vi.fn(async () => ({ firstSeenEpoch: null, watchedFromEpoch: 3 }));
     const mls = {

@@ -208,8 +208,17 @@ describe('drainPendingGroupExits', () => {
     const storage = makeStorage([{ groupId: G1, kind: 'leave', requestedAt: 1 }]);
     const mlsService = makeMls();
     await drainPendingGroupExits({ storage, mlsService, userId: 'u1', log: () => {} });
-    expect(mlsService.removeMemberFromServer).toHaveBeenCalledWith(G1, 'u1');
+    expect(mlsService.removeMemberFromServer).toHaveBeenCalledWith(G1, 'u1', undefined);
     expect(storage.rows.size).toBe(0);
+  });
+
+  it('replays a leave with the id of its notice, so the server records the departure', async () => {
+    const storage = makeStorage([
+      { groupId: G1, kind: 'leave', requestedAt: 1, noticeId: 'notice-1' },
+    ]);
+    const mlsService = makeMls();
+    await drainPendingGroupExits({ storage, mlsService, userId: 'u1', log: () => {} });
+    expect(mlsService.removeMemberFromServer).toHaveBeenCalledWith(G1, 'u1', 'notice-1');
   });
 
   // THE DEFECT ITSELF: the row is what makes the lost deletion recoverable, so a server that never

@@ -138,6 +138,7 @@ describe('initializeConnection (realistic connect + membership sync)', () => {
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log,
     });
     expect(mls.connect).not.toHaveBeenCalled();
@@ -202,6 +203,7 @@ describe('initializeConnection (realistic connect + membership sync)', () => {
       log,
       onGroupMissing,
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       onGroupDeletedRemotely,
     });
 
@@ -261,6 +263,7 @@ describe('initializeConnection (realistic connect + membership sync)', () => {
       log: vi.fn(),
       onGroupMissing,
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
     });
     expect(onGroupMissing).toHaveBeenCalledWith('g-first-absent');
     expect(onGroupMissing).toHaveBeenCalledWith('g-second-absent');
@@ -306,6 +309,7 @@ describe('initializeConnection (realistic connect + membership sync)', () => {
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log: vi.fn(),
     });
 
@@ -358,6 +362,7 @@ describe('initializeConnection (realistic connect + membership sync)', () => {
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log: vi.fn(),
     });
 
@@ -406,6 +411,7 @@ describe('initializeConnection (realistic connect + membership sync)', () => {
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log,
       onGroupDeletedRemotely,
     });
@@ -455,6 +461,7 @@ describe('initializeConnection (realistic connect + membership sync)', () => {
       log,
       onGroupMissing,
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
     });
 
     expect(onGroupMissing).toHaveBeenCalledWith('g-live');
@@ -491,6 +498,7 @@ describe('initializeConnection (realistic connect + membership sync)', () => {
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log,
     });
     // One line, accusing: the link was not known down, so the gateway should have answered.
@@ -578,6 +586,7 @@ describe('initializeConnection (realistic connect + membership sync)', () => {
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log: vi.fn(),
     });
     expect(order).toEqual(['connect', 'settle', 'fetch']);
@@ -631,6 +640,7 @@ describe('initializeConnection - the history pass leaves a group being created o
       log,
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
     });
     return log;
   }

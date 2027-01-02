@@ -48,6 +48,21 @@ describe('fetchGroupRosters', () => {
     expect(got.refused).toEqual(new Set(['g7']));
   });
 
+  it('keeps only well-formed departures of an answered group (RM-8)', async () => {
+    const left = { userId: 'bob', noticeId: 'n1', leftAt: 5 };
+    const { api: a } = api(() =>
+      json({
+        rosters: { g1: ['alice'] },
+        refused: ['g2'],
+        departed: { g1: [left, { userId: 'x' }, null], g2: [left] },
+      })
+    );
+
+    const got = await a.fetchGroupRosters(['g1', 'g2']);
+
+    expect(got.departed).toEqual(new Map([['g1', [left]]]));
+  });
+
   it('chunks at the server cap rather than learning it by being refused', async () => {
     const ids = Array.from({ length: GROUP_ROSTERS_MAX_GROUPS + 1 }, (_, i) => `g${i}`);
     const { api: a, bodies } = api(() => json({ rosters: {}, refused: [] }));

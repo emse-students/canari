@@ -464,6 +464,7 @@ function connectionDeps(svc: BaseMlsService, onCaughtUp: () => void) {
     processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
     onGroupMissing: vi.fn().mockResolvedValue(undefined),
     onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+    onDeparted: vi.fn().mockResolvedValue(undefined),
     log: vi.fn(),
   };
 }

@@ -12,7 +12,7 @@ import { GroupDeletedError } from '$lib/mls-client/mlsDeliveryApi';
 import { createMlsServiceStub } from '$lib/mls-client/test/fixtures/mlsServiceStub';
 
 const G = 'group-1';
-const args = { groupId: G, userId: 'u1', deviceKeyB64: 'dk' };
+const args = { groupId: G, userId: 'u1', deviceKeyB64: 'dk', noticeId: 'notice-1' };
 
 describe('deleteGroupAndBroadcast - the server failure', () => {
   it('rethrows what the server call threw, so the caller can classify it', async () => {
@@ -98,6 +98,14 @@ describe('leaveGroupAndBroadcast - the memberLeft notice', () => {
     expect(order).toEqual(['notice accepted', 'membership ended']);
   });
 
+  it('names no departure when the notice was delivered - the signed frame draws the line', async () => {
+    const mlsService = createMlsServiceStub();
+
+    await leaveGroupAndBroadcast({ mlsService, ...args });
+
+    expect(mlsService.removeMemberFromServer).toHaveBeenCalledWith(G, 'u1', undefined);
+  });
+
   it('leaves anyway when the notice fails, and logs that it is lost', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const mlsService = createMlsServiceStub({
@@ -107,7 +115,8 @@ describe('leaveGroupAndBroadcast - the memberLeft notice', () => {
 
     await leaveGroupAndBroadcast({ mlsService, ...args, log: (m) => lines.push(m) });
 
-    expect(mlsService.removeMemberFromServer).toHaveBeenCalledWith(G, 'u1');
+    // The lost notice is named, so the server records the departure (RM-8).
+    expect(mlsService.removeMemberFromServer).toHaveBeenCalledWith(G, 'u1', 'notice-1');
     expect(mlsService.forgetGroup).toHaveBeenCalledWith(G, 0);
     expect(lines).toContainEqual(
       expect.stringContaining('memberLeft notice for group-1… NOT delivered')

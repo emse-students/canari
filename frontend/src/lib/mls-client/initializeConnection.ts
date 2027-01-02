@@ -37,6 +37,7 @@ import {
   readGroupSweepSnapshot,
   type AbsentGroupVerdicts,
 } from '$lib/utils/chat/groupSweep';
+import type { GroupDeparture } from '$lib/mls-client/mlsDeliveryApi';
 import { removeStrayLeaves } from '$lib/utils/chat/strayLeaves';
 import { swallowed } from '$lib/utils/swallowed';
 import { inPageDocument } from '$lib/utils/pageScope';
@@ -89,6 +90,11 @@ export interface ConnectionDeps {
    */
   onStrandedSeat: (groupId: string) => Promise<void>;
   /**
+   * Draws the "X left" line of the self-leaves the roster read named (RM-8,
+   * `departureNotices.ts`). REQUIRED, for the reason `onGroupMissing` is.
+   */
+  onDeparted: (groupId: string, departures: readonly GroupDeparture[]) => Promise<void>;
+  /**
    * Called when sync detects that a group was deleted server-side (deletedAt set). Lets the UI
    * mark the conversation `deletedRemotely` instead of removing it silently.
    */
@@ -104,6 +110,7 @@ export type SyncAfterConnectDeps = Pick<
   | 'log'
   | 'onGroupMissing'
   | 'onStrandedSeat'
+  | 'onDeparted'
 > & {
   /**
    * Called when sync detects that a group was deleted server-side (deletedAt set) and the
@@ -545,12 +552,16 @@ export async function syncConnectionAfterWsOpen(
     );
     armStrayAtForeground(deps, strayCandidates);
   } else {
-    const strayChanged = await removeStrayLeaves(mlsService, strayCandidates, userId, log).catch(
-      (e) => {
-        log(`[STRAY] reconciliation failed: ${String(e).slice(0, 120)}`);
-        return [];
-      }
-    );
+    const strayChanged = await removeStrayLeaves(
+      mlsService,
+      strayCandidates,
+      userId,
+      log,
+      deps.onDeparted
+    ).catch((e) => {
+      log(`[STRAY] reconciliation failed: ${String(e).slice(0, 120)}`);
+      return [];
+    });
     if (strayChanged.length > 0) stateMutated = true;
   }
 
@@ -634,7 +645,7 @@ function armStrayAtForeground(deps: SyncAfterConnectDeps, candidates: string[]):
     log(
       `[STRAY] back on screen - comparing the ${owed.length} group(s) deferred in the background`
     );
-    void removeStrayLeaves(mlsService, owed, userId, log)
+    void removeStrayLeaves(mlsService, owed, userId, log, deps.onDeparted)
       .then(async (changed) => {
         if (changed.length > 0) {
           await persistMlsStateAfterMutation(mlsService, userId, deviceKeyB64, log);

@@ -23,6 +23,7 @@ import { GroupInvite } from '../entities/group-invite.entity';
 import { UserDismissedGroup } from '../entities/user-dismissed-group.entity';
 import { GroupMembershipInterval } from '../entities/group-membership-interval.entity';
 import { SeatEviction } from '../entities/seat-eviction.entity';
+import { GroupDeparture } from '../entities/group-departure.entity';
 import { JoinAskPush } from '../entities/join-ask-push.entity';
 import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
 import { SentFrameReceipt } from '../entities/sent-frame-receipt.entity';
@@ -61,6 +62,7 @@ describe('deleteGroupOwnedRows', () => {
     SentFrameReceipt,
     UninvitedEntry,
     GroupLastMessage,
+    GroupDeparture,
     UserDismissedGroup,
   ];
 
@@ -103,9 +105,10 @@ describe('deleteGroupOwnedRows', () => {
       sentFrameReceipts: 3,
       uninvitedEntries: 3,
       lastMessages: 3,
+      departures: 3,
       dismissals: 3,
     });
-    expect(totalGroupOwnedRows(counts)).toBe(45);
+    expect(totalGroupOwnedRows(counts)).toBe(48);
   });
 
   it('spares the per-user dismissal markers when the group row SURVIVES', async () => {
@@ -161,7 +164,7 @@ describe('deleteGroupOwnedRows', () => {
     await deleteGroupOwnedRows(manager, ['g1', 'g2']);
 
     // An allowlist: fifteen deletes, each carrying the same explicit id set and nothing else.
-    expect(deletes).toHaveLength(15);
+    expect(deletes).toHaveLength(16);
     for (const where of deletes) {
       expect(Object.keys(where as object)).toEqual(['groupId']);
       expect(JSON.stringify(where)).toContain('g1');

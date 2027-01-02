@@ -14,6 +14,7 @@ import {
   declineJoinRequest as declineJoinAsk,
   type JoinAnswerDeps,
 } from '$lib/utils/chat/joinAnswers';
+import { drawDepartureNotices } from '$lib/utils/chat/departureNotices';
 import { removeStrayLeaves } from '$lib/utils/chat/strayLeaves';
 import { readConfirmedTree } from '$lib/utils/chat/confirmedTree';
 import { SvelteDate, SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -3203,7 +3204,7 @@ export function useConversations() {
   async function exitGroupAndCleanup(
     contactKey: string,
     convo: Conversation,
-    serverAction: (mlsService: IMlsService) => Promise<void>,
+    serverAction: (mlsService: IMlsService, noticeId?: string) => Promise<void>,
     label: string,
     exitKind: PendingGroupExit['kind'],
     ctx: ConversationContext
@@ -3237,7 +3238,9 @@ export function useConversations() {
     // purge was also the END of the story: a delete that never reached the server left the group
     // standing, the MLS state destroyed, and `discoverMissingGroups` handing the group back.
     // See `pendingGroupExits` for the whole reasoning; the drain replays this on reconnect.
-    await recordPendingGroupExit(ctx.storage, convo.id, exitKind, ctx.log);
+    // The id of a leave's `memberLeft` notice, minted HERE so the owed row and the frame share it.
+    const noticeId = exitKind === 'leave' ? crypto.randomUUID() : undefined;
+    await recordPendingGroupExit(ctx.storage, convo.id, exitKind, ctx.log, noticeId);
     // NOTHING OF THIS GROUP MAY STILL BE QUEUED OR ON THE WIRE WHEN THE SERVER ENDS THE MEMBERSHIP:
     // every such frame is refused 403 by then and parked until the next sign-in, for a group this
     // device no longer holds. The outbox therefore SETTLES the group first - it awaits a send in
@@ -3256,7 +3259,7 @@ export function useConversations() {
     try {
       const onServer = await isGroupActiveOnServer(mlsService, ctx.userId, convo.id);
       if (onServer !== false) {
-        await serverAction(mlsService);
+        await serverAction(mlsService, noticeId);
       } else {
         ctx.log(`[${label}] Groupe ${convo.id} absent du serveur - purge MLS/UI locale`);
       }
@@ -3760,7 +3763,11 @@ export function useConversations() {
           answering ? { answering } : {}
         ),
       collectStrayLeaves: async (groupId) =>
-        (await removeStrayLeaves(mlsService, [groupId], ctx.userId, ctx.log)).includes(groupId),
+        (
+          await removeStrayLeaves(mlsService, [groupId], ctx.userId, ctx.log, (id, departures) =>
+            drawDepartureNotices(ctx, id, departures)
+          )
+        ).includes(groupId),
       confirmedTree: (groupId) =>
         readConfirmedTree(mlsService, groupId, ctx.userId, '[JOIN_REQUEST]', () => false),
       log: ctx.log,
@@ -4305,12 +4312,14 @@ export function useConversations() {
     await exitGroupAndCleanup(
       selectedContact,
       convo,
-      (mls) =>
+      (mls, noticeId) =>
         leaveGroupAndBroadcast({
           mlsService: mls,
           groupId: convo.id,
           userId: ctx.userId,
           deviceKeyB64: ctx.deviceKeyB64,
+          // Always minted for a leave; the fallback only satisfies the type.
+          noticeId: noticeId ?? crypto.randomUUID(),
           log: ctx.log,
         }),
       'LEAVE',

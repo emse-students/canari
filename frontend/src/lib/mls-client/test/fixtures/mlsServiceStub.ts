@@ -173,6 +173,7 @@ export function createMlsServiceStub(
       refused: new Set(),
       revoked: new Map(),
       awaiting: new Map(),
+      departed: new Map(),
     }),
     getUserGroups: vi.fn().mockResolvedValue([]),
     getGroupMeta: vi.fn().mockResolvedValue(null),

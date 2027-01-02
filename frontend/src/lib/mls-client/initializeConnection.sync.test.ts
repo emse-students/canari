@@ -54,6 +54,7 @@ describe('syncConnectionAfterWsOpen - a departed leaf is collected by a holder',
         refused: new Set(),
         revoked: new Map(),
         awaiting: new Map(),
+        departed: new Map(),
       }),
       removeDepartedMembers,
       getEpoch: vi.fn().mockReturnValue(9),
@@ -72,6 +73,7 @@ describe('syncConnectionAfterWsOpen - a departed leaf is collected by a holder',
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log,
     });
 
@@ -122,6 +124,7 @@ describe('syncConnectionAfterWsOpen (orphan MLS cleanup)', () => {
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log,
     });
     await done;
@@ -159,6 +162,7 @@ describe('syncConnectionAfterWsOpen (orphan MLS cleanup)', () => {
       log,
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
     });
     await done;
 
@@ -188,6 +192,7 @@ describe('syncConnectionAfterWsOpen (orphan MLS cleanup)', () => {
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log,
     });
     await done;
@@ -226,6 +231,7 @@ describe('syncConnectionAfterWsOpen (orphan MLS cleanup)', () => {
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log,
     });
 
@@ -258,6 +264,7 @@ describe('syncConnectionAfterWsOpen (orphan MLS cleanup)', () => {
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log,
     });
 
@@ -308,6 +315,7 @@ describe('syncConnectionAfterWsOpen (orphan MLS cleanup)', () => {
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log: vi.fn(),
     });
 
@@ -338,6 +346,7 @@ describe('syncConnectionAfterWsOpen (orphan MLS cleanup)', () => {
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log: vi.fn(),
     });
 
@@ -381,6 +390,7 @@ describe('syncConnectionAfterWsOpen (a refused device is not a deferred one)', (
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log,
     });
 
@@ -406,6 +416,7 @@ describe('syncConnectionAfterWsOpen (a refused device is not a deferred one)', (
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log,
     });
 
@@ -428,6 +439,7 @@ describe('syncConnectionAfterWsOpen (a refused device is not a deferred one)', (
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing: vi.fn().mockResolvedValue(undefined),
       onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log,
     });
 
@@ -469,6 +481,7 @@ describe('syncConnectionAfterWsOpen - a stranded roster seat is repaired by the 
       processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
       onGroupMissing,
       onStrandedSeat,
+      onDeparted: vi.fn().mockResolvedValue(undefined),
       log: vi.fn(),
     });
     return { onStrandedSeat, onGroupMissing };
@@ -532,6 +545,7 @@ describe('syncConnectionAfterWsOpen - the stray comparison never starts off scre
         refused: new Set(),
         revoked: new Map(),
         awaiting: new Map(),
+        departed: new Map(),
       }),
       removeDepartedMembers,
       getEpoch: vi.fn().mockReturnValue(9),
@@ -550,6 +564,7 @@ describe('syncConnectionAfterWsOpen - the stray comparison never starts off scre
         processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
         onGroupMissing: vi.fn().mockResolvedValue(undefined),
         onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+        onDeparted: vi.fn().mockResolvedValue(undefined),
         log,
       });
     return { mls, log, sync };

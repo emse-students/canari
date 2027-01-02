@@ -24,6 +24,7 @@ import { CloudflareSfuController } from './controllers/cloudflare-sfu.controller
 import { PushController } from './controllers/push.controller';
 import { MailCheckPushService } from './services/mail-check-push.service';
 import { MailCheckRound } from './entities/mail-check-round.entity';
+import { GroupDeparture } from './entities/group-departure.entity';
 import { GroupEnding } from './entities/group-ending.entity';
 import { EndedFeedCursor } from './entities/ended-feed-cursor.entity';
 import { InternalController } from './controllers/internal.controller';
@@ -130,6 +131,7 @@ const ENTITIES = [
   MailCheckRound,
   GroupEnding,
   EndedFeedCursor,
+  GroupDeparture,
 ];
 
 @Module({

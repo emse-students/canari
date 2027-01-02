@@ -258,6 +258,21 @@ export interface GroupRosterBatch {
    * Absent for a group with none, and empty against a server that predates the field.
    */
   awaiting: Map<string, string[]>;
+  /**
+   * The people of an answered group who LEFT BY THEMSELVES since this account joined it, by group
+   * ({@link GroupDeparture}) - what the "X left" line is drawn from when the signed notice was lost.
+   * Absent for a group with none, and empty against a server that predates the field.
+   */
+  departed: Map<string, GroupDeparture[]>;
+}
+
+/** One self-leave the delivery service recorded (`GroupDeparture`, RM-8). */
+export interface GroupDeparture {
+  userId: string;
+  /** The message id of the leaver's `memberLeft` notice: the row id the line is drawn under. */
+  noticeId: string;
+  /** When the server recorded it (ms since the epoch). */
+  leftAt: number;
 }
 
 /**
@@ -3359,9 +3374,19 @@ export class MlsDeliveryApi {
     assertAnsweredByApi(res, `DELETE /api/mls/groups (group ${groupId.slice(0, 8)})`);
   }
 
-  /** Removes `userId` from the server-side member list of `groupId`. */
-  async removeMemberFromServer(groupId: string, userId: string): Promise<void> {
-    const res = await this.f(`${this.historyUrl}/api/mls/groups/${groupId}/members/${userId}`, {
+  /**
+   * Removes `userId` from the server-side member list of `groupId`. `leftNotice` is for a SELF-leave
+   * whose `memberLeft` notice may not have reached the members: the server records the departure
+   * under that message id and each member draws the line from it ({@link GroupDeparture}).
+   */
+  async removeMemberFromServer(
+    groupId: string,
+    userId: string,
+    leftNotice?: string
+  ): Promise<void> {
+    const query = leftNotice ? `?leftNotice=${encodeURIComponent(leftNotice)}` : '';
+    const url = `${this.historyUrl}/api/mls/groups/${groupId}/members/${userId}${query}`;
+    const res = await this.f(url, {
       method: 'DELETE',
       headers: await this.auth(),
     });
@@ -3731,6 +3756,7 @@ export class MlsDeliveryApi {
       refused: new Set(),
       revoked: new Map(),
       awaiting: new Map(),
+      departed: new Map(),
     };
     for (let i = 0; i < groupIds.length; i += GROUP_ROSTERS_MAX_GROUPS) {
       const chunk = groupIds.slice(i, i + GROUP_ROSTERS_MAX_GROUPS);
@@ -3752,6 +3778,7 @@ export class MlsDeliveryApi {
           refused?: string[];
           revoked?: Record<string, unknown>;
           awaiting?: Record<string, unknown>;
+          departed?: Record<string, unknown>;
         };
         for (const [groupId, userIds] of Object.entries(data.rosters ?? {})) {
           // A roster that is not a list is not an empty roster: an empty one names every leaf as a
@@ -3776,6 +3803,19 @@ export class MlsDeliveryApi {
             (id): id is string => typeof id === 'string' && id.length > 0
           );
           if (named.length > 0) out.awaiting.set(groupId, named);
+        }
+        // A malformed departure draws nothing: every field is checked.
+        for (const [groupId, list] of Object.entries(data.departed ?? {})) {
+          if (!out.rosters.has(groupId) || !Array.isArray(list)) continue;
+          const named = list.filter(
+            (d): d is GroupDeparture =>
+              typeof d?.userId === 'string' &&
+              d.userId.length > 0 &&
+              typeof d.noticeId === 'string' &&
+              d.noticeId.length > 0 &&
+              Number.isFinite(d.leftAt)
+          );
+          if (named.length > 0) out.departed.set(groupId, named);
         }
       } catch (e) {
         if (isSuspendedFailure(e)) {

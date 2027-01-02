@@ -196,6 +196,44 @@ describe('MembersController - lock order of an add and a removal', () => {
     expect(remove.statements[welcomes].params).toEqual(['bob', 'g-1', true]);
   });
 
+  /** RM-8: the durable fact every member draws "X left" from (`GroupDeparture`). */
+  describe('the departure of a self-leave', () => {
+    const NOTICE = '11111111-2222-4333-8444-555555555555';
+    const seatEnds = (stmt: RecordedStatement): unknown[] =>
+      stmt.sql.startsWith('DELETE FROM "dm_group_members"') ? [{}] : [];
+    const departureOf = (statements: RecordedStatement[]) =>
+      statements.filter((s) => s.sql.includes('dm_group_departures'));
+
+    it('is written under the seat lock, with the notice id', async () => {
+      const { controller, statements } = await controllerOn(seatEnds);
+      await controller.removeGroupMember('g-1', 'bob', 'bob', NOTICE);
+
+      const [written] = departureOf(statements);
+      expect(written.params).toEqual(['g-1', 'bob', NOTICE]);
+      const at = statements.indexOf(written);
+      expect(at).toBeGreaterThan(statements.findIndex((s) => s.sql === 'BEGIN'));
+      expect(at).toBeLessThan(statements.findIndex((s) => s.sql === 'COMMIT'));
+    });
+
+    it.each([
+      ['a removal by somebody else', 'alice', NOTICE, seatEnds],
+      ['a leave naming no notice', 'bob', undefined, seatEnds],
+      ['a leave that ended no seat', 'bob', NOTICE, undefined],
+    ])('is not written for %s', async (_case, caller, notice, answer) => {
+      const { controller, statements } = await controllerOn(answer);
+      await controller.removeGroupMember('g-1', 'bob', caller, notice);
+      expect(departureOf(statements)).toEqual([]);
+    });
+
+    it('refuses a notice id that is not a uuid', async () => {
+      const { controller, statements } = await controllerOn(seatEnds);
+      await expect(controller.removeGroupMember('g-1', 'bob', 'bob', 'nope')).rejects.toMatchObject(
+        { status: 400 }
+      );
+      expect(statements).toEqual([]);
+    });
+  });
+
   /**
    * A DECLINE IS NOT A REMOVAL: it is answered only by an ADMITTED member, never by the asker, and
    * its outcomes against a real database are in `services/admission.integration.spec.ts`.

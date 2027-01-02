@@ -89,7 +89,13 @@ const paths: {
     name: 'a conversation left here',
     minEpoch: 0,
     run: (mlsService) =>
-      leaveGroupAndBroadcast({ mlsService, groupId: G, userId: 'u1', deviceKeyB64: 'dk' }),
+      leaveGroupAndBroadcast({
+        mlsService,
+        groupId: G,
+        userId: 'u1',
+        deviceKeyB64: 'dk',
+        noticeId: 'n',
+      }),
   },
   {
     name: 'a fork behind the server',

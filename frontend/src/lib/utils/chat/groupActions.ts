@@ -741,14 +741,17 @@ async function notifyMembershipChange(
   event: 'memberLeft' | 'memberRemoved',
   payload: Record<string, string>,
   log?: (msg: string) => void,
-  ownNotice?: OwnNotice
-): Promise<void> {
+  ownNotice?: OwnNotice,
+  minted?: { messageId: string; sentAt: number }
+): Promise<boolean> {
   try {
-    await sendVisibleNotice(mlsService, groupId, event, payload, ownNotice);
+    await sendVisibleNotice(mlsService, groupId, event, payload, ownNotice, minted);
+    return true;
   } catch (e) {
-    const line = `[GROUP] ${event} notice for ${groupId.slice(0, 8)}… NOT delivered, and not sent later - the members see the roster change without it: ${String(e).slice(0, 120)}`;
+    const line = `[GROUP] ${event} notice for ${groupId.slice(0, 8)}… NOT delivered, and not sent later - the members learn of it from the roster: ${String(e).slice(0, 120)}`;
     console.warn(line);
     log?.(line);
+    return false;
   }
 }
 
@@ -998,35 +1001,45 @@ async function memberStanding(
  * the durable outbox (a read watermark queued as the leaver closed the conversation), which
  * `exitGroupAndCleanup` now settles (sends, or withdraws what cannot go) before calling this.
  *
- * **A NOTICE THAT FAILS IS LOST, NOT SENT LATER, AND THE LEAVE GOES ON.** It cannot be queued: a
- * frame needs this device's MLS state and its membership, and step 3 and step 2 remove exactly those -
- * the outbox would hold a frame no flush can ever send. Holding the leave until the notice goes would
- * keep a user in a group they asked to leave for as long as the network is down, which the exit
- * forbids (see `deleteGroupAndBroadcast`). What the others lose is the visible "X left" line only:
- * the roster stops naming the leaver at once (the server half, replayed by the owed exit when it
- * failed too), and `removeStrayLeaves` collects the leaf on a remaining member's next connection.
+ * **A NOTICE THAT FAILS IS NOT SENT LATER, AND THE LEAVE GOES ON.** It cannot be queued: a frame
+ * needs this device's MLS state and its membership, and steps 3 and 2 remove exactly those. Holding
+ * the leave until the notice goes would keep a user in a group they asked to leave for as long as the
+ * network is down, which the exit forbids (see `deleteGroupAndBroadcast`). Instead the server half
+ * names `noticeId` (here, or at the owed exit's replay), the server records the departure and each
+ * member draws the "X left" line from it (`departureNotices.ts`, RM-8).
  */
 export async function leaveGroupAndBroadcast(params: {
   mlsService: IMlsService;
   groupId: string;
   userId: string;
   deviceKeyB64: string;
+  /** The id of this leave's notice, minted by the caller and kept with the owed exit. */
+  noticeId: string;
   log?: (msg: string) => void;
 }): Promise<void> {
-  const { mlsService, groupId, userId, log } = params;
+  const { mlsService, groupId, userId, noticeId, log } = params;
 
   // 1. Notify BEFORE server deletion (WASM must be intact to encrypt), and AWAIT ITS ACCEPTANCE:
   // the server step below ends the membership, and a frame posted after it is refused. No row of
   // our own: none of our devices draws our own departure (`sendVisibleNotice`).
   // A failure is logged there and the leave goes on - see this function's doc for why it is lost.
-  await notifyMembershipChange(mlsService, groupId, 'memberLeft', { userId }, log);
+  const delivered = await notifyMembershipChange(
+    mlsService,
+    groupId,
+    'memberLeft',
+    { userId },
+    log,
+    undefined,
+    { messageId: noticeId, sentAt: Date.now() }
+  );
 
   // 2. Clean the server registry. HELD AND RETHROWN BELOW, for the reason
   // `deleteGroupAndBroadcast` documents at length: this bare catch was the same defect with no log
   // at all, so a leave that met no server was indistinguishable from one the server confirmed.
   let serverExitFailure: { error: unknown } | null = null;
   try {
-    await mlsService.removeMemberFromServer(groupId, userId);
+    // Only an undelivered notice asks the server to keep the departure: the line is drawn from it.
+    await mlsService.removeMemberFromServer(groupId, userId, delivered ? undefined : noticeId);
   } catch (e) {
     serverExitFailure = { error: e };
   }

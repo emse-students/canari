@@ -7287,8 +7287,12 @@ export abstract class BaseMlsService implements IMlsService {
     return this.delivery.deleteGroupOnServer(groupId, kind, onlyIfUnseated);
   }
 
-  async removeMemberFromServer(groupId: string, userId: string): Promise<void> {
-    return this.delivery.removeMemberFromServer(groupId, userId);
+  async removeMemberFromServer(
+    groupId: string,
+    userId: string,
+    leftNotice?: string
+  ): Promise<void> {
+    return this.delivery.removeMemberFromServer(groupId, userId, leftNotice);
   }
 
   async declineJoinRequest(

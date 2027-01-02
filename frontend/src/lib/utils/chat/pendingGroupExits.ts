@@ -137,7 +137,8 @@ export async function recordPendingGroupExit(
   storage: IStorage | null | undefined,
   groupId: string,
   kind: PendingGroupExit['kind'],
-  log: Log
+  log: Log,
+  noticeId?: string
 ): Promise<void> {
   if (!storage) {
     log(
@@ -147,7 +148,12 @@ export async function recordPendingGroupExit(
     return;
   }
   try {
-    await storage.savePendingGroupExit({ groupId, kind, requestedAt: Date.now() });
+    await storage.savePendingGroupExit({
+      groupId,
+      kind,
+      requestedAt: Date.now(),
+      ...(noticeId ? { noticeId } : {}),
+    });
   } catch (e) {
     log(
       `[EXIT] ${groupId.slice(0, 8)}... ${kind} could NOT be recorded (${String(e)}) - a transport ` +
@@ -299,7 +305,9 @@ export async function drainPendingGroupExits(params: {
           else await mlsService.deleteGroupOnServer(entry.groupId);
           log(`[EXIT] ${short}... ${entry.kind} replayed - server deleted it`);
         } else {
-          await mlsService.removeMemberFromServer(entry.groupId, userId);
+          // THE NOTICE'S ID GOES WITH IT: a leave replayed here could not send its `memberLeft`, so
+          // the server records the departure and the members draw the line (RM-8).
+          await mlsService.removeMemberFromServer(entry.groupId, userId, entry.noticeId);
           log(`[EXIT] ${short}... leave replayed - server removed this user`);
         }
         // The per-user dismiss is what stops the OTHER devices of this account showing the group

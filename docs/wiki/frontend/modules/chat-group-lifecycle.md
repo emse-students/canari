@@ -214,11 +214,10 @@ The owed exit also gates the outbox:
 - every ordinary flush reads it once per lane pass and withdraws the group's rows instead of sending them (`[OUTBOX] lane <id>...: this device owes the leave of the group`), except the exit's own drain;
 - a withdrawn entry whose send fails is dropped, and the line says who withdrew it.
 
-The `memberLeft` / `groupDeleted` notice is a direct send awaited to its delivery.
-
-- If it fails it is LOST, not queued, and the exit proceeds (`[GROUP] memberLeft notice ... NOT delivered`, `[DELETE] groupDeleted notice ... NOT delivered`).
-- A frame needs the membership the exit removes, and holding the exit would keep a user in a group they asked to leave.
-- An eviction is a different seam: its queued entries stay, since a re-add can reverse it.
+The `memberLeft` / `groupDeleted` notice is a direct send awaited to its delivery, never queued: a
+frame needs the membership the exit removes. A lost `groupDeleted` is lost; a lost `memberLeft` is
+drawn from the server's record ([decision](../../decisions/2027-01-02/the-server-records-a-lost-leave-notice.md)).
+An eviction is a different seam: its queued entries stay, since a re-add can reverse it.
 
 ## Rules in force
 

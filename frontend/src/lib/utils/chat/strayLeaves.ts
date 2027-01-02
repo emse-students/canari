@@ -1,3 +1,4 @@
+import type { GroupDeparture } from '$lib/mls-client/mlsDeliveryApi';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { UnpublishedBranchError } from '$lib/mls-client/publishedBranch';
 import { diffRosterAgainstTree } from '$lib/utils/graine/rosterReconcile';
@@ -71,7 +72,8 @@ export async function removeStrayLeaves(
   mlsService: IMlsService,
   groupIds: string[],
   userId: string,
-  log: (msg: string) => void
+  log: (msg: string) => void,
+  onDeparted?: (groupId: string, departures: readonly GroupDeparture[]) => Promise<void>
 ): Promise<string[]> {
   // Only a member may commit, so a device that has not joined is simply not the one that repairs
   // a group. Silent: the connection loop hands over every group the server lists.
@@ -100,6 +102,12 @@ export async function removeStrayLeaves(
     `[STRAY] compared ${trees.size} tree(s): ${batch.rosters.size} roster(s) in one read, ` +
       `${batch.refused.size} refused, ${unanswered.length} not answered (nobody removed in them)`
   );
+
+  // The self-leaves whose notice may have been lost (RM-8): drawn from the server's record, off the
+  // same read. A failure is the drawer's to log; it costs no removal.
+  for (const [groupId, departures] of batch.departed) {
+    await onDeparted?.(groupId, departures);
+  }
 
   // 3. The batch diff, which only says where a removal MAY be owed.
   const selfIdentity = `${userId}:${mlsService.getDeviceId()}`;

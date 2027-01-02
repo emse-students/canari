@@ -5,6 +5,8 @@
  * Each function receives `ctx: SessionContext` instead of the closure,
  * and `cb: ChatSessionCallbacks` to interact with conversations / UI.
  */
+import type { GroupDeparture } from '$lib/mls-client/mlsDeliveryApi';
+import { drawDepartureNotices } from '$lib/utils/chat/departureNotices';
 import { swallowed } from '$lib/utils/swallowed';
 import { invoke } from '@tauri-apps/api/core';
 import { releaseAppLockHold } from '$lib/stores/callAnswerUnlock.svelte';
@@ -468,6 +470,18 @@ export function makeConnectionDeps(ctx: SessionContext, cb: ChatSessionCallbacks
     onGroupMissing: (groupId: string) => requestReAdd(groupId, makeRecoveryDeps(ctx, cb)),
     onStrandedSeat: (groupId: string) =>
       recoverRosterDisagreement(groupId, makeRecoveryDeps(ctx, cb)),
+    onDeparted: (groupId: string, departures: readonly GroupDeparture[]) =>
+      drawDepartureNotices(
+        {
+          storage: ctx.getStorage(),
+          userId: ctx.getUserId(),
+          deviceKeyB64: ctx.getDeviceKey(),
+          addMessageToChat: cb.addMessageToChat,
+          log: cb.log,
+        },
+        groupId,
+        departures
+      ),
     onGroupDeletedRemotely: (groupId: string) =>
       markConversationDeletedRemotely(
         cb.conversations,
