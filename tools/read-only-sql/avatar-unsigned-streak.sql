@@ -11,6 +11,9 @@
 -- A day passes when it has requests, ratio < 1 % AND zero via=direct; a day with no row is NO DATA
 -- and breaks the streak (an unmeasured day is not a clean one). Gate: streak >= 7.
 --
+-- With AVATAR_REFUSE_UNSIGNED=1 a refused unsigned request is still counted `unsigned`, so these
+-- numbers then read the residue being refused.
+--
 -- `via=direct` must be ZERO: a service calling core without `x-internal-secret`, which no client
 -- upgrade fixes. A non-zero day is flagged DIRECT and fails the day.
 --

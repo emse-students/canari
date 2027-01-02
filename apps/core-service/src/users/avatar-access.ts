@@ -22,9 +22,10 @@ import {
  *   exists to sign for. The exemption is a CREDENTIAL, never a network position: a request is not
  *   exempt for arriving from inside the Docker network, only for proving it is a service.
  * - `signed` - a viewer whose `?t=` token verifies and whose session is live.
- * - `unsigned` - no token at all. PHASE 1: accepted, and logged by the caller as `[AVATAR] ...
- *   access=unsigned via=... origin=...`, so the population of builds that do not send one yet is
- *   measured before phase 2 refuses it (docs/wiki/backlog.d/avatars-and-media-credentials.md).
+ * - `unsigned` - no token at all. Logged by the caller as `[AVATAR] ... access=unsigned via=...
+ *   origin=...`, so the population of builds that do not send one yet is measured. PHASE 1 answers
+ *   it; PHASE 2 ({@link refusesUnsignedAvatars}) refuses it (the class stays `unsigned`, so the
+ *   measurement goes on counting the residue) - docs/wiki/backlog.d/avatars-and-media-credentials.md.
  * - `refused` - a credential WAS presented and is wrong: a bad internal secret, or a token that is
  *   malformed, not signed by this server (`bad-signature`), signed for a day it no longer honours
  *   (`stale`), or names a session that has ended.
@@ -37,6 +38,15 @@ export type AvatarAccess =
       readonly kind: 'refused';
       readonly reason: AvatarTokenRefusal | 'bad-internal-secret';
     };
+
+/**
+ * Phase 2 of the signed avatar URL, off by default: `AVATAR_REFUSE_UNSIGNED=1` refuses a request
+ * carrying no token and keeps every answer of the route out of shared caches. It waits for the
+ * measured share of unsigned requests, not for a date. Read per call, like `INTERNAL_SECRET`.
+ */
+export function refusesUnsignedAvatars(): boolean {
+  return process.env.AVATAR_REFUSE_UNSIGNED === '1';
+}
 
 /**
  * Classifies one avatar request - see {@link AvatarAccess}. Reads the internal secret first (a

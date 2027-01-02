@@ -209,6 +209,7 @@ jobs:
           # A feature switch, a GitHub VARIABLE of this environment (var: row; unset = off), bare name in both estates.
           PUSH_DEVICE_COMPOSED_TITLES: ${{ vars.PUSH_DEVICE_COMPOSED_TITLES }}
           KEY_PACKAGE_KIND_FILTER: ${{ vars.KEY_PACKAGE_KIND_FILTER }}
+          AVATAR_REFUSE_UNSIGNED: ${{ vars.AVATAR_REFUSE_UNSIGNED }}
           LYDIA_CASHIER_PRECHECK: ${{ vars.LYDIA_CASHIER_PRECHECK }}
           PIN_VERIFIER_WRITE_HASHED: ${{ vars.PIN_VERIFIER_WRITE_HASHED }}
           DEV_ANDROID_UPLOAD_KEY_SHA256: ${{ secrets.DEV_ANDROID_UPLOAD_KEY_SHA256 }}

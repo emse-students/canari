@@ -62,6 +62,7 @@ import { SetProfileBodyDto } from './profile-edit-body.dto';
 import { isInReviewCohort } from '../review-cohort';
 import {
   avatarAccessOf,
+  refusesUnsignedAvatars,
   recordAvatarAccess,
   unsignedProvenanceOf,
   type AvatarAccess,
@@ -159,11 +160,11 @@ export class UsersController {
    * per-day tally of `avatar_access_daily` (`recordAvatarAccess`). `served`/`absent` log
    * at info, every failure at warn, so `grep AVATAR | grep -v outcome=served` finds a failed fetch.
    *
-   * PHASE 1 OF THE SIGNED AVATAR URL: a request carrying no token is ANSWERED, and its line says
-   * `access=unsigned` - its rate against every `[AVATAR]` line is the population of builds (or
-   * callers) that do not send one yet. Phase 2 refuses them once that rate says the old builds are
-   * gone (docs/wiki/backlog.d/avatars-and-media-credentials.md). An unsigned line carries
-   * what separates its causes, since it cannot tell them apart itself:
+   * A REQUEST CARRYING NO TOKEN says `access=unsigned` - its rate against every `[AVATAR]` line is
+   * the population of builds (or callers) that do not send one yet. Phase 1 answers it; phase 2
+   * (`refusesUnsignedAvatars`) refuses it, `outcome=refused` with the same `access=unsigned`, once
+   * that rate says the old builds are gone (docs/wiki/backlog.d/avatars-and-media-credentials.md).
+   * An unsigned line carries what separates its causes, since it cannot tell them apart itself:
    * - `via=nginx` (nginx always writes `X-Real-IP`) is a client - an old build, or a page that
    *   builds the URL by hand; `via=direct` is a service on the Docker network that forgot its
    *   `x-internal-secret`, which no client upgrade will ever fix;
@@ -499,7 +500,8 @@ export class UsersController {
    * WHO MAY ASK (docs/wiki/sessions.md, "The avatar token"): a service proving `x-internal-secret`,
    * or a viewer whose `?t=` avatar token verifies against a LIVE session - see `avatar-access.ts`. A
    * presented credential that is wrong is a bodyless `403`, never stored. A request with no token
-   * at all is still answered in PHASE 1, its line saying `access=unsigned` (see `logAvatar`).
+   * at all is answered in PHASE 1 and refused the same way once `AVATAR_REFUSE_UNSIGNED=1`, its
+   * line saying `access=unsigned` either way (see `logAvatar`).
    *
    * EVERY RESPONSE IS BODYLESS EXCEPT THE IMAGE. A JSON error body on a request an `<img>` made is
    * what produced THREE console lines for one benign miss - 404, then `ERR_BLOCKED_BY_ORB` (Chrome
@@ -526,7 +528,8 @@ export class UsersController {
       res.status(503).end();
       return;
     }
-    if (access.kind === 'refused') {
+    const refuseUnsigned = refusesUnsignedAvatars();
+    if (access.kind === 'refused' || (access.kind === 'unsigned' && refuseUnsigned)) {
       // BODYLESS, like every other non-image answer here (see above), and never stored: a token
       // refused today must not be remembered by anything between here and the `<img>`.
       this.logAvatar('refused', 403, startedAt, userId, access, req);
@@ -536,6 +539,9 @@ export class UsersController {
     }
     const log = (outcome: AvatarLogOutcome, status: number) =>
       this.logAvatar(outcome, status, startedAt, userId, access, req);
+    // PHASE 2 TAKES THE ROUTE OUT OF THE SHARED CACHE: an edge entry outlives the session behind its
+    // URL, and the URL carries one viewer's token, so sharing it saves nothing.
+    const cacheScope = refuseUnsigned ? 'private' : 'public';
     // A review account has no public face (review-cohort.ts). An `<img>` carries no session, so the
     // viewer is unknown here: the answer is the same 404 for everybody, and never cached, so it is
     // not a fact an edge could keep about the id.
@@ -593,7 +599,7 @@ export class UsersController {
 
     if (outcome.kind === 'absent') {
       log('absent', 404);
-      res.set({ 'Cache-Control': 'public, max-age=600' });
+      res.set({ 'Cache-Control': `${cacheScope}, max-age=600` });
       res.status(404).end();
       return;
     }
@@ -613,7 +619,7 @@ export class UsersController {
     // actually being added recovers within one TTL rather than a day.
     if (outcome.kind === 'disabled') {
       log('disabled', 404);
-      res.set({ 'Cache-Control': 'public, max-age=600' });
+      res.set({ 'Cache-Control': `${cacheScope}, max-age=600` });
       res.status(404).end();
       return;
     }
@@ -625,7 +631,9 @@ export class UsersController {
     // depends on the reader's token, so an edge must not hand it out without the origin's check.
     res.set({
       'Content-Type': outcome.contentType,
-      'Cache-Control': versionMatches ? 'private, max-age=31536000, immutable' : 'public, no-cache',
+      'Cache-Control': versionMatches
+        ? 'private, max-age=31536000, immutable'
+        : `${cacheScope}, no-cache`,
     });
     // THE ORIGIN'S VALIDATOR RATHER THAN A PROXY'S INVENTION - AND THAT IS ALL IT IS.
     //
