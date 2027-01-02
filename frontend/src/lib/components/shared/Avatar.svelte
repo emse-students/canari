@@ -54,12 +54,19 @@
   let triedDirectFallback = $state(false);
   let displayLabel = $state('');
   let resolveToken = 0;
-  const initials = $derived(getInitials(displayLabel));
+  /** Whether the label is only the "not loaded yet" mark: no letters are drawn from it. */
+  const namePending = $derived(displayLabel === m.user_name_pending());
+  const initials = $derived(namePending ? '' : getInitials(displayLabel));
 
   $effect(() => {
     const token = ++resolveToken;
     const fallback = fallbackLabel.trim();
-    displayLabel = getUserDisplayNameSync(userId, fallback || undefined);
+    // A NAME NOT ANSWERED YET IS NOT AN UNKNOWN USER ("UU" on the first feed draw, 2027-01-02).
+    // An absent user (no id) is a fact, and keeps the label.
+    displayLabel = getUserDisplayNameSync(
+      userId,
+      fallback || (identified ? m.user_name_pending() : undefined)
+    );
     resolveUserDisplayName(userId).then((resolved) => {
       if (token !== resolveToken) return;
       if (resolved) {

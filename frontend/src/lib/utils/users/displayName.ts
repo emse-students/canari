@@ -16,6 +16,7 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 // display name resolves for it, are one fact. This file held a private second copy of it.
 import { SYSTEM_SENDER_ID } from '$lib/utils/chat/messageUtils';
 import { noteAbsentUser } from './absentUsers';
+import { nameFromColumns } from './nameFromColumns';
 import { noteDeletedAccount, noteResolvedName } from './nameMirror';
 import { noteRosterIdentity } from './rosterIdentity';
 import { forgetPeerName, notePeerName, readPeerName } from './peerNameDirectory';
@@ -149,25 +150,7 @@ export function formatProfileDisplayName(profile: {
   lastName?: string | null;
   displayName?: string | null;
 }): string {
-  const first = profile.firstName?.trim();
-  const last = profile.lastName?.trim();
-
-  if (first && last) {
-    return `${first} ${last}`;
-  }
-  if (first) {
-    return first;
-  }
-  if (last) {
-    return last;
-  }
-
-  const display = profile.displayName?.trim();
-  if (display) {
-    return display;
-  }
-
-  return m.user_unknown_label();
+  return nameFromColumns(profile) || m.user_unknown_label();
 }
 
 /**

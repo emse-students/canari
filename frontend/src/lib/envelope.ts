@@ -60,7 +60,9 @@ export type NoticeEvent =
   | 'groupRenamed'
   | 'groupPhotoChanged'
   | 'groupPhotoRemoved'
-  | 'historyGranted';
+  | 'historyGranted'
+  /** Never stored in an envelope: derived from a device line's id (`deviceAddedLineUser`). */
+  | 'deviceAdded';
 
 /** The structured fact behind a notice row: an event, the people it names and its one argument. */
 export interface NoticeSpec {

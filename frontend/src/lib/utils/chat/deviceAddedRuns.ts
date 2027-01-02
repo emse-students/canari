@@ -1,6 +1,7 @@
+import type { ChatMessage } from '$lib/types';
 import type { MessageGroup } from '$lib/utils/messageGrouping';
 import { isMessageGroupRow } from '$lib/utils/messageGrouping';
-import { isDeviceAddedLine } from './listPreview';
+import { deviceAddedLineUser, isDeviceAddedLine } from './listPreview';
 import { Log } from '$lib/utils/Log';
 
 /** Whether a row is a device notice line ("X added a device"). */
@@ -9,12 +10,21 @@ function isDeviceLine(group: MessageGroup | undefined): boolean {
 }
 
 /**
+ * Whether two device lines are drawn as one sentence: the same user (the thread words the line from
+ * the id, so two stored languages draw alike), or the same stored text where the id names none.
+ */
+function sameSentence(a: ChatMessage, b: ChatMessage): boolean {
+  const user = deviceAddedLineUser(a.id);
+  return user !== null ? user === deviceAddedLineUser(b.id) : a.content === b.content;
+}
+
+/**
  * A BURST OF IDENTICAL DEVICE LINES IS DRAWN ONCE.
  *
  * "X added a device" is written once per device KEY (`deviceAddedLineId`), and the text does not
  * name the device, so a contact who re-enrols again and again (a bench phone reinstalled, a reset
  * account) leaves a wall of the same sentence (about 20 in one DM on the 2026-12-25 reading).
- * Consecutive device lines with the same text, only time separators between them, are one row: the
+ * Consecutive device lines about the same user, only time separators between them, are one row: the
  * LAST of the run stays (it carries the latest date) with the separator just before it; the earlier
  * lines and the separators between them are not drawn. The messages themselves are untouched: this is a view.
  */
@@ -31,7 +41,7 @@ export function collapseDeviceAddedRuns(groups: readonly MessageGroup[]): Messag
         j < groups.length &&
         isDeviceLine(next) &&
         isMessageGroupRow(next) &&
-        next.message.content === group.message.content
+        sameSentence(group.message, next.message)
       ) {
         hidden++;
         // Resume on the LAST separator before the kept line, so it keeps its own time.

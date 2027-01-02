@@ -17,6 +17,12 @@ import { clearFeedCache } from '$lib/posts/feedCache';
 const loadStoredFeed = vi.hoisted(() => vi.fn());
 const session = vi.hoisted(() => ({ userId: 'u1', deviceKeyB64: 'k', isLoggedIn: false }));
 const unattended = vi.hoisted(() => ({ for: 'u1' as string | null }));
+const peerNamesSettled = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+
+vi.mock('$lib/utils/users/peerNameStore', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  peerNamesSettled,
+}));
 
 vi.mock('$lib/follows/suggestions.svelte', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
@@ -130,6 +136,19 @@ describe('the feed on a link that answers nothing', () => {
         .filter((id) => id === 'a' || id === 'b')
         .sort()
     ).toEqual(['a', 'b']);
+  });
+
+  it('waits for the names read with it, so the first draw names its authors', async () => {
+    let namesLanded = () => {};
+    peerNamesSettled.mockReturnValueOnce(new Promise<void>((r) => (namesLanded = r)));
+    const app = mount(Page, { target: document.body, props: { data: silentData() } });
+    mounted.push(() => unmount(app));
+    await settle();
+    expect(mounts()).not.toContain('a');
+
+    namesLanded();
+    await settle();
+    expect(mounts()).toContain('a');
   });
 
   it('draws Pour toi (the ranked tab) from its own stored first page the same way', async () => {

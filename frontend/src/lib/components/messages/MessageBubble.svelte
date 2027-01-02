@@ -15,8 +15,9 @@
     mediaFailureCause,
     type MediaFailureCause,
   } from '$lib/utils/mediaErrors';
-  import { callRecordDisplayText, parseEnvelope } from '$lib/envelope';
+  import { callRecordDisplayText, parseEnvelope, type NoticeSpec } from '$lib/envelope';
   import { noticeDisplayText, noticeUserIds } from '$lib/utils/chat/noticeText';
+  import { deviceAddedLineUser } from '$lib/utils/chat/listPreview';
   import Modal from '../shared/Modal.svelte';
   import MessageEmojiPicker from './MessageEmojiPicker.svelte';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
@@ -410,7 +411,16 @@
    * next launch, not before (review of #3232).
    */
   let noticeNames = $state<Record<string, string>>({});
-  let notice = $derived(envelope.kind === 'system' ? (envelope.notice ?? null) : null);
+  /**
+   * The typed fact this row is worded from: the envelope's own, or a device line's id - its stored
+   * sentence is in the writer's language, so the reader words it again. Only a system row's id is
+   * read that way: a peer's message naming itself `device-added:` stays its own text.
+   */
+  let notice = $derived.by((): NoticeSpec | null => {
+    if (envelope.kind === 'system' && envelope.notice) return envelope.notice;
+    const actor = effectiveSystem ? deviceAddedLineUser(messageId) : null;
+    return actor ? { event: 'deviceAdded', actor } : null;
+  });
   $effect(() => {
     if (!notice) return;
     for (const id of noticeUserIds(notice)) {
@@ -454,7 +464,7 @@
     });
   });
   let textContent = $derived(
-    notice && envelope.kind === 'system'
+    notice && (envelope.kind === 'system' || envelope.kind === 'text')
       ? noticeDisplayText(notice, envelope.text, (id) => noticeNames[id] ?? peekUserDisplayName(id))
       : envelope.kind === 'system' && envelope.callEvent
         ? callRecordDisplayText(
