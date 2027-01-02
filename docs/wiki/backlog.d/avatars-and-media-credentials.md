@@ -6,15 +6,22 @@ target: 1.12.6
 
 Phase 1 shipped (`v1.6.3`, [sessions](../sessions.md#the-avatar-token)). The refusal is BUILT and inert: the switch, what it refuses and why viewer answers turn `private` with it are in [sessions](../sessions.md#the-avatar-token). No clock decides it: the measurement below does.
 
+**The old builds no longer hold it back: the switch may be turned on (read from the code, 2027-01-02).** The floor is `1.12.5` (`GET /api/version` on production). Every build since `v1.6.3` signs: the client's URLs all come from `avatarUrl` (`avatarUrl.test.ts` refuses another builder), and the phone notifications ask `/api/mls/push/avatar`, which core answers as a service. What a build at the floor still sends unsigned is the window where it holds no token ([cold start](#the-cold-start-no-token-until-the-first-refresh)); the avatar component retries that once. One gap is specific to `1.12.5`: its link cards are not rebuilt at token adoption, so a member card resolved inside the window keeps its initials until the app restarts. Two conditions remain before the lead flips it:
+
+- **The estate runs a release that reads the variable.** Neither `v1.12.5` nor `v1.12.6-alpha.6` does: development needs a later pre-release, production the `1.12.6` stable.
+- **The measurement below reads open.** Production counts since `v1.12.3`, so seven completed days can be read.
+
 **Left (the lead):**
 
 1. Read the measurement below and the AV reading ([cold-avatar cost](#the-cold-avatar-cost)).
-2. Set the variable on `development`, deploy, check that a signed-in cold start draws its faces, then set it on `production` (`gh variable set AVATAR_REFUSE_UNSIGNED --env <environment> --body 1`, then a deploy). Reading: on a signed avatar URL behind `canari-emse.fr`, `cache-control` says `private` and `cf-cache-status` is never `HIT`; a `HIT` means the edge rule overrides the origin, and the avatar path must leave the rule (owner, Cloudflare dashboard). Know before flipping: these readers have NO retry on a `403` and rely on a token being held when they draw - the carte poster (`PosterCanvas.svelte`), the trombinoscope print (`trombinoscope.ts`), the mail notification icon (`mailNotify.ts`) and the `Avatar.svelte` direct fallback.
+2. Set the variable on `development`, deploy, check that a signed-in cold start draws its faces, then set it on `production` (`gh variable set AVATAR_REFUSE_UNSIGNED --env <environment> --body 1`, then a deploy). Reading: on a signed avatar URL behind `canari-emse.fr`, `cache-control` says `private` and `cf-cache-status` is never `HIT`; a `HIT` means the edge rule overrides the origin, and the avatar path must leave the rule (owner, Cloudflare dashboard). Know before flipping: these readers have NO retry on a `403` and rely on a token being held when they draw - the carte poster (`PosterCanvas.svelte`), the trombinoscope print (`trombinoscope.ts`), the mail notification icon (`mailNotify.ts`), the `Avatar.svelte` direct fallback and, on `1.12.5`, the link cards.
 3. Once it has held, ONE pull request removes the switch, the `public` branch and the `via=`/`origin=` tail, and turns the phase-1 tests into refusals.
 
 #### The measurement that lifts the gate (owner, 2026-11-03)
 
 Ship only when, for 7 CONSECUTIVE UTC days, fewer than 1 % of avatar requests arrive unsigned (`access=unsigned via=nginx` over all `[AVATAR]` requests); a day at or above 1 % restarts the count.
+
+**Read 2027-01-02 (the lead, `avatar-unsigned-streak.sql` on production): the gate is OPEN** - 8 consecutive days under 1 % (highest 0.838 % on 2026-12-27, 0 on 2027-01-01 and 01-02). What remains is a release that reads `AVATAR_REFUSE_UNSIGNED` (the 1.12.6 stable), then the flip.
 
 **How it is read (2026-12-23).** The container log resets at every deploy, so seven days could not be read from it. Each core-service process now adds its per-UTC-day count by class (access, and via/origin for the unsigned ones) to `avatar_access_daily` (migration 052) every minute and at shutdown, and `tools/read-only-sql/avatar-unsigned-streak.sql` prints the last 14 days, the ratio, the streak of completed days under 1 % (gate open at 7) and flags a `via=direct` day. A day with no row is NO DATA and breaks the streak; a crash loses at most one minute of one replica ([sessions](../sessions.md#the-avatar-token)). The table is empty before the deploy of 052: the streak starts there.
 
@@ -40,11 +47,11 @@ The token lives in memory, so between a cold start and the first sign-in or refr
 
 The code is DONE and wired (core-service reads `MIGALLERY_AVATAR_API_KEY`, chat-delivery `MIGALLERY_PREVIEW_API_KEY`; both compose files, `.env.example`, `env-manifest.tsv`, `serve-prod.yml`, `serve-dev.yml` and `infrastructure/MIGRATION.md` name them). Each service still accepts the old shared `MIGALLERY_API_KEY` while its own key is unset, with a boot WARN `using the shared legacy MIGALLERY_API_KEY` ([legacy-compatibility](../legacy-compatibility.md#the-shared-migallery-key-2026-12-06)). The history: on 2026-12-06 narrowing the shared key for one purpose broke the other (avatars answered 403 for 18 minutes). Owner decision, 2026-12-28: one key per purpose, the lead creates and stores them.
 
-**Left, in this order (never reorder: removing the fallback before step 4 repeats the outage):**
+The two keys are stored as GitHub secrets (2026-12-25, with the `DEV_` avatar key), and the production deploy of `v1.12.5` wrote both non-empty.
 
-1. Create the keys in MiGallery `/admin/api-keys` (v2.34.0 or later): one scoped `avatars`, one scoped `preview`.
-2. Store them as GitHub secrets: `MIGALLERY_AVATAR_API_KEY` and `MIGALLERY_PREVIEW_API_KEY` (production), `DEV_MIGALLERY_AVATAR_API_KEY` (dev has no MiGallery, so no preview key).
-3. Deploy (a pre-release for dev, a stable for production), then READ the boot logs of core-service and chat-delivery: no `using the shared legacy MIGALLERY_API_KEY` line may appear in either. Then check one avatar and one album card answer.
-4. Prove the split: revoke ONE key (the preview key first), check the other purpose still answers, then restore it.
-5. ONE pull request removes the fallbacks in `avatar.service.ts` and `url-guard.ts` (a service without its own key says so at boot and serves none, as it already does when both are unset), the `MIGALLERY_API_KEY` lines of both compose files, `.env.example`, `env-manifest.tsv`, the two workflows, `env-from-prod.sh` and the `compose-wiring.test.sh` list, turns the legacy-compatibility section into history, and adds a boot spec per service.
-6. Only then delete the old `MIGALLERY_API_KEY` in MiGallery and the GitHub secrets `MIGALLERY_API_KEY` and `DEV_MIGALLERY_API_KEY`. Delete this part of the entry.
+**Left, in this order (never reorder: removing the fallback before step 2 repeats the outage):**
+
+1. Done 2027-01-02 (the lead, read-only): no `using the shared legacy MIGALLERY_API_KEY` line in the boot logs of production core-service and chat-delivery, nor of dev core-service; production core-service served 2376 `[AVATAR]` requests in the previous 24 h, dev answered avatars with 200.
+2. Prove the split: revoke ONE key in MiGallery `/admin/api-keys` (the preview key first), check the other purpose still answers, then restore it.
+3. ONE pull request removes the fallbacks in `avatar.service.ts` and `url-guard.ts` (a service without its own key says so at boot and serves none, as it already does when both are unset), the `MIGALLERY_API_KEY` lines of the compose files, `.env.example`, `env-manifest.tsv`, the two workflows, `env-from-prod.sh` and the `compose-wiring.test.sh` list, turns the legacy-compatibility section into history, and adds a boot spec per service.
+4. Only then delete the old `MIGALLERY_API_KEY` in MiGallery and the GitHub secrets `MIGALLERY_API_KEY` and `DEV_MIGALLERY_API_KEY`. Delete this part of the entry.
