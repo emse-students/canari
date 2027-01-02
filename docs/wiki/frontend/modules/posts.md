@@ -3263,8 +3263,8 @@ feed's decisions (the epoch, the ledger, the adoption) cost nothing measurable h
 to the WebView's `fetch` (`shouldUseNativeFetch`, `utils/fetchRouting.ts`), like a binary upload
 already did. Every service answers the preflight from the WebView origins, and social-service now
 exposes `Content-Disposition`, the one non-safelisted response header a read consumes (the XLSX
-exports). Writes with a JSON body, third-party hosts and the MLS delivery client
-(`TauriMlsService`'s own plugin `fetch`) are unchanged. The design and the history of that rule are
+exports). Writes with a JSON body and third-party hosts
+are unchanged (the MLS delivery client's reads joined on 2027-01-02). The design and the history of that rule are
 in [mobile](../mobile.md#fetch-is-not-fetch-inside-the-webview); it is item F7 of
 [community-open-budget](../community-open-budget.md).
 

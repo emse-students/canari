@@ -11,6 +11,7 @@ import {
   REPO, SERVICES, baselinePath, buildCutReference, buildFromBaseline, buildHeadReference, cleanBuilds, compileService, cutOf, tagCommit, verifyCutCommit,
   dumpSchema, filesAtTag, generateBaselines, newerFiles, normaliseDump, normalisedBlocks, readAtTag, readBaselines, replacedFiles, ORM_SERVICES
 } from './lib.mjs';
+import { equate } from './equivalence.mjs';
 
 const LINE_BREAK = String.fromCharCode(10);
 const BLOCK_SEPARATOR = LINE_BREAK + LINE_BREAK;
@@ -120,8 +121,10 @@ export function parseCompareArgs(args) {
 /**
  * Compares two key-to-blocks maps: what baseline + newer build (`built`) and what the estate holds (`live`).
  * A live-only block is excused only when {@link LIVE_ONLY} OWNS its key: a prototype name is not an excuse.
+ * What differs only in name or spelling ({@link equate}) is listed in `renamed`, never as a difference.
  */
-export function diffBlocks(built, live) {
+export function diffBlocks(builtBlocks, liveBlocks) {
+  const { built, live, renamed } = equate(builtBlocks, liveBlocks);
   const differences = [];
   const expected = [];
   for (const key of [...new Set([...built.keys(), ...live.keys()])].sort()) {
@@ -136,15 +139,15 @@ export function diffBlocks(built, live) {
     const show = (label, sql) => (sql ? `${LINE_BREAK}--- ${label}${LINE_BREAK}${sql.join(BLOCK_SEPARATOR)}` : '');
     differences.push(`${key}: ${side}${show('baseline + newer', want)}${show('live', have)}`);
   }
-  return { differences, expected };
+  return { differences, expected, renamed };
 }
 
 /**
  * Proof 2 of the replaced files' deletion: does a live estate's `pg_dump --schema-only` hold the schema
  * the baselines + newer files build? `release` names the tag the estate RUNS, so a migration merged since
  * is not reported as missing (without it, the working tree's files are used). Returns the differing blocks
- * (with their SQL), the live-only blocks that {@link LIVE_ONLY} excused and the commit `release` resolved
- * to. Throws on a dump with no schema block or no final footer: an unreadable or truncated input is not
+ * (with their SQL), the live-only blocks that {@link LIVE_ONLY} excused, the objects that differ only in
+ * name and the commit `release` resolved to. Throws on a dump with no schema block or no final footer: an unreadable or truncated input is not
  * "those objects are missing". `root` is the repository the tag is read from.
  */
 export async function compare(liveDump, { release, baselines = readBaselines(), root } = {}) {
@@ -167,9 +170,9 @@ export async function compare(liveDump, { release, baselines = readBaselines(), 
   } finally {
     await fresh.close();
   }
-  const { differences, expected } = diffBlocks(built, live);
-  log(`compare: ${differences.length} difference(s), ${expected.length} expected live-only block(s)`);
-  return { differences, expected, commit };
+  const { differences, expected, renamed } = diffBlocks(built, live);
+  log(`compare: ${differences.length} difference(s), ${renamed.length} name-only pair(s), ${expected.length} expected live-only block(s)`);
+  return { differences, expected, renamed, commit };
 }
 
 if (import.meta.main) {
@@ -183,7 +186,8 @@ if (import.meta.main) {
       if (diffs.length) { console.error(diffs.join('\n')); process.exitCode = 1; } else log('baseline + newer files == the whole chain');
     } else if (cmd === 'compare') {
       const { file, release } = parseCompareArgs(rest);
-      const { differences, expected } = await compare(readFileSync(file, 'utf8'), { release });
+      const { differences, expected, renamed } = await compare(readFileSync(file, 'utf8'), { release });
+      for (const line of renamed) log(`name only: ${line}`);
       for (const line of expected) log(`expected: ${line}`);
       if (differences.length) { console.error(differences.join(BLOCK_SEPARATOR)); process.exitCode = 1; } else log('the live schema == baseline + newer files');
     } else if (cmd === 'normalise') {

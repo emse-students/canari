@@ -21,7 +21,8 @@
  *
  * WHAT IT NEVER DOES. A POST, PUT or DELETE is never re-sent (only GET and HEAD are idempotent: the
  * first attempt may have reached the server). Only callers that opt in are watched (`apiFetch`'s
- * first attempt, no explicit deadline, not offline), so a logical request is re-sent at most once:
+ * first attempt with no explicit deadline, and the MLS delivery API's GETs through `boundedReads`,
+ * claims excepted; never offline), so a logical request is re-sent at most once:
  * `apiFetch`'s own deadline retry is not watchable and is skipped after a re-send.
  *
  * WHAT THE WEBVIEW ALLOWS. JavaScript has no handle on the engine's socket pool (no "close idle
