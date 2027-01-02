@@ -9,3 +9,6 @@ stores only ciphertext. Such a form takes no payment, has no limited places and 
 since each of those needs the server to read the answers.
 
 **Planned, not built.** The public page lists it under what is planned, with no date.
+
+The owner chose `1.12.7` for it, as a security fix. The work, and a written plan (no code) for hiding who
+answered, is the [sealed forms entry](../../backlog.d/sealed-forms.md).
