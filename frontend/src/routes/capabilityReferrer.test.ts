@@ -19,7 +19,7 @@ import { describe, expect, it } from 'vitest';
 const routes = dirname(fileURLToPath(import.meta.url));
 
 // strict-origin for the 2026-10-28 pages: the policy outlives the page in a document that never
-// reloads, and no-referrer would make every later same-origin POST carry `Origin: null`. The receipt
+// reloads, and no-referrer would make a later native form post carry `Origin: null`. The receipt
 // page keeps the no-referrer it shipped with.
 describe('capability pages send no path in their Referer', () => {
   for (const [page, policy] of [

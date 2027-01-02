@@ -53,10 +53,15 @@ describe('CORS denial log', () => {
 
   it('names the method and the shape of the refused request, query cut and values folded', () => {
     expect(
-      verdict('/api/posts/0b9f1c3e-5d7a-4f10-8a2b-3c4d5e6f7a8b/vote?token=secret', 'null', 'POST')
+      verdict(
+        '/api/posts/0b9f1c3e-5d7a-4f10-8a2b-3c4d5e6f7a8b/vote?token=secret',
+        'https://unknown.example',
+        'POST'
+      )
     ).toBe(false);
     const line = String(warn.mock.calls[0][0]);
-    expect(line).toContain('CORS DENIED origin "null" on POST /api/posts/:x - ');
+    expect(line).toContain('CORS DENIED origin "https://unknown.example" on POST /api/posts/:x - ');
+    expect(line).toContain('TAURI_WEBVIEW_ORIGINS');
     expect(line).not.toContain('secret');
   });
 
@@ -100,5 +105,51 @@ describe('CORS denial log', () => {
     expect(isEdgeOwnedCorsPath('/api/publicity')).toBe(false);
     expect(isEdgeOwnedCorsPath('/api/media/public/x')).toBe(false);
     expect(isEdgeOwnedCorsPath(undefined)).toBe(false);
+  });
+});
+
+describe('CORS denial of the opaque origin', () => {
+  /** A fresh module per case: the delegate logs each origin once per process. */
+  function lineFor(headers: Record<string, string>): string {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    let line = '';
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const cors = require('./cors-origins') as typeof import('./cors-origins');
+      // The isolated registry has its own Logger class, so that one is the one to watch.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const nest = require('@nestjs/common') as typeof import('@nestjs/common');
+      const inner = jest.spyOn(nest.Logger.prototype, 'warn').mockImplementation(() => undefined);
+      cors.corsOptions(cors.buildAllowedOrigins('https://canari.emse.fr'))(
+        { originalUrl: '/api/auth/refresh', method: 'POST', headers },
+        (_err, options) => {
+          const origin = (options as { origin: (o: string, cb: () => void) => void }).origin;
+          origin('null', () => undefined);
+        }
+      );
+      line = String(inner.mock.calls[0][0]);
+      inner.mockRestore();
+    });
+    warn.mockRestore();
+    return line;
+  }
+
+  it('names what the sender was, and never advises listing null', () => {
+    const line = lineFor({ 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' });
+    expect(line).toContain(
+      'CORS DENIED origin "null" on POST /api/auth/:x (Sec-Fetch-Site=cross-site, Sec-Fetch-Mode=navigate) - '
+    );
+    expect(line).toContain('never add "null"');
+    expect(line).not.toContain('TAURI_WEBVIEW_ORIGINS');
+  });
+
+  it('says a client with no fetch metadata sent none', () => {
+    expect(lineFor({})).toContain('(Sec-Fetch-Site=absent, Sec-Fetch-Mode=absent)');
+  });
+
+  it('never writes a header value a browser cannot send', () => {
+    const line = lineFor({ 'sec-fetch-site': 'forged\\nline', 'sec-fetch-mode': 'cors' });
+    expect(line).toContain('Sec-Fetch-Site=unrecognised, Sec-Fetch-Mode=cors');
+    expect(line).not.toContain('forged');
   });
 });

@@ -223,7 +223,7 @@ for (const block of locations) {
 // map that decides it, run here on sample URIs, gives each of those pages its policy and nothing to
 // any other (each near-miss is a case). `no-referrer` for `/f/`, as shipped; `strict-origin` for the
 // 2026-10-28 pages, because the policy outlives the page in a document that never reloads, and under
-// no-referrer every later same-origin POST carries `Origin: null`.
+// no-referrer a later native form post carries `Origin: null` (a `fetch` keeps the real one).
 const REFERRER_VARIABLE = 'capability_referrer_policy';
 for (const name of ['@ssr', '@app_shell']) {
   const block = locations.find((l) => l.name === name);

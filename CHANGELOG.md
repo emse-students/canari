@@ -2274,7 +2274,7 @@ relay now states the empty room itself
 
 ### Changed - one kind-aware read of a caller's standing on a group
 
-The roster-keyed gates and the acting routes now answer a key-distribution group from the same function, which takes the intent ([backlog entry closed](docs/wiki/backlog.d/server-hardening-waf-refusals-and-validators.md)); no behaviour change, proven per route.
+The roster-keyed gates and the acting routes now answer a key-distribution group from the same function, which takes the intent ([backlog entry closed](docs/wiki/infrastructure/request-body-ceiling.md)); no behaviour change, proven per route.
 
 ### Added - a public form can ask a guest for a file
 
@@ -4709,7 +4709,7 @@ call-service joins the overlap services: the new replica starts, the frontend's 
 
 ### Fixed - a page leaving says `disconnect` to the gateway once, not twice
 
-The page's departure and the screen's pause both sent the frame on one socket, and the gateway read the second as a client that stayed, ending the socket with a warning on every such reload; each socket now carries it once ([backlog](docs/wiki/backlog.d/server-hardening-waf-refusals-and-validators.md#p3---what-the-production-log-read-of-the-170-stable-day-left-unexplained-one-line-remains-2026-11-18)).
+The page's departure and the screen's pause both sent the frame on one socket, and the gateway read the second as a client that stayed, ending the socket with a warning on every such reload; each socket now carries it once ([backlog](docs/wiki/infrastructure/nginx.md#who-sends-origin-null)).
 
 ### Changed - the feed's "Suivre" chips draw with the posts, one request fewer per page
 
@@ -6180,7 +6180,7 @@ refused and the member told, rather than queued
 
 ### Fixed - a failed push is one explained WARN, an association with no logo is silent
 
-`PushService` puts the error (and the timeout budget) in its message instead of Nest's context slot, and the "pushes no picture" WARN now fires only for a logo id that is present but refused. The checkout refusal for an unpriced product is logged, and two lines of the 1.7.0 reading stay owned ([entry](docs/wiki/backlog.d/server-hardening-waf-refusals-and-validators.md#p3---what-the-production-log-read-of-the-170-stable-day-left-unexplained-one-line-remains-2026-11-18)).
+`PushService` puts the error (and the timeout budget) in its message instead of Nest's context slot, and the "pushes no picture" WARN now fires only for a logo id that is present but refused. The checkout refusal for an unpriced product is logged, and two lines of the 1.7.0 reading stay owned ([entry](docs/wiki/infrastructure/nginx.md#who-sends-origin-null)).
 
 ### Fixed - a type error in a NestJS service, its specs included, now fails the push
 

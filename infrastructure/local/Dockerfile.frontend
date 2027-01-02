@@ -209,9 +209,9 @@ map $http_referer $logged_http_referer {\n\
 # policy is a HEADER of the page itself. Keyed on $request_uri, which @app_shell'"'"'s try_files does not\n\
 # rewrite. An empty value sends no header, so every other page is unchanged.\n\
 # strict-origin, NOT no-referrer, for the 2026-10-28 pages: the app never reloads its document, so the\n\
-# policy outlives the page for the life of the tab, and under no-referrer a same-origin POST carries\n\
-# `Origin: null` (Fetch, "append a request Origin header"), which every service would log as a refused\n\
-# CORS origin. strict-origin sends the origin alone as Referer and keeps the real Origin header.\n\
+# policy outlives the page for the life of the tab, and under no-referrer a native form post carries\n\
+# `Origin: null` (Fetch, "append a request Origin header": a fetch() keeps the real origin), which a\n\
+# service would log as a refused CORS origin. strict-origin sends the origin alone as Referer.\n\
 map $request_uri $capability_referrer_policy {\n\
     default "";\n\
     "~^/f/" "no-referrer";\n\
