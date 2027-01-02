@@ -1,5 +1,5 @@
 # ── Build stage ──────────────────────────────────────────────────────────────
-FROM rust:slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS builder
+FROM rust:slim-trixie@sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97 AS builder
 
 # `--no-install-recommends` (Trivy DS-0029): the recommends add nothing these stages use (measured
 # 2026-11-11: krb5-locales, libldap-common, libsasl2-modules, publicsuffix) - except `make`, which
