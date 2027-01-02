@@ -179,4 +179,5 @@ of the shared vectors.
   and draw a new one (three attempts); a failed fetch is never read as expiry; a message none believed keeps polling; the anchor
   is KEPT (`keep`, awaited) BEFORE the acknowledgement deletes the messages. The browser core is held to a frozen fixture
   (`vss-pairing-anchor.json`) shared with the native test.
+- **Phone screen** `/vss/referents/pc` built 2027-01-02, linked from nowhere yet.
 - **Not built**: see [the entry](../backlog.d/p2-vss-referents-on-a-pc-opening.md).

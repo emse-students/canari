@@ -51,3 +51,12 @@ export function readCardText(text: string): ScannedCard | null {
   if (!HEX_16.test(dispositif ?? '') || !BASE64.test(card ?? '')) return null;
   return { dispositif, card };
 }
+
+/** The prefix of a COMPUTER's code, which `mls-core`'s pairing writes (`canari-vss-pccard`). */
+const PC_CARD = 'canari-vss-pccard';
+
+/**
+ * Whether a scanned text claims to be a computer's code. Only which screen it belongs to: every field
+ * is judged natively (`vss_referent_pc_offer`).
+ */
+export const isPcCardText = (text: string): boolean => text.startsWith(`${PC_CARD}:`);
