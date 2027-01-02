@@ -32,6 +32,7 @@ afterEach(() => {
 });
 
 async function serve(opened: OpenedDownload) {
+  const warn = jest.fn();
   const openDownload = jest.fn(async () => opened);
   const download = jest.fn();
   const controller = new MediaController(
@@ -41,7 +42,7 @@ async function serve(opened: OpenedDownload) {
   );
   (controller as unknown as { logger: object }).logger = {
     debug: jest.fn(),
-    warn: jest.fn(),
+    warn,
     log: jest.fn(),
   };
   const server = http.createServer((req, res) => {
@@ -52,7 +53,7 @@ async function serve(opened: OpenedDownload) {
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
-  return { url, openDownload, download };
+  return { url, openDownload, download, warn };
 }
 
 describe('GET /media/internal/:id streams', () => {
@@ -87,5 +88,34 @@ describe('GET /media/internal/:id streams', () => {
   ] as const)('answers %s with %i', async (status, code) => {
     const { url } = await serve({ status } as OpenedDownload);
     expect((await fetch(url)).status).toBe(code);
+  });
+
+  it('answers 502 when the store failed before the head', async () => {
+    const stream = new PassThrough();
+    stream.on('error', () => {});
+    stream.destroy(new Error('store reset'));
+    const { url } = await serve({ status: 'ok', stream, size: 10, length: 10, range: null });
+    expect((await fetch(url)).status).toBe(502);
+  });
+
+  it('cuts the response and warns when the store fails mid-body', async () => {
+    const stream = new PassThrough();
+    stream.write(Buffer.alloc(4, 1));
+    const { url, warn } = await serve({
+      status: 'ok',
+      stream,
+      size: 1000,
+      length: 1000,
+      range: null,
+    });
+    const res = await fetch(url);
+    expect(res.status).toBe(200);
+    // The warn is the pipeline's callback, which may run after the caller sees the reset.
+    const warned = new Promise<void>((resolve) => warn.mockImplementation(() => resolve()));
+    stream.destroy(new Error('store reset'));
+    // The caller sees a truncated body, never a complete short one.
+    await expect(res.arrayBuffer()).rejects.toThrow('terminated');
+    await warned;
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('failed after its head'));
   });
 });

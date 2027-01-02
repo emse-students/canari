@@ -12,6 +12,7 @@
  * erasure. An archived post photo goes with its uploader's account; a vault document does not,
  * because it belongs to the association.
  */
+import { Readable } from 'stream';
 import { Logger } from '@nestjs/common';
 import { MediaService, isRetentionClass } from './media.service';
 import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
@@ -56,6 +57,7 @@ type ServiceInternals = {
   meta: MediaIndex<Entry>;
   storage: {
     delete: (id: string) => Promise<void>;
+    size: (id: string) => Promise<number | null>;
     get: (id: string) => Promise<unknown>;
     listObjects: () => Promise<Array<{ id: string; size: number; lastModifiedMs: number | null }>>;
   };
@@ -71,11 +73,7 @@ type ServiceInternals = {
 
 /** A readable stream of `bytes`, which is all `readStreamToBuffer` asks of storage. */
 function streamOf(bytes: Buffer) {
-  return {
-    async *[Symbol.asyncIterator]() {
-      yield bytes;
-    },
-  };
+  return Readable.from([bytes]);
 }
 
 /**
@@ -96,6 +94,7 @@ function serviceWith(items: Record<string, Entry>): {
       deleted.push(id);
       return Promise.resolve();
     },
+    size: (id: string) => Promise.resolve(id in items && !deleted.includes(id) ? 10 : null),
     get: (id: string) =>
       Promise.resolve(
         id in items && !deleted.includes(id) ? streamOf(Buffer.from('ciphertext')) : null
@@ -167,7 +166,7 @@ describe('retention class: the idle sweep is an ALLOWLIST', () => {
     };
     const { service, deleted } = serviceWith(items);
 
-    const result = await service.download(UUID_DOCUMENT);
+    const result = await service.openDownload(UUID_DOCUMENT, undefined);
 
     expect(result.status).toBe('ok');
     expect(deleted).toEqual([]);
@@ -181,19 +180,20 @@ describe('retention class: the idle sweep is an ALLOWLIST', () => {
     const items: Record<string, Entry> = { [UUID_UNCLASSIFIED]: idle() };
     const { service } = serviceWith(items);
 
-    expect((await service.download(UUID_UNCLASSIFIED)).status).toBe('ok');
+    expect((await service.openDownload(UUID_UNCLASSIFIED, undefined)).status).toBe('ok');
   });
 
   it('a read of an object with NO index entry serves it and does not mint an unclassified entry', async () => {
-    // Register C6: a served download used to re-create a lost entry through the access clock - no
+    // Register C6: a served read used to re-create a lost entry through the access clock - no
     // class, no owner, no size - and 436 such entries were found in production. The bytes are still
     // served (they are the member's); the index just must not grow a row nobody can classify.
     const items: Record<string, Entry> = {};
     const { service } = serviceWith(items);
+    (service as unknown as ServiceInternals).storage.size = () => Promise.resolve(10);
     (service as unknown as ServiceInternals).storage.get = () =>
       Promise.resolve(streamOf(Buffer.from('ciphertext')));
 
-    const result = await service.download(UUID_UNCLASSIFIED);
+    const result = await service.openDownload(UUID_UNCLASSIFIED, undefined);
 
     expect(result.status).toBe('ok');
     expect(items[UUID_UNCLASSIFIED]).toBeUndefined();
@@ -258,11 +258,12 @@ describe('retention class: the idle sweep is an ALLOWLIST', () => {
     const { service } = serviceWith(items);
     const error = jest.fn();
     (service as unknown as ServiceInternals).logger.error = error;
+    (service as unknown as ServiceInternals).storage.size = () => Promise.resolve(10);
     (service as unknown as ServiceInternals).storage.get = () =>
       Promise.resolve(streamOf(Buffer.from('ciphertext')));
 
-    await service.download(UUID_UNCLASSIFIED);
-    await service.download(UUID_UNCLASSIFIED);
+    await service.openDownload(UUID_UNCLASSIFIED, undefined);
+    await service.openDownload(UUID_UNCLASSIFIED, undefined);
 
     expect(error).toHaveBeenCalledTimes(1);
   });

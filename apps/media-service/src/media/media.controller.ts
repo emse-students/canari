@@ -1547,8 +1547,7 @@ export class MediaController {
     @Res() res: Response
   ): Promise<void> {
     assertInternalSecret(internalSecret);
-    // Buffered: a form file is refused over FORM_FILE_MAX_BYTES at upload, so it is small.
-    const result = await this.mediaService.download(id, true);
+    const result = await this.mediaService.downloadFormFile(id);
     if (result.status === 'purged') {
       throw new GoneException('Media purged after retention expiry.');
     }
