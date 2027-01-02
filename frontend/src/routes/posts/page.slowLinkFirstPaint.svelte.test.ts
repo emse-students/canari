@@ -17,11 +17,17 @@ import { clearFeedCache } from '$lib/posts/feedCache';
 const loadStoredFeed = vi.hoisted(() => vi.fn());
 const session = vi.hoisted(() => ({ userId: 'u1', deviceKeyB64: 'k', isLoggedIn: false }));
 const unattended = vi.hoisted(() => ({ for: 'u1' as string | null }));
-const peerNamesSettled = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+const getFeedPage = vi.hoisted(() => vi.fn());
 
-vi.mock('$lib/utils/users/peerNameStore', async (orig) => ({
+// The REAL name store, over a storage whose read of the sealed names is held by the test.
+vi.mock('$lib/db', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
-  peerNamesSettled,
+  getStorage: () =>
+    Promise.resolve({
+      getFeedPage,
+      saveFeedPage: () => Promise.resolve(),
+      deleteFeedPage: () => Promise.resolve(0),
+    }),
 }));
 
 vi.mock('$lib/follows/suggestions.svelte', async (orig) => ({
@@ -73,6 +79,8 @@ vi.mock(
 );
 
 import Page from './+page.svelte';
+import Layout from '../../test/stubs/PeerNamesLayout.svelte';
+import { bindPeerNames } from '$lib/utils/users/peerNameStore';
 
 const post = (id: string) =>
   ({
@@ -100,6 +108,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   while (mounted.length) mounted.pop()!();
+  bindPeerNames(null);
   document.body.innerHTML = '';
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -138,12 +147,16 @@ describe('the feed on a link that answers nothing', () => {
     ).toEqual(['a', 'b']);
   });
 
-  it('waits for the names read with it, so the first draw names its authors', async () => {
+  it('waits for the names the layout started reading, so the first draw names its authors', async () => {
     let namesLanded = () => {};
-    peerNamesSettled.mockReturnValueOnce(new Promise<void>((r) => (namesLanded = r)));
-    const app = mount(Page, { target: document.body, props: { data: silentData() } });
+    getFeedPage.mockReturnValueOnce(new Promise<null>((r) => (namesLanded = () => r(null))));
+    const app = mount(Layout, {
+      target: document.body,
+      props: { access: { userId: 'u1', deviceKeyB64: 'k' }, data: silentData() },
+    });
     mounted.push(() => unmount(app));
     await settle();
+    expect(getFeedPage).toHaveBeenCalled();
     expect(mounts()).not.toContain('a');
 
     namesLanded();

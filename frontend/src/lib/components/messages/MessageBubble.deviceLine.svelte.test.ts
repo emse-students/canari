@@ -64,7 +64,8 @@ describe('the device-added line', () => {
     expect(text).not.toContain(STORED);
   });
 
-  it("leaves a peer's message that borrows the id as its own text", () => {
+  // A GUARD, not a regression test: it also passes without the redraw. It holds the system gate.
+  it("guard: leaves a peer's message that borrows the id as its own text", () => {
     seedUserDisplayName('u-alpha', 'Alpha Test');
     expect(draw(id, false).textContent).toContain(STORED);
   });

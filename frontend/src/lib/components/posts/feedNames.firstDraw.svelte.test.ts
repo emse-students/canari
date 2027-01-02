@@ -12,8 +12,8 @@ vi.mock('$lib/stores/user', () => ({
   currentUserId: vi.fn(() => 'u-me'),
   getSavedDisplayName: vi.fn(() => null),
   fetchUserProfile: vi.fn(() => new Promise(() => {})),
-  isAbsentUserError: () => false,
-  isDeletedAccountError: () => false,
+  isAbsentUserError: (e: unknown) => e === 'gone',
+  isDeletedAccountError: (e: unknown) => e === 'gone',
   MalformedUserIdError: class MalformedUserIdError extends Error {},
 }));
 vi.mock('$lib/utils/userAvatarCache', () => ({
@@ -28,6 +28,11 @@ import UserName from '$lib/components/shared/UserName.svelte';
 import { commentAuthorName } from '$lib/posts/commentAuthor';
 import { revealedPostAuthor } from '$lib/posts/postAuthorName';
 import type { PostComment } from '$lib/posts/api';
+import { resolveUserDisplayName } from '$lib/utils/users/displayName';
+import * as userStore from '$lib/stores/user';
+import { connectivity } from '$lib/stores/connectivity.svelte';
+import { TransportFailureError } from '$lib/utils/transportFailure';
+import { flushMacrotask } from '../../../test/flush';
 import { m } from '$lib/paraglide/messages';
 
 const apps: Record<string, unknown>[] = [];
@@ -85,5 +90,47 @@ describe('the first draw of the feed', () => {
     const target = draw(UserName, { userId: 'u-nobody-b', link: false });
     expect(target.textContent?.trim()).toBe(m.user_name_pending());
     expect(commentAuthorName(comment({ userId: 'u-nobody-c' }))).toBe(m.user_name_pending());
+  });
+
+  /** A text row as a `$derived` draws it: it reads, and never asks by itself. */
+  function watchLine(userId: string): { text: string; stop: () => void } {
+    const line = { text: '', stop: () => {} };
+    line.stop = $effect.root(() => {
+      $effect(() => {
+        line.text = commentAuthorName(comment({ userId }));
+      });
+    });
+    flushSync();
+    return line;
+  }
+
+  it('redraws a pending line when the answer is that the account is gone', async () => {
+    const line = watchLine('u-gone');
+    expect(line.text).toBe(m.user_name_pending());
+    vi.mocked(userStore.fetchUserProfile).mockRejectedValueOnce('gone');
+    await resolveUserDisplayName('u-gone');
+    flushSync();
+    expect(line.text).toBe(m.user_deleted_label());
+    line.stop();
+  });
+
+  it('asks again for a blank name when the link comes back', async () => {
+    vi.mocked(userStore.fetchUserProfile).mockRejectedValueOnce(
+      new TransportFailureError('offline')
+    );
+    const target = draw(UserName, { userId: 'u-offline', link: false });
+    await flushMacrotask();
+    vi.mocked(userStore.fetchUserProfile).mockResolvedValueOnce({
+      id: 'u-offline',
+      firstName: 'Back',
+      lastName: 'Online',
+    } as never);
+    connectivity.notifyServerUnreachable('test');
+    connectivity.notifyServerUnreachable('test');
+    connectivity.notifyServerReachable();
+    flushSync();
+    await flushMacrotask();
+    flushSync();
+    expect(target.textContent?.trim()).toBe('Back Online');
   });
 });
