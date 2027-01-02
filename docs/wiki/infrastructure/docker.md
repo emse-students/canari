@@ -91,7 +91,7 @@ production is worse than no limit.
 | Service | Limit | Why |
 |---|---|---|
 | `postgres` | 3G | 471 MiB used |
-| `redis` | 3G | 85 MiB used, but `--maxmemory 2gb`: a lower ceiling would kill it before it evicts, and an append-only rewrite copies pages on top |
+| `redis` | 4G | 85 MiB used, but `--maxmemory 2gb`: a lower ceiling would kill it before it evicts, and an append-only rewrite forks and can copy every page once under writes, hence twice `--maxmemory` |
 | `social-service`, `chat-delivery-service` | 1G | 176 and 128 MiB used |
 | `chat-gateway`, `call-service`, `media-service`, `core-service`, `frontend-ssr`, `frontend` | 1G | not measured; the floor for an app service (dev runs them at 768M) |
 | `garage` | 2G | not measured; holds the media volume (dev: 1G) |
@@ -99,13 +99,14 @@ production is worse than no limit.
 | `edge`, `mesh`, `adminer` | 512M | not measured; proxies and a database console |
 
 Measured with `docker stats` on 2027-01-02, on a 12 GB host with about 6.5 GB available. The
-limits add up to more than the host: they bound what ONE runaway service can take (3G at worst), not
+limits add up to more than the host: they bound what ONE runaway service can take (4G at worst), not
 all of them at once, and an overlap replacement runs two replicas for a moment, each with its own. No
 `memswap_limit` is set, so swap is never capped below memory. MiConnect
 (`infrastructure/authentik/compose.yml`) is not limited here.
 
-The first deploy carrying a changed limit recreates the `pinned` services too (their definition
-changed), so `postgres`, `redis`, Garage, `edge` and `mesh` restart once
+The first stable carrying this recreates the `pinned` services too, because their definition changed:
+`postgres` stop-first, before the migrations, then `redis`, both Garage nodes, `edge` and `mesh` in
+place (`adminer` too). Expect a few seconds of errors, once
 ([cicd](../cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)).
 
 ## Images

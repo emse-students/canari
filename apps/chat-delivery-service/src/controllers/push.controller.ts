@@ -1268,6 +1268,10 @@ export class PushController {
       const declared = Number(upstream.headers.get('content-length') ?? '0');
       if (declared > PUSH_MEDIA_MAX_BYTES) {
         this.logger.debug(`getMediaForPush: ${mediaId} is ${declared}B > cap - text fallback`);
+        // Cancelled, not left unread: media-service streams, and an abandoned body holds its socket.
+        await upstream.body
+          ?.cancel()
+          .catch((e) => this.logger.warn(`getMediaForPush: cancel failed: ${String(e)}`));
         res.status(413).send();
         return;
       }

@@ -75,7 +75,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Request, Response } from 'express';
-import { pipeline } from 'stream';
+import { pipeline, type Readable } from 'stream';
 import {
   MediaService,
   boundedSharp,
@@ -1514,9 +1514,22 @@ export class MediaController {
     @Res() res: Response
   ): Promise<void> {
     assertInternalSecret(internalSecret);
-    // A form file is NOT served here: this route answers the push proxy, which any member's device
-    // reaches with an id. Form files have their own route below.
-    await this.sendInternal(id, false, res);
+    // STREAMED, NEVER BUFFERED: an object can be as large as `media_max_mb` (up to 1000 MB) while the
+    // callers accept a few MB, and they refuse on `Content-Length` - which only protects this process
+    // if nothing was read before it left. A form file is not served here (`openDownload` answers
+    // `not_found`): this route answers the push proxy, which any member's device reaches with an id.
+    const result = await this.mediaService.openDownload(id, undefined);
+    if (result.status === 'purged') {
+      throw new GoneException('Media purged after retention expiry.');
+    }
+    if (result.status !== 'ok') {
+      throw new NotFoundException('Media not found');
+    }
+    this.assertStoreReadable(result.stream);
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Length', result.length);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    this.sendStoreStream(id, result.stream, res);
   }
 
   // ---------------------------------------------------------------------------
@@ -1534,12 +1547,8 @@ export class MediaController {
     @Res() res: Response
   ): Promise<void> {
     assertInternalSecret(internalSecret);
-    await this.sendInternal(id, true, res);
-  }
-
-  /** The bytes of one object to an internal caller: 410 when purged, 404 when absent or refused. */
-  private async sendInternal(id: string, formFile: boolean, res: Response): Promise<void> {
-    const result = await this.mediaService.download(id, formFile);
+    // Buffered: a form file is refused over FORM_FILE_MAX_BYTES at upload, so it is small.
+    const result = await this.mediaService.download(id, true);
     if (result.status === 'purged') {
       throw new GoneException('Media purged after retention expiry.');
     }
@@ -1726,10 +1735,7 @@ export class MediaController {
     // The store stream failed between its opening and now: nothing has been sent, so this is an
     // honest 502 (the service's listener has already logged the failure) rather than a head that
     // promises a body which can never come.
-    if (result.stream.destroyed || result.stream.errored) {
-      result.stream.destroy();
-      throw new BadGatewayException('The media store could not be read');
-    }
+    this.assertStoreReadable(result.stream);
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Length', result.length);
     if (result.range) {
@@ -1745,6 +1751,19 @@ export class MediaController {
       res.end();
       return;
     }
+    this.sendStoreStream(id, result.stream, res);
+  }
+
+  /** A 502 while nothing has been sent, rather than a head promising a body that can never come. */
+  private assertStoreReadable(stream: Readable): void {
+    if (stream.destroyed || stream.errored) {
+      stream.destroy();
+      throw new BadGatewayException('The media store could not be read');
+    }
+  }
+
+  /** Sends an opened store stream as the body of a response whose head is already set. */
+  private sendStoreStream(id: string, stream: Readable, res: Response): void {
     // THE HEAD LEAVES NOW, the body follows as the store yields it: the client no longer waits for the
     // server's read of the whole object before it knows the answer (and the status, the length and
     // the range), and no object is held in memory per reader.
@@ -1757,13 +1776,13 @@ export class MediaController {
       this.logger.debug(
         `media ${id.slice(0, 8)}: the reader closed before the body started - the store read is stopped`
       );
-      result.stream.destroy();
+      stream.destroy();
       return;
     }
     // `pipeline`, not `pipe`, for the reason of the live segments above: when the reader hangs up
     // it destroys BOTH ends, so the store's read (a socket to the object store) is released instead
     // of being left open until the whole object has been pulled for nobody.
-    pipeline(result.stream, res, (err) => {
+    pipeline(stream, res, (err) => {
       if (!err) return;
       if ((err as NodeJS.ErrnoException).code === 'ERR_STREAM_PREMATURE_CLOSE') {
         this.logger.debug(

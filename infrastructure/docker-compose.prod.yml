@@ -50,9 +50,9 @@ services:
     deploy:
       resources:
         limits:
-          # Above the 2gb maxmemory above, or Redis is killed before its own policy can act; the rest is
-          # the copy-on-write of an append-only rewrite.
-          memory: 3G
+          # Twice the 2gb `--maxmemory` of the command below: over it, or Redis is killed before its own
+          # policy can act, and the second 2gb for the copy-on-write of an append-only rewrite.
+          memory: 4G
     labels:
       canari.deploy.replace: pinned
     # PINNED BY DIGEST TO WHAT PRODUCTION IS PROVEN TO RUN, not to whatever the tag resolved to
