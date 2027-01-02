@@ -346,6 +346,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/compose-logging.test.sh
 	@bun .github/scripts/tests/compose-memory-limits.test.mjs
 	@bash .github/scripts/tests/authentik-compose-params.test.sh
+	@bash .github/scripts/tests/hand-copy-drift.test.sh
 	@bash .github/scripts/tests/apply-blueprints-deadlock-retry.test.sh
 	@bun .github/scripts/tests/image-user.test.mjs
 	@bun .github/scripts/tests/social-service-tz.test.mjs

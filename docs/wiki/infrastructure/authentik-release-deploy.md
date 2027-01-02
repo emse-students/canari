@@ -68,11 +68,18 @@ caller's environment override `.env`.
    **Every other service of the stack follows** (owner, 2026-12-28; the `gate`'s nginx ran 1.31.9 for weeks
    while the tree pinned 1.31.11, because the decision above reads server and worker alone):
    `plan_other_services` compares, read-only and in `preflight` too, each service's running image
-   reference with what `compose config --format json` resolves for it (sorted by name; a service with no
-   running container is skipped, a release never creates one). A differing DATABASE (service or image
+   reference with the repository's pin (the `--compose` file's line; for a service it does not name, what
+   `compose config --format json` resolves on the host), sorted by name; a service with no running
+   container is skipped, a release never creates one. **The host's compose file is a hand copy**, so a pin
+   moved in the repository is also written on the service's `image:` line there (`persist_pin`: only that
+   line, after the service converged, never for a database), or a hand `docker compose up -d` would put
+   the old image back. The `.env` cannot carry it: server and worker take that whole file as their
+   environment. A file the runner cannot write is a `::warning::` naming the line. A kept-newer run (an
+   older release) recreates and writes nothing. A differing DATABASE (service or image
    named postgres, mariadb, mysql) is NEVER recreated and NEVER refuses the run (owner review,
    2026-12-28: a refusal would hold an authentik security upgrade behind a manual database recreate): it is
-   a `::warning::` naming the running and the pinned image and the hand command, and the run goes on.
+   a `::warning::` naming the running and the repository's pinned image and the hand command (on another
+   major version: a data migration, [authentik](authentik.md#database-and-backup)), and the run goes on.
    The daily drift report's image compare names that drift every morning, which is the standing report.
    Any other differing service is recreated alone after server and worker are healthy, on every outcome
    that keeps the stack (no-op, record, keep-newer, upgrade): anonymous pull, `up -d --no-deps --pull never
@@ -178,6 +185,14 @@ independently:
   service not running. A drift with a known cause is a warning until its date and red after it: a row
   of `image-drift-known.txt` (project, service, the exact running image or `absent`, expiry, backlog
   entry).
+- **Hand-copied files** (`infrastructure/deploy/hand-copy-drift-report.sh`): the server's
+  `/templates/if/error.html` and the gate's `nginx.conf` and `interstitial.html`, hashed inside each running
+  container against the released tree; `absent`, `differs` or `unreadable` is red, and so is `copied, not
+  restarted`: the page (the server caches templates) or `nginx.conf` (read at start or reload) whose mtime is
+  after the container's `State.StartedAt`. The interstitial is read on each request. A reload does not move
+  that time (restart), and a copy that kept an older mtime (`cp -p`) is not seen. A dated row of
+  `image-drift-known.txt` (`<project> <service>:<path> <absent|differs|not-restarted>`) makes it a warning. A file the released tree
+  does not carry yet, and a service not running, are skipped. Proved by `hand-copy-drift.test.sh`.
 - **Blueprints** (`blueprint-drift.sh`): the released tree's `apply-blueprints.sh dry-run` against
   production, red on any change, which means **a hand edit in the admin UI that the next stable will
   overwrite**: write it into `blueprints/` in a pull request or undo it. The job log is public, so it

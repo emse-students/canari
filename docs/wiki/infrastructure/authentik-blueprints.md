@@ -207,7 +207,7 @@ file, the pre-release dry-run prints the change, the stable applies it, then che
   The brand is cached: after a CSS apply, the first page may still carry the previous sheet.
 - **The 404 and other server-rendered error pages** have hard-coded English titles upstream, so
   `custom-templates/if/error.html` overrides authentik's file with French ones. The release does NOT copy
-  it: copy it beside each stack's compose file and restart `server`. `test-blueprints.sh` fails when
+  it ([reported](authentik-release-deploy.md#the-daily-drift-report)): copy it beside each stack's compose file and restart `server`. `test-blueprints.sh` fails when
   authentik's own file changes.
 
 ## How to verify

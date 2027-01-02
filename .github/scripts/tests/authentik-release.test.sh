@@ -332,6 +332,12 @@ tag="${AUTHENTIK_TAG:-$envtag}"
 # the .env to the containers (`env-ignored`)
 envfile_lines() { [ -f "$S/env-ignored" ] || sed -n 's/^\(export \)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=/\2=/p' "$S/dir/.env"; }
 if [ "${1:-}" = compose ]; then env | grep -E '^(PG_|POSTGRES_)' | cut -d= -f1 >>"$S/leak"; fi
+# the gate's image as the HOST's compose file names it, when the test wrote one, else `pin-gate`
+host_gate() {
+  local v=""
+  if [ -f "$S/dir/compose.yml" ]; then v="$(sed -n '/^  gate:$/,/image:/s/^    image: //p' "$S/dir/compose.yml")"; fi
+  if [ -n "$v" ]; then echo "$v"; else cat "$S/pin-gate"; fi
+}
 # the test's own "send a signal to the deploy while this call runs"
 if [ -f "$S/signal-on" ] && grep -qF -- "$(cat "$S/signal-on")" <<<"$*"; then rm -f "$S/signal-on"; kill -TERM "$PPID"; fi
 # the test's own "hold this call while I signal the deploy from outside" (a call inside a command
@@ -359,7 +365,7 @@ case "$*" in
     ;;
   *"compose"*"config --format json"*)
     envfile_lines | jq -R -s -c '(split("\n") | map(select(length > 0) | index("=") as $n | {key: .[:$n], value: .[$n + 1:]}) | from_entries) as $env
-      | {services: {server: {environment: ({AUTHENTIK_SECRET_KEY: "private-secret"} + $env)}, worker: {environment: ({AUTHENTIK_SECRET_KEY: "private-secret"} + $env)}, gate: {image: $gate}, postgresql: {image: $pg}}}' --arg gate "$(cat "$S/pin-gate")" --arg pg "$(cat "$S/pin-pg")"
+      | {services: {server: {environment: ({AUTHENTIK_SECRET_KEY: "private-secret"} + $env)}, worker: {environment: ({AUTHENTIK_SECRET_KEY: "private-secret"} + $env)}, gate: {image: $gate}, postgresql: {image: $pg}}}' --arg gate "$(host_gate)" --arg pg "$(cat "$S/pin-pg")"
     ;;
   *working_dir*) if [ -f "$S/labelfail" ]; then echo "Error: template: $S/dir" >&2; exit 1; fi; echo "$S/dir" ;;
   *config_files*) echo "$S/dir/compose.yml" ;;
@@ -437,7 +443,13 @@ case "$*" in
     ;;
   *"compose"*"up -d --no-deps --pull never gate"*)
     [ -f "$S/gate-up-fail" ] && { touch "$S/gate-down"; echo "error creating $S/dir/compose.yml" >&2; exit 1; }
-    cat "$S/pin-gate" >"$S/gate"
+    # compose takes the LAST -f that names the image: the deploy's override, else the host's files.
+    img="$(host_gate)"; prev=""
+    for a in "$@"; do
+      if [ "$prev" = -f ]; then o="$(sed -n 's/^    image: \(nginx:.*\)$/\1/p' "$a" 2>/dev/null)"; [ -z "$o" ] || img="$o"; fi
+      prev="$a"
+    done
+    printf '%s\n' "$img" >"$S/gate"
     ;;
   *"compose"*"stop server worker"*)
     [ -f "$S/stopfail" ] && { echo "cannot stop" >&2; exit 1; }
@@ -556,6 +568,8 @@ fake_reset() {
 # run_deploy [mode] - the deploy, its output in $tmp/out. With `as_process=1` the call EXECs into
 # `timeout`, so a `run_deploy &` leaves `$!` naming the deploy's own parent (timeout forwards a TERM to
 # it) rather than a subshell that would die of the signal itself.
+# The repository's compose file, reduced to the authentik pin: every other service is the fake host's.
+printf 'services:\n  server:\n    image: %s\n  worker:\n    image: %s\n' "$(ak_pin_image infrastructure/authentik/compose.yml)" "$(ak_pin_image infrastructure/authentik/compose.yml)" >"$tmp/pins.yml"
 run_deploy() {
   local extra=() run=()
   if [ -n "${as_process:-}" ]; then run=(exec); fi
@@ -565,8 +579,9 @@ run_deploy() {
     AK_POLL_SECONDS=0 AK_HEALTH_DEADLINE_SECONDS="${deadline:-0}" AK_DUMP_DIR="$tmp/dumps" AK_NOW="${now:-}" \
     AK_BASE_URL="${base_url_secret-https://id.example.test/}" \
     "${run[@]}" timeout 120 bash infrastructure/authentik/deploy-stack.sh "${1:-deploy}" --project miconnect \
-    --compose "${compose_file:-infrastructure/authentik/compose.yml}" "${extra[@]}" >"$tmp/out" 2>&1
+    --compose "${compose_file:-$tmp/pins.yml}" "${extra[@]}" >"$tmp/out" 2>&1
 }
+overrides_left() { find "$tmp/dumps" -name '*-env-override.*' 2>/dev/null | wc -l | tr -d ' '; }
 # outcome - the step output the run wrote, empty when none.
 outcome() { sed -n 's/^outcome=//p' "$tmp/gh-output" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
 # changed - how many calls changed or dumped anything (reads of the migration count do not count).
@@ -995,6 +1010,73 @@ eq "  the log says what it recreated" "$(grep -c 'other services: gate runs ngin
 eq "  and the outcome stays noop" "$(outcome)" noop
 run_deploy; st=$?
 eq "  a second run recreates nothing more" "$st/$(grep -cE 'pull never gate$' "$S/calls")" 0/1
+
+# THE REPOSITORY'S PIN ON A HOST WHOSE COMPOSE FILE IS A HAND COPY (production's gate, 2027-01-01).
+# host_compose <gate image> - the host's compose file, naming that image for the gate.
+host_compose() {
+  # shellcheck disable=SC2016 # the host's file keeps compose's own `${...}`.
+  printf 'services:\n  server:\n    image: ${AUTHENTIK_IMAGE:-ghcr.io/goauthentik/server}:${AUTHENTIK_TAG:-2026.8.0}\n  postgresql:\n    image: postgres:18\n  gate:\n    # a comment that stays\n    image: %s\n' "$1" >"$S/dir/compose.yml"
+}
+host_line() { sed -n '/^  gate:$/,/image:/s/^    image: //p' "$S/dir/compose.yml"; }
+{ cat "$tmp/pins.yml"; printf '  gate:\n    image: nginx:1.31.11-alpine\n'; } >"$tmp/pins-gate.yml"
+
+fake_reset "$pin" "$pin_tag"; echo nginx:1.31.9-alpine >"$S/gate"; host_compose nginx:1.31.9-alpine
+cp "$S/dir/compose.yml" "$tmp/host-before"
+compose_file="$tmp/pins-gate.yml" run_deploy; st=$?
+eq "a pin moved in the repository alone (the host's file still names the old one): the gate takes it" "$st/$(cat "$S/gate")" 0/nginx:1.31.11-alpine
+eq "  the host's compose file now names it, so a hand up keeps it" "$(host_line)" nginx:1.31.11-alpine
+eq "  and no other line changed or went" "$(diff "$tmp/host-before" "$S/dir/compose.yml" | grep -c '^[<>]')" 2
+eq "  no temporary file is left" "$(overrides_left)/$(find "$tmp/dumps" -name '*env-next*' | wc -l | tr -d ' ')" 0/0
+compose_file="$tmp/pins-gate.yml" run_deploy; st=$?
+eq "  a second run finds nothing to move or recreate" "$st/$(grep -c 'gate runs its pin - unchanged' "$tmp/out")/$(grep -c 'now pins gate' "$tmp/out")" 0/1/0
+
+fake_reset "$pin" "$pin_tag"; host_compose nginx:1.31.9-alpine
+compose_file="$tmp/pins-gate.yml" run_deploy; st=$?
+eq "a gate already on the repository's pin, the host's line behind: written, nothing recreated" "$st/$(changed)/$(host_line)" 0/0/nginx:1.31.11-alpine
+
+fake_reset "$pin" "$pin_tag"; host_compose nginx:1.31.9-alpine
+compose_file="$tmp/pins-gate.yml" run_deploy preflight; st=$?
+eq "  a preflight writes nothing" "$st/$(host_line)" 0/nginx:1.31.9-alpine
+
+fake_reset "$pin" "$pin_tag"; echo nginx:1.31.9-alpine >"$S/gate"; host_compose nginx:1.31.9-alpine; chmod 0400 "$S/dir/compose.yml"
+if [ -w "$S/dir/compose.yml" ]; then
+  pass "(skipped: this account can write a 0400 file, so the refused-compose-file case cannot be played here)"
+else
+  compose_file="$tmp/pins-gate.yml" run_deploy; st=$?
+  eq "a host compose file the runner cannot write: the gate still takes the pin, exit 0" "$st/$(cat "$S/gate")/$(host_line)" 0/nginx:1.31.11-alpine/nginx:1.31.9-alpine
+  eq "  and a warning names the line to set" "$(grep -c "^::warning.*could not write gate's image line.*Set it to nginx:1.31.11-alpine" "$tmp/out")" 1
+fi
+chmod 0600 "$S/dir/compose.yml"
+
+fake_reset "$pin" "$pin_tag"; echo nginx:1.31.9-alpine >"$S/gate"; host_compose nginx:1.31.9-alpine; touch "$S/gate-up-fail"
+compose_file="$tmp/pins-gate.yml" run_deploy; st=$?
+eq "a recreate that fails: the host's file keeps the image that ran" "$st/$(host_line)" 1/nginx:1.31.9-alpine
+
+fake_reset "$pin" "$pin_tag"; echo nginx:1.31.9-alpine >"$S/gate"; echo nginx:1.31.9-alpine >"$S/pin-gate"
+{ cat "$tmp/pins.yml"; printf '  gate:\n    image: "nginx:1.31.11-alpine"\n'; } >"$tmp/pins-quoted.yml"
+compose_file="$tmp/pins-quoted.yml" run_deploy; st=$?
+eq "a quoted repository pin: taken without its quotes" "$st/$(cat "$S/gate")" 0/nginx:1.31.11-alpine
+
+fake_reset "$pin" "$pin_tag"; echo nginx:1.31.9-alpine >"$S/gate"; echo nginx:1.31.9-alpine >"$S/pin-gate"
+echo "up -d --no-deps --pull never gate" >"$S/signal-on"
+compose_file="$tmp/pins-gate.yml" run_deploy; st=$?
+eq "a signal during the gate's recreate: the image override is removed" "$(grep -c '(TERM)' "$tmp/out")/$(overrides_left)" 1/0
+
+fake_reset "$pin" 2099.1.0
+echo ghcr.io/goauthentik/server:2099.1.0 >"$S/server"; echo ghcr.io/goauthentik/server:2099.1.0 >"$S/worker"
+echo nginx:1.31.11-alpine >"$S/gate"; host_compose nginx:1.31.11-alpine
+{ cat "$tmp/pins.yml"; printf '  gate:\n    image: nginx:1.31.9-alpine\n'; } >"$tmp/pins-older.yml"
+compose_file="$tmp/pins-older.yml" newer=keep run_deploy; st=$?
+eq "a rerun of an older release (kept newer): neither the gate nor the host's file moves back" "$st/$(cat "$S/gate")/$(host_line)" 0/nginx:1.31.11-alpine/nginx:1.31.11-alpine
+
+# The database is warned against the repository's pin too, and its line is never written.
+fake_reset "$pin" "$pin_tag"; echo postgres:18.1 >"$S/pg"; host_compose nginx:1.31.11-alpine
+{ cat "$tmp/pins.yml"; printf '  postgresql:\n    image: postgres:18.2\n'; } >"$tmp/pins-pg.yml"
+compose_file="$tmp/pins-pg.yml" run_deploy; st=$?
+eq "a database behind the repository's pin: warned with it, the host's line left alone" "$st/$(grep -c '::warning.*but is pinned postgres:18.2.*set that image on its line' "$tmp/out")/$(grep -c '^    image: postgres:18$' "$S/dir/compose.yml")" 0/1/1
+fake_reset "$pin" "$pin_tag"; echo postgres:16 >"$S/pg"; host_compose nginx:1.31.11-alpine
+compose_file="$tmp/pins-pg.yml" run_deploy; st=$?
+eq "  another major version is a data migration, said so" "$st/$(grep -c '::warning.*ANOTHER MAJOR VERSION' "$tmp/out")/$(grep -c 'recreate it by hand' "$tmp/out")" 0/1/0
 
 fake_reset "$pin" "$pin_tag"
 run_deploy; st=$?

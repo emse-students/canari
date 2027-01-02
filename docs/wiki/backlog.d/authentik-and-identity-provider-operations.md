@@ -13,7 +13,22 @@ Every stage is now read at 360 / 768 / 1280 px by the MiConnect job and the defe
 2. `docker compose restart server`.
 3. A request for a missing page with `Accept-Language: fr` answers `Page introuvable`.
 
+Steps 1 and 2 are reported by the daily `drift` job
+([hand-copied files](../infrastructure/authentik-release-deploy.md#the-daily-drift-report)): a copy without the restart
+reads `copied, not restarted` (red), a copy and restart `ok`. **It does not report this page yet:** neither the
+dev-deployed nor the prod-released tree carries `error.html`, so both stacks print `skip`. The test stack is compared from
+the next pre-release, production from the next stable; until the copy each then reads `KNOWN ... absent`, red after
+2027-01-31. Delete the stack's row of `image-drift-known.txt` with the copy.
+
 No host or account detail belongs here.
+
+### P3 - one-off: let the runner write each stack's compose file
+
+The release now takes the other services' pins from the repository and writes a moved one on the host's `image:`
+line ([release deploy](../infrastructure/authentik-release-deploy.md#what-one-run-does)), so a hand
+`docker compose up -d` keeps it. **Left, on the host, per stack** ([MIGRATION](../../../infrastructure/MIGRATION.md)): the
+same group write the `.env` has, on the compose file; until then each deploy warns with the line to set by hand.
+**Lead reading, after the first stable that carries it:** its MiConnect log recreates `gate` on the repository's pin.
 
 ### P3 - the release deploys MiConnect's version, not its compose file; the test stack is on PostgreSQL 16
 
@@ -71,9 +86,10 @@ moved only with a reason written here). Delete this entry when the rows are gone
 ### P3 - MiConnect's unused Docker service connection (BUILT 2026-12-28, one reading owed)
 
 `apply-blueprints.py` now deletes a Docker connection no outpost uses ([authentik-blueprints](../infrastructure/authentik-blueprints.md)),
-proven on a test instance. **Lead reading, after the first stable that carries it** (read-only, on the production worker
-through the usual remote shell): the apply output of that stable holds `DELETED  docker connection 'Local Docker connection'`,
-and `docker logs --since 1h miconnect-worker-1 2>&1 | grep -c DockerException` prints `0`. Delete this entry then.
+proven on a test instance. **Read from the public release logs on 2027-01-02:** the 1.12.5 stable's apply printed neither `DELETED  docker
+connection` nor `kept` (1 change, a redirect URI), and the dry run of 1.12.5-alpha.3 read 0 changes, so production
+held no Docker connection by then. **Lead reading left** (read-only, on the production worker through the usual remote
+shell): `docker logs --since 1h miconnect-worker-1 2>&1 | grep -c DockerException` prints `0`. Delete this section then.
 
 ### P3 - the admin's overwrite notice is built and unseen
 
