@@ -13,20 +13,21 @@ Every stage is now read at 360 / 768 / 1280 px by the MiConnect job and the defe
 2. `docker compose restart server`.
 3. A request for a missing page with `Accept-Language: fr` answers `Page introuvable`.
 
-Steps 1 and 2 are now reported by the daily `drift` job
-([hand-copied files](../infrastructure/authentik-release-deploy.md#the-daily-drift-report)): it reads `KNOWN ... absent`
-until the copy, `ok` after it, and turns red after 2027-01-31. Delete the stack's row of `image-drift-known.txt` with
-the copy. The production row is compared from the first stable that carries the file.
+Steps 1 and 2 are reported by the daily `drift` job
+([hand-copied files](../infrastructure/authentik-release-deploy.md#the-daily-drift-report)): a copy without the restart
+reads `copied, not restarted` (red), a copy and restart `ok`. **It does not report this page yet:** neither the
+dev-deployed nor the prod-released tree carries `error.html`, so both stacks print `skip`. The test stack is compared from
+the next pre-release, production from the next stable; until the copy each then reads `KNOWN ... absent`, red after
+2027-01-31. Delete the stack's row of `image-drift-known.txt` with the copy.
 
 No host or account detail belongs here.
 
-### P2 - the release does not move the gate's image on production
+### P2 - the release does not take the other services' pins from the repository
 
-The daily `drift` job of 2027-01-01 was red: production's `gate` runs nginx 1.31.9 where the released tree pins
-1.31.11, and the 1.12.5 deploy had logged `gate runs its pin - unchanged`. `plan_other_services` reads the pins from
-the HOST's compose file, not the repository's. **Left, owner:** `deploy-stack.sh` takes those pins from `--compose` and
-recreates with them (diff handed over with this entry's pull request). Until then, or instead: change the `gate`
-image line of the production stack's compose file and `docker compose up -d --no-deps gate`.
+An image pinned in the repo may not reach a hand-managed stack: `plan_other_services` reads the pins from the HOST's
+compose file, which is copied by hand. **Left, owner:** a change to `deploy-stack.sh` that takes those pins from
+`--compose` and persists them (proposed in this entry's pull request). Until then, or instead: change the service's
+image line in the stack's compose file and `docker compose up -d --no-deps <service>`.
 
 ### P3 - the release deploys MiConnect's version, not its compose file; the test stack is on PostgreSQL 16
 

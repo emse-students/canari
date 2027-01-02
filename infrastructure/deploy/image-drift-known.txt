@@ -7,7 +7,7 @@
 # the row holds only while nothing of it runs.
 # The two rows below wait for hand steps on the test stack: the release writes only its `.env`, never
 # creates a service and never recreates a database. Deadline 2027-01-31; the steps are in the entry.
-# hand-copy-drift-report.sh reads the same file: <project> <service>:<path> <absent|differs> ... The
+# hand-copy-drift-report.sh reads the same file: <project> <service>:<path> <absent|differs|not-restarted> ... The
 # error page was added to the repository on 2027-01-02 and no release copies it.
 miconnect server:/templates/if/error.html absent 2027-01-31 docs/wiki/backlog.d/authentik-and-identity-provider-operations.md
 miconnect-test server:/templates/if/error.html absent 2027-01-31 docs/wiki/backlog.d/authentik-and-identity-provider-operations.md
