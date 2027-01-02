@@ -158,6 +158,19 @@ function isFirstPartyUrl(url: string, origins: readonly string[]): boolean {
 }
 
 /**
+ * A request's `init` with the one thing routing cannot read from its method.
+ */
+export type RoutedInit = RequestInit & {
+  /**
+   * This read stays on the HTTP plugin and is never re-sent: it CHANGES server state (a key-package
+   * claim spends a package, so neither the WebView's silent retry on a reused socket nor the
+   * stuck-read re-send may replay it), or it has nothing to gain from the WebView (the `no-store`
+   * mailbox pull, whose stall ladder was tuned on the plugin).
+   */
+  keepOnPlugin?: true;
+};
+
+/**
  * Whether this request must go to the WebView's ORIGINAL fetch rather than to the HTTP plugin.
  *
  * The rule names what the plugin CAN do, and everything else stays native. That direction is the
@@ -204,6 +217,8 @@ export function shouldUseNativeFetch(
   // write `Set-Cookie` back into it, which breaks the HttpOnly refresh token - and it can deadlock
   // waiting on a cookie-jar sync that never completes.
   if (init?.credentials === 'include') return true;
+
+  if ((init as RoutedInit | undefined)?.keepOnPlugin) return false;
 
   if (!isFirstPartyUrl(url, firstPartyOrigins)) return false;
   return isRead(input ?? url, init) || hasBinaryBody(input ?? url, init);

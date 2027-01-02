@@ -37,6 +37,12 @@ vi.mock('$lib/utils/hex', () => ({ closeMlsDb: () => closeMlsDbMock() }));
 const closeStoresMock = vi.fn(async () => 2);
 vi.mock('$lib/db', () => ({ closeOpenIndexedDbStores: () => closeStoresMock() }));
 
+/** The WebView's HTTP cache, which `caches.delete` does not reach. */
+const clearHttpCacheMock = vi.fn(async (_everythingIsGoing: boolean) => {});
+vi.mock('$lib/utils/webViewHttpCache', () => ({
+  clearWebViewHttpCache: (everythingIsGoing: boolean) => clearHttpCacheMock(everythingIsGoing),
+}));
+
 /** The in-app log: its connection would block the prefix delete, and a later flush re-create it. */
 const discardAppLogMock = vi.fn(() => {});
 vi.mock('$lib/utils/appLog', () => ({ discardAppLog: () => discardAppLogMock() }));
@@ -166,6 +172,12 @@ describe('wipeDeviceToFactory', () => {
     expect(sessionStorage.getItem('anything')).toBeNull();
     expect(deleted).toContain('cache:media-v1');
     expect(deleted).toContain('cache:app-shell');
+  });
+
+  it("clears the WebView's HTTP cache as a factory wipe", async () => {
+    await wipeDeviceToFactory();
+
+    expect(clearHttpCacheMock).toHaveBeenCalledWith(true);
   });
 
   it("touches only Canari's own databases", async () => {
