@@ -5,6 +5,10 @@ steps of the player ceiling, run with [`tools/canaquiz-load`](../../../../tools/
 against dev (fictional seed data), from ONE address, one run per step, a host that is a test member
 and a quiz of one 30 s multiple choice question plus a slide. Every guest answers at the same instant.
 
+**Read [reading 2](canaquiz-load-reading-2.md) before any answer figure here.** Every answer time on this page includes the
+load tool opening new connections from one machine, which dev's own log later put at seconds per burst
+against 8 ms of server time.
+
 ## The numbers
 
 | Players | Joined | Answer p50 | Answer p95 | Answer failures | Fan-out p95 (host `next` to first frame) | Verdict |
@@ -117,7 +121,7 @@ controls.
   for the next: it fails with the index and opened-at checks removed; the existing closer cases now run
   through the function).
 
-The re-run this fix asked for is [reading 2](#reading-2-2027-01-02-dev-1126-alpha6).
+The re-run this fix asked for is [reading 2](canaquiz-load-reading-2.md).
 
 ## State reads: one load for the whole room (2027-01-02)
 
@@ -187,38 +191,3 @@ from several addresses, after the answer fix is on dev.
 
 `load.mjs` let a dropped request throw and lose the whole step (the first 250 run produced no number).
 A transport failure is now a counted failed call (`failedCall`, status 0, logged).
-
-## Reading 2: 2027-01-02, dev 1.12.6-alpha.6
-
-The first run carrying all four fixes: same quiz as reading 1 (one 30 s multiple choice question plus a
-slide), one address, `load.mjs --steps 50` then, 70 s later, `--steps 100` (one run per step: the tool
-stops at the first step over a limit). Times in ms, p50 / p95 / max; reading 1 in brackets.
-
-| | 50 players | 100 players |
-| --- | --- | --- |
-| Joined | 50 (50) | 100 (100) |
-| Answer | 2622 / 3700 / 3710 (p50 2.8 s, p95 3.8 s) | 4376 / 8801 / 15558 (p50 7.0 s, p95 16.7 s) |
-| Answer failures | 0 (0) | 0 (0) |
-| Fan-out | 74 / 82 / 82 (p95 139) | 977 / 979 / 980 (p95 189) |
-| State read | 156 / 179 / 181 (not measured) | 346 / 875 / 879 (not measured) |
-| State read failures | 0 | 0 |
-| Guest sockets opened | 50 | 91: **9 never opened** |
-
-- 50: `FIRST LIMIT at 50 players: answer p95 3699.9750999999997 ms over 2000 ms`
-- 100: `FIRST LIMIT at 100 players: answer p95 8801.214099999997 ms over 2000 ms; 9 of 100 guest sockets never opened`
-
-**The first limit is still the answer path, from 50 players.** At 100 it is about half of reading 1. At 50
-it has barely moved since reading 1, although it is better than the run after the fence (p95 7.00 s; at
-100, 9.99 s). So one statement per answer did not bring it under the bar, and the trip count was not the
-whole cause. One thing this run does not separate: the answers are the first 50 or 100 parallel requests
-of the tool, so they may pay new connections that the state reads then reuse. Still to read, on the dev
-host: how long one `SELECT canaquiz_record_answer` takes (`pg_stat_statements`), and the social-service
-event loop during the run. No `limit_req` applies to `/api/public/` in the nginx source.
-
-**The fan-out at 100 rose** from about 100 to 190 ms in every earlier run to 979 ms, every guest within
-3 ms of the others, so the time is spent before the frames leave: the clock starts at the host's `next`
-request, which includes closing the question. One sample, under the bar, cause not established.
-
-**The silent guests are sockets that never opened**, not lost frames: the 9 (guests 4 to 18, all in the
-first 25 opened at once) closed with code 1006 before `next`, and all 91 that opened heard the frame.
-Why those opens fail is not established.

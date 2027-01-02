@@ -1,3 +1,3 @@
-### Changed - CanaQuiz load measured again on dev
+### Fixed - the CanaQuiz load tool measured its own connections, not the server
 
-Answers are still the first limit (p95 3.7 s at 50 players, 8.8 s at 100) ([reading 2](docs/wiki/frontend/modules/canaquiz-load-run.md#reading-2-2027-01-02-dev-1126-alpha6)).
+Dev answers in 8 ms; the seconds it printed were 50 to 100 new connections opened at once ([reading 2](docs/wiki/frontend/modules/canaquiz-load-reading-2.md)).

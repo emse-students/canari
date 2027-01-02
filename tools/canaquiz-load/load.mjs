@@ -2,7 +2,7 @@
 /**
  * CanaQuiz load run: joins N guests through the PUBLIC routes plus ONE host game, in steps
  * (default 50, 100, 250, 500), and reads three things per step: the latency of an answer (every guest
- * answers the first question at once), the fan-out lag (from the host's `next` request to the first
+ * answers the first question at once, over a connection it already holds), the fan-out lag (from the host's `next` request to the first
  * game frame each guest's gateway socket receives) and the state read every guest's screen makes on
  * that frame, all at once as the app does. It names the FIRST step that hit a limit
  * and why (`stats.mjs`). See README.md. It never runs by itself: a person points it at a server.
@@ -74,6 +74,36 @@ async function pool(items, limit, task) {
     })
   );
   return results;
+}
+
+/**
+ * Sockets opened at the same instant from this one machine. 25 lost 9 of the first 25 opens (2027-01-02,
+ * close code 1006 here, no upgrade in the server's access log): the failure was on the way out.
+ */
+const SOCKET_OPENS = 5;
+
+/**
+ * Every guest reads its own state at once, untimed for the verdict: what a phone does when the question
+ * opens, and what leaves it ONE open connection for its answer. Without it the timed answers are the
+ * first parallel requests of the run, and each pays a TCP and TLS handshake from this one machine:
+ * measured 2027-01-02, 50 cold requests took p50 2.4 s and p95 6.5 s (against dev AND against an
+ * unrelated public host), 50 reused ones 90 ms, and dev served the answers in 8 ms. Returns the
+ * reads' latencies, reported apart as `connect` so the cost stays visible.
+ */
+async function connectGuests(base, gameId, guests, players) {
+  const ms = [];
+  await Promise.all(
+    guests.map(async (g) => {
+      const r = await call(base, `/api/public/canaquiz/games/${gameId}/state`, { bearer: g.token });
+      if (r.ok) ms.push(r.ms);
+    })
+  );
+  if (ms.length < guests.length) {
+    log(
+      `step ${players}: ${guests.length - ms.length} of ${guests.length} connecting reads failed, their answers may pay a new connection`
+    );
+  }
+  return summarize(ms);
 }
 
 /** Opens a guest's gateway socket and records the time of every game frame it receives. */
@@ -158,7 +188,7 @@ export async function runStep(opts, players) {
     `step ${players}: ${guests.length} joined in ${Math.round(performance.now() - joinStarted)} ms`
   );
 
-  const sockets = await pool(guests, 25, (g, i) => openSocket(base, gameId, g, i));
+  const sockets = await pool(guests, SOCKET_OPENS, (g, i) => openSocket(base, gameId, g, i));
   const open = sockets.filter((s) => s.ok);
 
   const started = await call(base, `/api/canaquiz/games/${gameId}/start`, {
@@ -173,7 +203,9 @@ export async function runStep(opts, players) {
   const answerBody = answerFor(started.body.question);
   const answerMs = [];
   let answerFailures = 0;
+  let connect = summarize([]);
   if (answerBody) {
+    connect = await connectGuests(base, gameId, guests, players);
     await Promise.all(
       guests.map(async (g) => {
         const r = await call(base, `/api/public/canaquiz/games/${gameId}/answer`, {
@@ -218,6 +250,8 @@ export async function runStep(opts, players) {
     bearer: token,
     body: { from: 'question' },
   });
+  // The host's own round trip: what part of the fan-out lag is this machine reaching the server.
+  const nextMs = next.ms;
   if (!next.ok) log(`step ${players}: next refused (${next.status})`);
   await sleep(Math.min(10_000, 2000 + players * 10));
   // No more reads from here: the `end` below sends a frame too, and it is not part of this measure.
@@ -233,7 +267,9 @@ export async function runStep(opts, players) {
     joined: guests.length,
     joinFailures,
     join: summarize(guests.map((g) => g.joinMs)),
+    connect,
     answers: summarize(answerMs),
+    nextMs,
     answerFailures,
     fanout: summarize(fanoutMs),
     state: summarize(stateMs),
