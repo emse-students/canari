@@ -135,6 +135,22 @@ else
   fail "a disabled offsite was reported as a failure"
 fi
 
+# THE ANNOTATIONS ARE PUBLIC: no `::error::` line may carry an absolute path, whatever the finding.
+printf '\nno annotation carries a host path\n'
+annotations() { text_of "$(facts_for "$@")" | grep '^::error::'; }
+ANNOTATIONS="$(
+  annotations 'archive=' 'cercle_archive='
+  annotations "archive_epoch=$DAYS_AGO" "cercle_archive_epoch=$DAYS_AGO"
+  annotations 'rt_state=failed' 'rt_detail=cannot write /srv/canari-backups/x: denied' 'hv_state=unreadable' \
+    "hv_error=find: '/srv/mirror/dumps': Permission denied"
+)"
+if [ "$(printf '%s\n' "$ANNOTATIONS" | grep -c '^::error::')" -ge 6 ] &&
+  ! grep -qE "(^|[ '\"(=:])/[A-Za-z0-9_.]" <<<"$ANNOTATIONS"; then
+  pass "missing, stale, failed and unreadable findings name the backup, never a path"
+else
+  fail "an annotation carries a path (or none was raised): $ANNOTATIONS"
+fi
+
 printf '\nthe nightly restore test (restore-test.sh), as the report reads it\n'
 # -----------------------------------------------------------------------------
 expect "the newest archive FAILED its restore test" \

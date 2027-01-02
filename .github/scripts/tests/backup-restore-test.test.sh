@@ -26,6 +26,8 @@ fail() { FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$1"; }
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+REAL_RM="$(command -v rm)"
+export REAL_RM
 
 # --- the stub docker: `run` and `rm` are recorded, `exec ... psql` answers from the environment ---
 mkdir -p "$TMP/bin"
@@ -34,13 +36,19 @@ cat >"$TMP/bin/docker" <<'STUB'
 echo "docker $*" >>"$STUB_LOG"
 case "$1" in
   run)
-    case "$*" in *"--entrypoint rm"*) exit 0 ;; esac
+    case "$*" in *"--entrypoint rm"*)
+      [ -z "${STUB_RMC_RC:-}" ] || exit "$STUB_RMC_RC"
+      for a in "$@"; do case "$a" in *:/scratch) "$REAL_RM" -rf "${a%:/scratch}/pgdata" ;; esac; done
+      exit 0 ;;
+    esac
     exit "${STUB_RUN_RC:-0}" ;;
-  rm) exit 0 ;;
+  rm) exit "${STUB_CRM_RC:-0}" ;;
   image) exit "${STUB_IMAGE_RC:-0}" ;;
   ps)
     case "$*" in
-      *" -a "*) for n in ${STUB_STALE:-}; do echo "$n"; done ;;
+      *" -a "*name=*) [ -z "${STUB_EXISTS:-}" ] || echo abc123 ;;
+      *" -a "*) [ -z "${STUB_PS_A_RC:-}" ] || exit "$STUB_PS_A_RC"
+        for n in ${STUB_STALE:-}; do echo "$n"; done ;;
       *) [ -n "${STUB_DEAD:-}" ] || echo abc123 ;;
     esac
     exit 0 ;;
@@ -78,6 +86,22 @@ case "$1" in
 esac
 STUB
 chmod +x "$TMP/bin/docker"
+# A `rm` that, on demand, cannot delete a pgdata (or a directory still holding one): the files belong
+# to the database image's user. Only the stub removal container gets past it.
+cat >"$TMP/bin/rm" <<'STUB'
+#!/usr/bin/env bash
+if [ -n "${STUB_RM_FOREIGN:-}" ]; then
+  for a in "$@"; do
+    case "$a" in
+      -*) ;;
+      */pgdata) [ ! -e "$a" ] || exit 1 ;;
+      *) [ ! -e "$a/pgdata" ] || exit 1 ;;
+    esac
+  done
+fi
+exec "$REAL_RM" "$@"
+STUB
+chmod +x "$TMP/bin/rm"
 
 # --- an archive fixture: auth_db with two users, one queued message; authentik; media_meta ---
 make_archive() {
@@ -269,6 +293,53 @@ if grep -q 'docker rm -f canari-restore-test-111' "$CASE/docker.log" &&
 else
   fail "sweep scope wrong: $(cat "$CASE/docker.log")"
 fi
+printf '\nfiles of the database user, and removals that fail\n'
+run_case foreign STUB_RM_FOREIGN=1
+if [ "$RC" -eq 0 ] && grep -qE "docker run --rm --pull=never --network none --user 0 .* --entrypoint rm .* -rf /scratch/pgdata" "$CASE/docker.log" &&
+  grep -q 'removed the scratch directory' "$CASE/out.log" && ! grep -q 'ERROR' "$CASE/out.log" &&
+  [ -z "$(find "$CASE" -maxdepth 1 -name 'canari-restore-test-*')" ]; then
+  pass "when rm cannot delete pgdata, the removal container does, and the directory goes"
+else
+  fail "removal container path: rc=$RC $(cat "$CASE/out.log") / $(cat "$CASE/docker.log")"
+fi
+
+# `sweep_case NAME ENV...` runs --cleanup over one marked leftover that holds a pgdata.
+sweep_case() {
+  CASE="$TMP/case-$1"
+  shift
+  mkdir -p "$CASE/canari-restore-test-old/pgdata"
+  : >"$CASE/canari-restore-test-old/.canari-restore-test"
+  : >"$CASE/docker.log"
+  RC=0
+  env PATH="$TMP/bin:$PATH" STUB_LOG="$CASE/docker.log" HOME="$CASE" BACKUP_DIR="$CASE" BACKUP_SSH_HOST="" \
+    "$@" bash "$SCRIPT" --cleanup >"$CASE/out.log" 2>&1 || RC=$?
+}
+sweep_case stuck STUB_RM_FOREIGN=1 STUB_RMC_RC=125
+if [ "$RC" -ne 0 ] && [ -d "$CASE/canari-restore-test-old" ] &&
+  grep -q 'ERROR: the removal container failed' "$CASE/out.log" && grep -q 'ERROR: cannot remove the scratch directory' "$CASE/out.log"; then
+  pass "a leftover the removal container cannot delete (image not on the host) is an ERROR and non-zero"
+else
+  fail "a stuck leftover: rc=$RC $(cat "$CASE/out.log")"
+fi
+sweep_case nolist STUB_PS_A_RC=1
+if [ "$RC" -ne 0 ] && grep -q 'ERROR: cannot list the containers' "$CASE/out.log" && [ ! -e "$CASE/canari-restore-test-old" ]; then
+  pass "a failing docker ps is an ERROR and non-zero, and the directories are still swept"
+else
+  fail "a failing docker ps: rc=$RC $(cat "$CASE/out.log")"
+fi
+run_case stuckcontainer STUB_CRM_RC=1 STUB_EXISTS=1
+if grep -q 'ERROR: cannot remove the scratch container canari-restore-test-' "$CASE/out.log"; then
+  pass "a scratch container that cannot be removed on exit is logged as an ERROR"
+else
+  fail "a failed docker rm was swallowed: $(cat "$CASE/out.log")"
+fi
+run_case gonecontainer STUB_CRM_RC=1
+if grep -q 'decision: no scratch container to remove' "$CASE/out.log" && ! grep -q 'ERROR' "$CASE/out.log"; then
+  pass "a docker rm of a container already gone is not an ERROR"
+else
+  fail "an absent container: $(cat "$CASE/out.log")"
+fi
+
 run_case nofree RESTORE_TEST_UNPACK_FACTOR=1000000000
 must_fail "too little free space to unpack fails with a classified reason" "not enough free disk"
 NO_COPY=1 run_case nocopy

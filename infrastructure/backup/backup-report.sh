@@ -453,6 +453,10 @@ gather() {
   } >>"$out"
 }
 
+# scrub_paths TEXT replaces every absolute path in text this script did not write (a find error, a
+# restore test's detail) with "?": the annotations it reaches are public.
+scrub_paths() { printf '%s' "$1" | sed -E "s#(^|[[:space:]'\"(=:])/[^[:space:]'\":]*#\1?#g"; }
+
 # -------------------------------------------------------------------------------------------------
 # JUDGE - reads facts, prints the report, decides. Touches no host, so it is testable.
 # -------------------------------------------------------------------------------------------------
@@ -506,9 +510,9 @@ judge() {
   elif [ "$backup_daily" != "yes" ]; then
     finding "backup.sh is scheduled '${backup_cron}' but not daily on ${host} - this report only knows how to judge a daily run"
   elif [ -z "$archive" ]; then
-    finding "no canari-backup-*.tar.gz at all in ${backup_dir} on ${host}"
+    finding "no canari-backup-*.tar.gz at all in Canari's backup directory on ${host}"
   elif [ "$archive_epoch" -lt "$backup_expected" ]; then
-    finding "no archive since the run due $(at "$backup_expected") on ${host} - the newest is ${archive}; read ${backup_dir}/backup.log"
+    finding "no archive since the run due $(at "$backup_expected") on ${host} - the newest is ${archive}; read backup.log in Canari's backup directory"
   fi
 
   if [ -n "$archive" ]; then
@@ -567,9 +571,9 @@ judge() {
   elif [ "$cercle_daily" != "yes" ]; then
     finding "Le Cercle's backup.sh is scheduled '${cercle_cron}' but not daily on ${host} - this report only knows how to judge a daily run"
   elif [ -z "$cercle_archive" ]; then
-    finding "no cercle-backup-*.tar.gz at all in ${cercle_dir} on ${host}"
+    finding "no cercle-backup-*.tar.gz at all in Le Cercle's backup directory on ${host}"
   elif [ "$cercle_archive_epoch" -lt "$cercle_expected" ]; then
-    finding "no Le Cercle archive since the run due $(at "$cercle_expected") on ${host} - the newest is ${cercle_archive}; read ${cercle_dir}/backup.log"
+    finding "no Le Cercle archive since the run due $(at "$cercle_expected") on ${host} - the newest is ${cercle_archive}; read backup.log in Le Cercle's backup directory"
   fi
   if [ -n "$cercle_archive" ]; then
     case " $cercle_members " in
@@ -633,7 +637,7 @@ judge() {
     local who="$1" st="$2" ep="$3" ar="$4" de="$5" file="$6" rt_window=$((36 * 3600))
     case "$st" in
       absent) printf 'NOTICE: %s nightly restore test has never run on %s - no archive is yet PROVEN to restore.\n' "$who" "${host}" ;;
-      failed) finding "the restore test of ${ar:-an archive} FAILED at $(at "$ep") on ${host}: ${de:-no detail} - that archive does not restore" ;;
+      failed) finding "the restore test of ${ar:-an archive} FAILED at $(at "$ep") on ${host}: $(scrub_paths "${de:-no detail}") - that archive does not restore" ;;
       ok)
         printf '    restore test: %s restored at %s\n' "${ar:-?}" "$(at "$ep")"
         if [ "$ep" -gt "$now_epoch" ]; then
@@ -664,7 +668,7 @@ judge() {
     skipped) printf 'NOTICE: HYPERVISOR_MIRROR_DIR is empty - the hypervisor dump mirror is NOT checked.\n' ;;
     no-host) finding "HYPERVISOR_MIRROR_DIR is set but BACKUP_SSH_HOST is empty on ${host} - there is no offsite host to read the hypervisor dump mirror from" ;;
     bad-dir) finding "HYPERVISOR_MIRROR_DIR is not an absolute path - the hypervisor dump mirror cannot be read" ;;
-    unreadable) finding "the hypervisor dump mirror directory is unreadable on the offsite host: ${hv_error}" ;;
+    unreadable) finding "the hypervisor dump mirror directory is unreadable on the offsite host: $(scrub_paths "$hv_error")" ;;
     unreachable) finding "the offsite host cannot be reached from ${host} - the hypervisor dump mirror cannot be read" ;;
     *)
       printf '    hypervisor  : %s file(s), oldest %s, newest %s\n' "$hv_count" "$(at "$hv_oldest")" "$(at "$hv_newest")"

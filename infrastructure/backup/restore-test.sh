@@ -87,6 +87,8 @@ write_result() {
 # `remove_scratch_dir DIR` removes one scratch directory of THIS script: prefixed name, own marker,
 # owned by this account, not a link. PostgreSQL's files belong to the image's user, which this
 # account cannot delete: a throwaway container of the same image, as root, removes them.
+# INTENDED: a leftover found between a postgres digest bump on main and its deploy cannot be removed
+# (the image is not on the host yet and is never pulled): ERROR, non-zero, until the deploy.
 remove_scratch_dir() {
   local dir="$1" name="${1##*/}"
   case "$name" in "$CONTAINER_PREFIX"*) ;; *) return 0 ;; esac
@@ -114,7 +116,12 @@ remove_scratch_dir() {
 # shared host is removed. Non-zero when something of ours is still there. Logs names, never paths:
 # the cleanup step's output is public.
 sweep_stale() {
-  local name dir left=0
+  local name names dir left=0
+  # A listing that fails is not "nothing left". docker's stderr is not printed: public log.
+  if ! names="$(docker ps -a --filter "label=$OWN_LABEL" --format '{{.Names}}' 2>/dev/null)"; then
+    log "ERROR: cannot list the containers - a leftover scratch container may remain"
+    names="" left=1
+  fi
   while read -r name; do
     case "$name" in
       "$CONTAINER_PREFIX"*)
@@ -122,7 +129,7 @@ sweep_stale() {
         docker rm -f "$name" >/dev/null 2>&1 || { log "sweep: cannot remove $name"; left=1; }
         ;;
     esac
-  done < <(docker ps -a --filter "label=$OWN_LABEL" --format '{{.Names}}' 2>/dev/null)
+  done <<<"$names"
   for dir in "$RESTORE_TEST_SCRATCH_DIR/$CONTAINER_PREFIX"*; do
     [ -e "$dir" ] || continue
     remove_scratch_dir "$dir" || left=1
@@ -145,8 +152,16 @@ classify_psql_error() {
 
 cleanup() {
   log "cleanup: removing the scratch container and directory"
-  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-  [ -z "$WORK" ] || remove_scratch_dir "$WORK" || true
+  local still
+  if ! docker rm -f "$CONTAINER" >/dev/null 2>&1; then
+    # Not there (never started, or already gone with --rm) is not a failure; unknown is.
+    if still="$(docker ps -a -q --filter "name=^${CONTAINER}\$" 2>/dev/null)" && [ -z "$still" ]; then
+      log "decision: no scratch container to remove"
+    else
+      log "ERROR: cannot remove the scratch container $CONTAINER - it may hold a restored copy of the database"
+    fi
+  fi
+  [ -z "$WORK" ] || remove_scratch_dir "$WORK" || log "ERROR: the scratch directory of this run stays behind"
 }
 
 # `fail DETAIL` records the failure and stops: the exit status is the cron mail's, the file is the report's.
