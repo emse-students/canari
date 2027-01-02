@@ -1,32 +1,27 @@
-## P2 - Repeated server reads of the same answer: four measurements on dev and production
+## P2 - Repeated server reads of the same answer: one phone-log measurement and the readings
 
 target: 1.12.6
 
-Built, and described where it lives: the `key-package` expired-device loop ([key-package-pool](../protocols/key-package-pool.md#how-a-client-reads-a-key-package-404-and-which-answers-retire-an-invitation-floor-127)); `/api/version` ([auth](../frontend/modules/auth.md#how-many-get-apiversion-a-boot-and-a-return-cost-2026-12-20)); the avatar version on the presence answer ([core-service](../services/core-service-avatars.md#the-version-in-the-address-2026-12-17)); one `users/:id/groups` reader per pending-invitations pass ([group lifecycle](../frontend/modules/chat-group-lifecycle.md)); the per-salon `unread-count` ([chat-unread-counts](../frontend/modules/chat-unread-counts.md#a-salons-badge-the-server-counts-this-device-merges)); `Cache-Control: private, no-cache` on the per-group reads and four social-service reads.
+The measurements of the server side are taken and recorded, and the one defect they found (the native
+apps never got a 304) is fixed: [chat-delivery](../services/chat-delivery-api.md#per-group-reads-revalidate-and-what-that-saves-measured-2027-01-02),
+[mobile](../frontend/mobile.md#the-delivery-clients-reads-are-the-webviews-too-2027-01-02).
 
-**BUILT (2026-12-24): `Cache-Control: private, no-cache` on four per-group reads.** `users/:id/groups`,
-`groups/:id/user-members`, `groups/:id/revoked-leaves` and `groups/:id/exclusions` carry it
-(`utils/revalidate.ts`, asserted by `members.controller.revalidate.spec.ts`; the test fails without the decorators).
-Why a 304 is safe: `no-cache` is "store, then ask before every reuse", never `max-age`; the handler (auth guard,
-membership check, DB read) still runs on every request, so a refusal still wins and a caller never decides on an
-answer older than its request; Express's weak ETag is computed on the exact serialized body, and a body that differs
-by user or by `?for=` is a different URL or a different body, so it cannot be a 304 across them. Nginx cannot hide it:
-the `/api/mls/` location in `Dockerfile.frontend` sets no `add_header` and no `proxy_hide_header`. What a 304 saves is
-wire bytes (a boot of 33 groups: 443 KB of `revoked-leaves` bodies), not the server's reads. **Left alone, on
-purpose:** `groups/:id` (its caller reads it `no-store` because the answer's `Date` is the server's clock NOW, which
-a 304 would not carry as a fresh fact; no header is added there) and the pull (`no-store`, paging headers).
-`users/:id/groups` is read for its `Date` too (`noteServerTime`): a browser merges the 304's own `Date` into the
-stored answer, which is still a time after every name the unchanged body returns. **Read 2026-12-24 on dev `1.12.3-alpha.3` (`dev.90caf2c`), W1, two reloads in a row, wire status from `Network.responseReceivedExtraInfo`:** `users/:id/groups` 3 of 3 requests per boot answered 304 with `If-None-Match` sent and an ETag; `groups/:id/revoked-leaves` 33 per boot, 26 answered 304 (INM sent) and 7 answered 200 (no INM sent, see the cause below); `groups/:id/user-members` 16 of 16 304s over two passes of opening 8 conversations; `groups/:id/exclusions` fired once (first boot, 200 with INM sent) and not again, so its 304 is NOT yet observed. Every response of the four families carried `Cache-Control: private, no-cache` and an ETag. `groups/:id` was never requested in a boot or a conversation open, so its unchanged state is read from code only (no decorator on it). **The 7 without `If-None-Match` are the groups whose tree sends the chunked POST, and that is the cause (read 2026-12-24, 3 boots, same 7 every time).** Exactly the 7 groups that also show `GET>POST` in a boot (`postRevokedLeaves`, `mlsDeliveryApi.ts`, "a leaf in neither list is asked through the chunked POST") answer their GET without a validator; the other 26 are `GET` only and 304. Both go to the SAME URL `/api/mls/groups/:id/revoked-leaves`, and an unsafe method on a URL invalidates the stored GET entry of that URL (RFC 9111 section 4.4), so the browser discards the copy the previous boot stored and the next GET carries nothing to revalidate. Their ETag is stable between boots (checked on two reloads), so the body is the same: the 7 are a full 200 per boot only because of the POST, a bandwidth cost of 7 of 33 bodies (about 16 KB on the wire per boot, 1.5 to 2.8 KB each). The request shape of the 7 is identical to the 26 (same headers, no `cache:` option, `initiator: script`), so it is not a code path bypassing the cache and not a different URL. **Fixed (2026-12-24, this entry's second pull request):** the POST now goes to `.../revoked-leaves?by=body` (the server ignores the query, old builds too), so it no longer invalidates the GET's stored copy; the 7 groups revalidate like the other 26. Asserted by `mlsDeliveryApi.revokedLeaves.test.ts` (the POST url differs from the GET url on the same path; it fails without the query). Reading owed: the same 3-boot dev read, the 7 groups answering 304.
+**Measurement left: spent key packages.** `processPendingInvitations` claims the device's package before
+the Add is staged, so an Add that fails and leaves the row `pending` has spent it. The server saw no
+claim in the window read, so there was nothing to judge. It needs a day with an Add and the inviting
+phone's log (the lead's Mi 9T pass,
+[decision](../decisions/2027-01-01/the-leads-decisions-of-2027-01-01.md)): per (group, device), count
+the `[PENDING] Add of <device> ... refused`, `Epoch moved under the Add` and `Add error` lines against
+the access log's claiming `key-package` 200s. A pair repeating across sweeps is the leak; the fix is
+then to keep the claimed package for the session, a design to write with that reading.
 
-**Decided, closed (2026-12-24).** The three `users/:id/groups` reads of one boot (catch-up classification, connection sweep, group discovery) are NOT merged: they run one after another and the sweeps PURGE on absence, so none may be served a snapshot older than its pass; each is a 304 now. The stream-back `unread-counts` stays: the first was sent with the stream down and proves no last-message id (`streamUpAtSend`); waiting for the other would be a timer.
+**Readings owed (delivery reads through the WebView):** on the Mi 9T and the iPhone, on the first build
+carrying it: sign in, open a conversation and a salon, send and receive, then start the app twice. The
+access log shows `users/:id/groups` answered 304 to the phone, and the log shows no `[STUCK_READ]`,
+CORS or "unreachable" line. On a pending rename the server clock is still read (`Date` is exposed).
 
-**What is left: four measurements, none of them code.** Each is read-only; the lead runs them and deletes this entry when the answers are in.
-
-1. **`key-package` 200s (spent packages).** `processPendingInvitations` claims the device's package BEFORE the Add is staged, so an Add that fails and leaves the row `pending` (`admit_refused`, `Epoch moved under the Add`, `AddAbortedError`, `Add error`) has spent it. Read one day of the bench or owner phone logs: per (group, device), count the `[PENDING] Add of <device> to <group> refused: the server does not admit`, `[PENDING] Epoch moved under the Add for <device>` and `[PENDING] Add error for <device>` lines against the delivery log's `key-package` 200s for that device. A (device, group) pair repeating across sweeps is the leak; the fix is then to keep the claimed package for the session and reuse it, a design to write with that reading.
-2. **`revoked-leaves` after the `?by=body` fix.** On dev, reload the web client three times with one account in 30 or more groups, read wire status from CDP `Network.responseReceivedExtraInfo`: every `GET .../revoked-leaves` should be a 304 with `If-None-Match` sent (before: 7 of 33 were full 200s).
-3. **`exclusions` and `groups/:id`.** Neither fires on a plain boot. `exclusions` needs two history exchanges in one group (a new device joining while a member is online); `groups/:id` is the recovery seam (`[READD] ... getGroupMeta`, every 5 minutes per group not ready). Reproduce with the group a new device never joins, and count 200/304 for `exclusions`; `groups/:id` carries no decorator by design (its `Date` is the server clock now), so only its repeat count is read.
-4. **Production, once, the same families.** From the delivery service's request log of one day, count per client and route `GET groups/:id`, `users/:id/groups`, `.../user-members`, `.../revoked-leaves` and the `key-package` 200s against distinct URLs (the 2026-12-16 baseline: 2 056/730, 1 722/271, 929/220, 629/344, key-package 344 repeats), and the share of each answered 304 once `1.12.3` is the stable. Aggregate counts only, no account or address in what is written back.
-
-**State 2027-01-01:** measurements 1 to 3 need a debug build on the Mi 9T (or CDP on dev) and are taken in the lead's ONE Mi 9T performance pass on `1.12.6-alpha.1` or later ([decision](../decisions/2027-01-01/the-leads-decisions-of-2027-01-01.md)); measurement 4 is a read-only production log count, taken a few days after the `1.12.5` deploy (production since 2027-01-01).
-
-**Readings owed (`/api/version`, built):** on the bench phones, a return from the identity provider's browser (Custom Tab on Android, ASWebAuthenticationSession on iOS) fires exactly one `/api/version`; and on the Mi 9T, leaving the app and coming back fires exactly one. **Owed (unread-counts):** open a salon on a second device of the same account while the first is idle and confirm one `GET /api/channels/:channelId/unread-count`, no batch.
+**Readings owed (`/api/version`, built):** on the bench phones, a return from the identity provider's
+browser (Custom Tab on Android, ASWebAuthenticationSession on iOS) fires exactly one `/api/version`; and
+on the Mi 9T, leaving the app and coming back fires exactly one. **Owed (unread-counts):** open a salon on
+a second device of the same account while the first is idle and confirm one
+`GET /api/channels/:channelId/unread-count`, no batch.

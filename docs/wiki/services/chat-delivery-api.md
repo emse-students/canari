@@ -214,3 +214,42 @@ a `uuid` is not one, before any other guard. The mechanism and its reasons are s
   [chat-delivery-internal](chat-delivery-internal.md)
 - [mls-protocol](../protocols/mls-protocol.md), [key-package-pool](../protocols/key-package-pool.md)
 - [nestjs-framework](nestjs-framework.md)
+
+## Per-group reads revalidate, and what that saves (measured 2027-01-02)
+
+`users/:id/groups`, `groups/:id/user-members`, `.../revoked-leaves` and `.../exclusions` answer
+`Cache-Control: private, no-cache` with Express's ETag (`utils/revalidate.ts`, asserted by
+`members.controller.revalidate.spec.ts`). `no-cache` is "store, then ask before every reuse", never
+`max-age`: the guard, the membership check and the DB read still run, so a refusal still wins. A 304
+saves wire bytes, not server reads. `groups/:id` carries no header on purpose: its `Date` is the
+server's clock now. The `revoked-leaves` POST goes to `?by=body`, because an unsafe method drops the
+stored GET of the same URL (RFC 9111 section 4.4).
+
+The three `users/:id/groups` reads of one boot are not merged: the sweeps purge on absence, so none
+may read a snapshot older than its own pass.
+
+**Production 1.12.5**, the frontend's access log (the delivery log holds no status), 2027-01-01 00:16Z
+to 2027-01-02 09:47Z (33.5 h). "Native" is the user agent `tauri-plugin-http` (every phone and desktop
+build). "Client" is address plus user agent, so two devices behind one address count once.
+
+| `GET` | requests / distinct URLs (client+URL) | 304 | native: 304 | web: 304 |
+| --- | --- | --- | --- | --- |
+| `users/:id/groups` | 2305 / 98 (171) | 1176 | 0 of 1108 | 1176 of 1197 |
+| `groups/:id/user-members` | 88 / 5 (9) | 32 | 0 of 54 | 32 of 34 |
+| `groups/:id/revoked-leaves` | 248 / 22 (169) | 4 | 0 of 243 | 4 of 5 |
+| `groups/:id` | 40 / 6 (7) | 0 | 0 of 40 | none sent |
+| `groups/:id/exclusions` | 0 | - | - | - |
+| `devices/:u/:d/key-package`, claiming | 0 (34 peeks) | - | - | - |
+
+- **The native apps never revalidated**: `plugin-http` has no HTTP cache. 958 of the 1108
+  `users/:id/groups` reads repeated a URL and got a 200 of the same size. Fixed by sending the delivery
+  client's reads through the WebView ([mobile](../frontend/mobile.md#the-delivery-clients-reads-are-the-webviews-too-2027-01-02)).
+- `groups/:id` repeated 33 times, 23 of them within 10 minutes: the recovery seam asking again for a
+  group not ready, by design. The 2026-12-16 baseline (another window, so not comparable one to one)
+  was 2056 requests for 730 URLs.
+- No `key-package` claim at all in the window, and every one of the later roster reads was a peek: the
+  spent-package loop had nothing to spend.
+
+**Dev**, same day, 08:32Z to 09:50Z: web `revoked-leaves` 43 of 45 answered 304 beside 163 `?by=body`
+POSTs (native 0 of 70); web `users/:id/groups` 18 of 21; web `user-members` 12 of 12; `exclusions` 2
+requests for 2 URLs; no `key-package` claim.
