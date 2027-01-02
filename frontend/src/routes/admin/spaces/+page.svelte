@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AdminPageHeader from '$lib/components/admin/AdminPageHeader.svelte';
   import { Log } from '$lib/utils/Log';
   import { onDestroy, onMount } from 'svelte';
   import { goto } from '$app/navigation';
@@ -295,23 +296,22 @@
 </script>
 
 <div class="space-y-6">
-  <header class="flex items-start gap-3">
-    <span class="bg-accent/15 text-cn-dark flex h-10 w-10 items-center justify-center rounded-xl">
-      <Layers size={20} />
-    </span>
-    <div class="min-w-0 flex-1">
-      <h2 class="text-text-main text-lg font-bold">{m.admin_spaces_title()}</h2>
-      <p class="text-text-muted mt-0.5 text-sm">{m.admin_spaces_subtitle()}</p>
-    </div>
-    <Button
-      variant={creating ? 'secondary' : 'primary'}
-      aria-expanded={creating}
-      onclick={() => (creating = !creating)}
-    >
-      {#if creating}<X size={16} />{:else}<Plus size={16} />{/if}
-      {creating ? m.common_cancel_button() : m.admin_entity_create_open()}
-    </Button>
-  </header>
+  <AdminPageHeader
+    icon={Layers}
+    title={m.admin_spaces_title()}
+    description={m.admin_spaces_subtitle()}
+  >
+    {#snippet actions()}
+      <Button
+        variant={creating ? 'secondary' : 'primary'}
+        aria-expanded={creating}
+        onclick={() => (creating = !creating)}
+      >
+        {#if creating}<X size={16} />{:else}<Plus size={16} />{/if}
+        {creating ? m.common_cancel_button() : m.admin_entity_create_open()}
+      </Button>
+    {/snippet}
+  </AdminPageHeader>
 
   {#if creating}
     <AdminEntityCreateForm {onCreated} />

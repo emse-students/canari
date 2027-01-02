@@ -218,6 +218,8 @@ release of its own), no look at `/admin` itself.
 
 **The "Identifiants" row is built** (the Lydia credentials branch): `payments/credentials` under `payments` in `platformSections.ts`, component `CredentialsSection`, its hub line read from `lydiaCredentialsState.svelte.ts`. No switch was removed (decision 2). The journal reads a setting by its picker's label and a mode by its option label (`platformJournalLabels.ts`, typed over the config keys; an unknown field or value shows as the server spelled it and logs).
 
+**Every admin page header is `lib/components/admin/AdminPageHeader.svelte`** (2027-01-02): the icon tile is `shrink-0`, title and sentence wrap, and a page action drops below them when there is no room. Five hand-written copies had squashed the tile to a sliver at a doubled font (Mi 9T). Pinned by `AdminPageHeader.svelte.test.ts`.
+
 ## 4. Owed
 
-A look at the hub and two sections on a phone and a desktop, light and dark, at a doubled root font.
+Light and dark passed on the Mi 9T on 2027-01-02; the doubled-font look is owed again ([entry](../backlog.d/admin-platform-redesign.md)).

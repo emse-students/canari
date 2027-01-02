@@ -47,8 +47,8 @@
 
 <section class="space-y-5">
   <header class="flex items-center gap-3">
-    <Database size={22} class="text-accent-icon" />
-    <h1 class="text-text-main text-xl font-bold">{m.admin_database_title()}</h1>
+    <Database size={22} class="text-accent-icon shrink-0" />
+    <h1 class="text-text-main min-w-0 text-xl font-bold break-words">{m.admin_database_title()}</h1>
   </header>
 
   <p class="text-text-muted text-sm leading-relaxed">{m.admin_database_intro()}</p>

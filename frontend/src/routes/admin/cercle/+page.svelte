@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AdminPageHeader from '$lib/components/admin/AdminPageHeader.svelte';
   import { intlLocale } from '$lib/utils/intlLocale';
   import { resolve } from '$app/paths';
   import { onMount } from 'svelte';
@@ -295,15 +296,11 @@
 
 {#if ready}
   <div class="space-y-6">
-    <header class="flex items-start gap-3">
-      <span class="bg-accent/15 text-cn-dark flex h-10 w-10 items-center justify-center rounded-xl">
-        <Wallet size={20} />
-      </span>
-      <div>
-        <h2 class="text-text-main text-lg font-bold">{m.admin_cercle_title()}</h2>
-        <p class="text-text-muted mt-0.5 text-sm">{m.admin_cercle_subtitle()}</p>
-      </div>
-    </header>
+    <AdminPageHeader
+      icon={Wallet}
+      title={m.admin_cercle_title()}
+      description={m.admin_cercle_subtitle()}
+    />
 
     {#if error}
       <div class="border-red-err/30 bg-red-err/10 text-red-err rounded-xl border px-4 py-3 text-sm">

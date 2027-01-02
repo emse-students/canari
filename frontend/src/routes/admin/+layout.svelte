@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AdminPageHeader from '$lib/components/admin/AdminPageHeader.svelte';
   import { resolve } from '$app/paths';
   import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
@@ -105,17 +106,12 @@
         label={m.common_back_to({ label: m.admin_dashboard_link() })}
       />
 
-      <header class="flex items-start gap-3">
-        <span
-          class="bg-accent/20 text-cn-dark flex h-11 w-11 items-center justify-center rounded-2xl"
-        >
-          <Shield size={22} />
-        </span>
-        <div>
-          <h1 class="text-text-main text-xl font-bold">{scope.title()}</h1>
-          <p class="text-text-muted mt-0.5 text-sm">{scope.description()}</p>
-        </div>
-      </header>
+      <AdminPageHeader
+        variant="console"
+        icon={Shield}
+        title={scope.title()}
+        description={scope.description()}
+      />
     {:else if trail}
       <Breadcrumb crumbs={trail} />
       <!-- The console acts on the server's CURRENT view: a verdict is never queued (decision 12 of

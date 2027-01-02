@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AdminPageHeader from '$lib/components/admin/AdminPageHeader.svelte';
   import { resolve } from '$app/paths';
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { Log } from '$lib/utils/Log';
@@ -122,15 +123,7 @@
 
 {#if ready}
   <div class="space-y-8">
-    <header class="flex items-start gap-3">
-      <span class="bg-accent/15 text-cn-dark flex h-10 w-10 items-center justify-center rounded-xl">
-        <Map size={20} />
-      </span>
-      <div>
-        <h2 class="text-text-main text-lg font-bold">{m.carte_title()}</h2>
-        <p class="text-text-muted mt-0.5 text-sm">{m.carte_subtitle()}</p>
-      </div>
-    </header>
+    <AdminPageHeader icon={Map} title={m.carte_title()} description={m.carte_subtitle()} />
 
     {#if error}
       <p class="text-sm text-red-500" role="alert">{error}</p>
