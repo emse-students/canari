@@ -32,6 +32,16 @@ The server names no encrypted picture, so a device offline past the queue's rete
 
 **The list never overrides a frame's picture** (delta review): between a frame and its `PATCH` the list still serves the older public picture, and a null once the row is sealed. A row a frame dated (or sealed) yields only to a public picture the list DATES later than its own statement (an older client's set the device missed); a null never wipes it. Undated rows follow the list, as they always did.
 
+## A removed member: no re-key (decided 2027-01-01, reversible)
+
+Removing a member does NOT re-encrypt the current picture, as it does not re-encrypt the attachments
+already sent. The removed member holds the key of a picture they have already seen, so a fresh key over
+the same image would hide nothing from them. Every LATER statement travels in a frame of an epoch they
+cannot read, and no join push or register answer is sent to them. A re-upload by the remover would
+also move the object to the remover's account, against the owner's rule that the picture leaves with
+the member who put it there. A member who wants the group to show something the removed one never saw
+sets a new picture.
+
 ## Ordering: the rules of a group rename
 
 The logic is `groupImage.ts`, a pure module with its own tests, modelled on `groupName.ts`.

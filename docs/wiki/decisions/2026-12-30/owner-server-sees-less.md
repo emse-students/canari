@@ -19,7 +19,7 @@ payments or recovery need).
 4. **Group pictures are encrypted like attachments, then community photos** once the sealed names E3 and
    E4 have shipped. **Community photos (owner, 2026-12-30: "Chiffree, plus une miniature si listee"):**
    the photo is always sealed for members; a small thumbnail readable by the server exists only for a
-   community that opts into being listed in search. Backlog: [group-pictures-encrypted](../../backlog.d/group-pictures-encrypted.md),
+   community that opts into being listed in search. Backlog: [sealed group pictures](../../protocols/sealed-group-pictures.md),
    [community-photos-encrypted](../../backlog.d/community-photos-encrypted.md).
 5. **Salon mentions are decided on the device, like groups,** after the sealed names and nicknames. The
    server then no longer tells who is mentioned; the "Mentions" counter is computed on the phone.

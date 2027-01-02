@@ -209,7 +209,14 @@
           conversation la reçoivent. Un pseudo donné à un membre dans une conversation voyage
           chiffré comme un message et n'est jamais lu par le serveur : il est gardé sur les
           appareils des membres, avec qui l'a défini et quand, effacé de l'appareil à la
-          déconnexion, et il n'apparaît jamais dans une notification.
+          déconnexion, et il n'apparaît jamais dans une notification. La photo d'un groupe mise par
+          une application à jour (à partir de la version 1.12.6) est chiffrée sur votre appareil
+          comme une pièce jointe : le serveur ne garde qu'un fichier qu'il ne peut pas ouvrir, avec
+          son identifiant et l'heure du changement, et sa clé ne voyage que dans les messages
+          chiffrés du groupe. Elle part avec le compte du membre qui l'a mise, et le groupe reprend
+          alors ses initiales ; remplacée ou retirée, elle suit la durée de conservation des pièces
+          jointes. Une photo de groupe mise par une application plus ancienne reste lisible par le
+          serveur tant qu'elle n'est pas remplacée.
         </dd>
       </div>
       <div>
