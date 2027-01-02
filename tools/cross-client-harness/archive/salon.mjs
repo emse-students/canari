@@ -43,7 +43,7 @@ import { awaitUserRouting, channelIdOf, communityChannels, communityMemberIds, c
 import { COMMIT_POST, closeSeats, deviceIdOf, displayNameOf, observersOf, openSeats, userOf } from '../mlsrow.mjs';
 import { errorDetail, finishObserved, record } from '../results.mjs';
 import { composeVerdict, invariantDetail, rowGroupName } from '../rowkit.mjs';
-import { HELD_DEPARTURE_HOLD_MS, NAMED, SALON_ROWS, heldDepartureFlow, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceOrderOwn, kickRaceNarration, kickRaceRefusals, leafSeatDiff, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn } from '../salonrows.mjs';
+import { HELD_DEPARTURE_HOLD_MS, NAMED, SALON_ROWS, heldDepartureFlow, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceOrderOwn, kickRaceNarration, kickRaceRefusals, leafDumpNarration, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn, treeAgainstSeats } from '../salonrows.mjs';
 import { PRIVACY_REFUSED_EXCEEDS_ACTOR_NARRATION, SEAT_BOOT_NARRATION, atLevels, consoleEntries } from '../watch.mjs';
 
 const argv = process.argv.slice(2);
@@ -136,28 +136,6 @@ function departedCount(groupId, userId) {
 async function seatIn(c, device) {
   await openChannel(seats.seat[device].cx, c.community, c.salon);
   return awaitUserRouting(c.channelId, c.user[device], true, 60_000);
-}
-
-/**
- * The key group's tree as `cx` holds it beside the server's seats, re-read until they agree or 30 s
- * pass (the tree follows the rows by a commit); the last read is judged either way. A build without the
- * hook throws: the row cannot be judged on it, and a count read elsewhere would not stand in for the
- * identities.
- */
-async function treeAgainstSeats(cx, channelId) {
-  let seen = { leaves: null, seatRows: [] };
-  console.log(`[RM-5] closing: reading the key group's leaves against the server's seats`);
-  await pollFact(
-    async () => {
-      const dist = salonDistribution(channelId);
-      const leaves = await evaluate(cx, `typeof window.__canariMlsLeaves === 'function' ? window.__canariMlsLeaves(${JSON.stringify(dist.groupId)}) : null`);
-      if (leaves === null) throw new Error('this build has no window.__canariMlsLeaves (needs 1.12.3 or later)');
-      seen = { leaves, seatRows: dist.devices };
-      return leafSeatDiff(leaves, dist.devices).ok;
-    },
-    { timeoutMs: 30_000, everyMs: 1000 }
-  );
-  return seen;
 }
 
 /** A seat that is not the community's yet joins it by the row's link. */
@@ -403,7 +381,15 @@ const ACTIONS = {
       await openChannel(seats.seat.W1.cx, c.community, c.salon);
       await send(seats.seat.W1.cx, marker);
       closing.readable = !!(await awaitMessage(seats.seat[S].cx, marker, 30_000));
-      Object.assign(closing, await treeAgainstSeats(subjectW.cx, c.channelId));
+      console.log(`[RM-5] closing: reading the key group's leaves against the server's seats`);
+      Object.assign(
+        closing,
+        await treeAgainstSeats({
+          readDist: () => salonDistribution(c.channelId),
+          readLeaves: (groupId) => evaluate(subjectW.cx, `typeof window.__canariMlsLeaves === 'function' ? window.__canariMlsLeaves(${JSON.stringify(groupId)}) : null`),
+          poll: (fact) => pollFact(fact, { timeoutMs: 30_000, everyMs: 1000 }),
+        })
+      );
     } catch (e) {
       closing.error = String(e?.message ?? e).slice(0, 200);
     }
@@ -540,6 +526,8 @@ try {
     const r = kickRaceRefusals(kick);
     refusals[spec.granter] = r.granter;
     refusals[spec.subject] = r.subject;
+    // THE CLOSING LEAF DUMP IS OUR OWN PROBE, run on the subject's seat alone.
+    if (groupId) logs[spec.subject] = [...narration, leafDumpNarration(groupId)];
   }
   const observers = await observersOf(seats, { provoked: out.records ?? {}, logs, refusals });
   await finishObserved(

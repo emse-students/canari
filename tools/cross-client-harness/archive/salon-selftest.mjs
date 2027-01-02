@@ -7,7 +7,8 @@
  *
  *   bun archive/salon-selftest.mjs
  */
-import { HELD_DEPARTURE_BUDGETS, HELD_DEPARTURE_HOLD_MS, NAMED, SALON_ROWS, heldDepartureFlow, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceNarration, kickRaceOrderOwn, kickRaceRefusals, leafSeatDiff, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn } from '../salonrows.mjs';
+import { HELD_DEPARTURE_BUDGETS, HELD_DEPARTURE_HOLD_MS, NAMED, SALON_ROWS, heldDepartureFlow, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceNarration, kickRaceOrderOwn, kickRaceRefusals, leafDumpNarration, leafSeatDiff, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn, treeAgainstSeats } from '../salonrows.mjs';
+import { ignoringExpectedLog } from '../watch.mjs';
 
 let failures = 0;
 const ok = (label, cond) => {
@@ -137,6 +138,36 @@ ok('RM-5 closing: a leaf beyond every seat still fails beside them', failing(kic
 ok('RM-5 closing: a revoked row of the subject fails', failing(kickRaceClosingOwn({ ...withStale, subjectRows: [...withStale.subjectRows, { deviceId: 'x', status: 'revoked' }] })) === 1);
 ok('RM-5 closing: unread fails', failing(kickRaceClosingOwn({ ...closed, readable: false })) === 1);
 ok('RM-5 closing: a thrown gesture fails', failing(kickRaceClosingOwn({ ...closed, error: 'x' })) === 1);
+
+// The probe's own line, through the real filter.
+{
+  const G = 'abcdef12-0000-0000-0000-000000000000';
+  const line = 'debug: [MLS] leaf dump requested for group abcdef12';
+  const left = (entry, bucket = 'unexplained') =>
+    ignoringExpectedLog({ errors: [], warnings: [], unexplained: [], wsEvents: [], badHttp: [], exceptions: [], severe: [], [bucket]: [entry] }, [leafDumpNarration(G)])[bucket].length;
+  ok('leaf dump: our probe line at debug is forgiven', left(line) === 0);
+  ok('leaf dump: the same line for another group stays', left('debug: [MLS] leaf dump requested for group 12345678') === 1);
+  ok('leaf dump: the same line at warn stays', left(line.replace('debug:', 'warning:')) === 1);
+  ok('leaf dump: the same words in the warnings bucket stay', left(line.slice('debug: '.length), 'warnings') === 1);
+}
+
+// treeAgainstSeats, with a poll of three reads.
+{
+  const poll = async (fact) => {
+    for (let i = 0; i < 3; i++) if (await fact()) return;
+  };
+  const rows = [seat(U1, 'd0'), seat(U4, 'd1')];
+  const run = async (dumps) => {
+    let n = 0;
+    const seen = await treeAgainstSeats({ readDist: () => ({ groupId: 'g', devices: rows }), readLeaves: async () => dumps[Math.min(n++, dumps.length - 1)], poll });
+    return { n, diff: leafSeatDiff(seen.leaves, seen.seatRows) };
+  };
+  const later = await run([[leafOf(rows[0])], rows.map(leafOf)]);
+  ok('treeAgainstSeats: agreement on a later read passes and stops reading', later.diff.ok && later.n === 2);
+  const never = await run([[leafOf(rows[0])]]);
+  ok('treeAgainstSeats: a timeout returns the last read, which fails', !never.diff.ok && never.diff.missing.length === 1 && never.n === 3);
+  ok('treeAgainstSeats: a build without the hook throws', await run([null]).then(() => false, (e) => /__canariMlsLeaves/.test(e.message)));
+}
 
 // RM-5 with a chosen order (--order): the key-group reading.
 const refusedAt = (level) => ({ refused: [{ level }], notAdmitted: 0, loud: 0 });

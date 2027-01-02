@@ -257,6 +257,42 @@ export function leafSeatDiff(leaves, rows) {
   return { ok: !stray.length && !missing.length, unread: false, leaves: leaves.length, seats: seats.length, stray, missing };
 }
 
+/**
+ * The key group's tree beside the server's seats, re-read until they agree or the poll gives up (the
+ * tree follows the rows by a commit). The LAST read is returned either way, for the judge. A null tree
+ * means the build has no hook and throws: nothing else stands in for the identities.
+ *
+ * @param {object} io
+ * @param {() => {groupId: string, devices: object[]}} io.readDist the server's rows, re-read each time
+ * @param {(groupId: string) => Promise<string[]|null>} io.readLeaves the client's dump, null without the hook
+ * @param {(fact: () => Promise<boolean>) => Promise<unknown>} io.poll repeats `fact` until true or its deadline
+ * @returns {Promise<{leaves: string[]|null, seatRows: object[]}>}
+ */
+export async function treeAgainstSeats({ readDist, readLeaves, poll }) {
+  let seen = { leaves: null, seatRows: [] };
+  await poll(async () => {
+    const dist = readDist();
+    const leaves = await readLeaves(dist.groupId);
+    if (leaves === null) throw new Error('this build has no window.__canariMlsLeaves (needs 1.12.3 or later)');
+    seen = { leaves, seatRows: dist.devices };
+    return leafSeatDiff(leaves, dist.devices).ok;
+  });
+  return seen;
+}
+
+/**
+ * OUR OWN PROBE'S NARRATION: reading the tree through `window.__canariMlsLeaves` makes the page say
+ * `[MLS] leaf dump requested for group <8>` at `debug` inside the row's window. Forgiven at that
+ * level only, for the row's own key group only; the dump's failure is a `warn` with other words and
+ * stays dirt. For the seat the probe runs on, nowhere else.
+ *
+ * @param {string} groupId the salon's key group
+ */
+export function leafDumpNarration(groupId) {
+  const s = String.raw`^\[MLS\] leaf dump requested for group ${anyOf([groupId])}$`;
+  return { levels: ['debug'], re: new RegExp(s), toString: () => `debug: ${s}` };
+}
+
 /** The assertion's wording: counts, then each offender as an 8-character user and device prefix. */
 function describeLeafSeatDiff(d) {
   if (d.unread) return `the tree could not be read (${d.seats} seated device(s))`;
