@@ -15,6 +15,11 @@ export interface LoadGenerations {
   begin(key: string): number;
   /** Whether the load that `begin` numbered `generation` is still the latest started for `key`. */
   isLatest(key: string, generation: number): boolean;
+  /**
+   * The generation of the latest load started for `key`, `undefined` before the first. A reader
+   * that is not itself a load snapshots it: a change means a load started meanwhile.
+   */
+  latestOf(key: string): number | undefined;
 }
 
 /** Creates an empty tracker. One per owner of the loads it orders. */
@@ -26,6 +31,9 @@ export function createLoadGenerations(): LoadGenerations {
       counter += 1;
       latest.set(key, counter);
       return counter;
+    },
+    latestOf(key) {
+      return latest.get(key);
     },
     isLatest(key, generation) {
       return latest.get(key) === generation;

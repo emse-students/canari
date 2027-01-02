@@ -105,18 +105,6 @@ describe('readLandingPreview', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
   });
-
-  it('has nothing to draw for a community salon, whose history is never stored', async () => {
-    const { storage, calls } = fakeStorage();
-    const out = await readLandingPreview({
-      storage,
-      deviceKeyB64: 'a2V5',
-      userId: USER,
-      targetId: 'channel_x',
-    });
-    expect(out).toBe('channel');
-    expect(calls).toEqual([]);
-  });
 });
 
 describe('the landing preview in the conversation store', () => {

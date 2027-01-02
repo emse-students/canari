@@ -131,6 +131,10 @@ export class SealedNicknameWriterService {
                 $8::bytea, $9::bytea, $10::bytea, 'pending', now()
           WHERE $3::bigint > COALESCE(${current}, 0)
             AND $3::bigint <= COALESCE(${current}, 0) + ${SEALED_NICKNAME_MAX_COUNTER_STEP}
+            -- NEVER AHEAD OF THE ROW: stored, such a record would come to mirror it once a later
+            -- write (a clear included) moved the revision up. A gone row passes to the foreign key.
+            AND $6::bigint <= COALESCE(
+              (SELECT "nicknameRev" FROM channel_members WHERE id = $2::uuid), $6::bigint)
          ON CONFLICT ("memberId", "status")
          DO UPDATE SET "counter" = EXCLUDED."counter", "sessionId" = EXCLUDED."sessionId",
            "minterUserId" = EXCLUDED."minterUserId", "basedOnPlainRev" = EXCLUDED."basedOnPlainRev",
@@ -169,6 +173,7 @@ export class SealedNicknameWriterService {
       throw err;
     }
     if (rows.length === 0) {
+      await this.refuseAheadOfRow(workspaceId, body.memberId, body.basedOnPlainRev);
       const floor = await this.floorCounter(this.records.manager, body.memberId);
       const jump = body.counter > floor;
       this.logger.warn(
@@ -193,6 +198,33 @@ export class SealedNicknameWriterService {
       sessionId: body.sessionId,
       status: 'pending' as const,
     };
+  }
+
+  /**
+   * Classifies a PUT the insert refused: sealed against a revision the member row has not reached, it
+   * is a 409 `plain_moved`; anything else is the counter's refusal, the caller's to word.
+   */
+  private async refuseAheadOfRow(
+    workspaceId: string,
+    memberId: string,
+    basedOnPlainRev: number
+  ): Promise<void> {
+    const rows: { nicknameRev: string | null }[] = await this.records.manager.query(
+      `SELECT "nicknameRev" FROM channel_members WHERE id = $1::uuid AND "workspaceId" = $2::uuid`,
+      [memberId, workspaceId]
+    );
+    if (rows.length === 0) return;
+    const rev = Number(rows[0].nicknameRev ?? 0);
+    if (basedOnPlainRev <= rev) return;
+    this.logger.warn(
+      `[NICKNAME-STATE] put REFUSED ahead of the row workspace=${workspaceId.slice(0, 8)} member=${memberId.slice(0, 8)} based=${basedOnPlainRev} now=${rev}`
+    );
+    throw new ConflictException({
+      statusCode: 409,
+      code: SEALED_NICKNAME_PLAIN_MOVED,
+      message: 'This record was sealed against a nickname write that has not happened.',
+      plainRev: rev,
+    });
   }
 
   /**
@@ -255,7 +287,8 @@ export class SealedNicknameWriterService {
         await em.getRepository(SealedNicknameRecord).delete({ id: pending.id });
         return { staleAgainst: floor, pendingCounter: Number(pending.counter) };
       }
-      if (rev > Number(pending.basedOnPlainRev)) {
+      if (rev !== Number(pending.basedOnPlainRev)) {
+        // Passed by a later write, or AHEAD of any write this row has had: neither mirrors it.
         this.logger.warn(
           `[NICKNAME-STATE] confirm REFUSED plaintext moved workspace=${workspaceId.slice(0, 8)} member=${memberId.slice(0, 8)} based=${pending.basedOnPlainRev} now=${rev}`
         );

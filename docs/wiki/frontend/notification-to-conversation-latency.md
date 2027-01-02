@@ -4,7 +4,7 @@
 reply is sent - and that whole path must be extremely fluid, app killed OR backgrounded, on Android
 and iOS.** This page is the MEASUREMENT behind that goal and the ranked plan it argues for. Phase 1
 was study only: nothing here changed production code. What is owed is in
-[backlog](../backlog.d/boot-render-and-load-performance.md#p2---a-notification-tap-takes-27-s-to-a-usable-conversation-when-killed-5-s-behind-the-pin-measured-2026-10-11);
+[backlog](../backlog.d/boot-render-and-load-performance.md#p2---a-notification-tap-selects-the-conversation-20-215-s-after-a-killed-start-5-s-behind-the-pin);
 the cold start in general is [cold-start](cold-start.md), whose instruments this page reuses.
 
 **NOTHING ON THIS PAGE IS A PRODUCTION NUMBER.** The phone ran `1.2.3-alpha.5` against
@@ -742,7 +742,7 @@ Owner's ask: the conversation opens as fast as possible after the tap, the tappe
 
 Expected timeline, killed app, known salon (Mi 9T, 179 groups): before - tap, router ~0.5 s, MLS init ~2 s, network community refetch, SELECT at 2-4 s. After - tap, router, SELECT at router-ready (the rail copy), first rows from the stored page at the preview read; MLS init and the listing run behind and only confirm. **Not measured here (no device in the build session)**: the reading is the same cold-start tap as above, against alpha.1, read from the `[TAP #n]` lines.
 
-**Left.** A salon's stored message page is not drawn before key-ready: its history still draws at key-ready through the F4 path, so a salon tap selects instantly but fills a moment later.
+**A salon's stored page is drawn before the session** (2027-01-01): the landing preview draws the salon's stored copy beside the rail row ([F4](community-open-budget.md#f4-built-2026-10-15)). **Not measured on a phone**; read `[LANDING_PREVIEW] [TAP #n] <salon> salon copy drawn before the session (store open, read ms)` against `[TAP #n] selected` on a salon tap of a killed app.
 
 
 ## The unlock reads run beside the gates (2026-12-26, reading owed)

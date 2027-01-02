@@ -393,7 +393,12 @@ Same protocol and instrument as sections 1 and 5.
 **What is unchanged.**
 - The server stays the source of truth: the copy is replaced at every load.
 - Live salon messages are still not written one by one (`skipDbSave`).
-- A pre-session landing still has no salon preview (`landingPreview.ts`).
+- **A landing before the session draws the copy too** (2027-01-01): `previewLandingTarget` gives the salon its
+  row from the community list, then `drawStoredSalonPage` draws the copy and records its rows as
+  unconfirmed, so the server page still withdraws what it no longer names. Reads only; nothing is drawn
+  once the session is up or while a load of the salon is in flight. A salon opened at `localReady`
+  (`openConversationThread`) takes the same draw: it used to go through the DM read, whose rows are
+  never withdrawn, so a message deleted meanwhile stayed on screen.
 - A salon pruned by the listing is deleted with its rows (`deleteConversation`).
 
 **The sweep that replaced the boot delete.** A salon gets a conversation only once a listing names it

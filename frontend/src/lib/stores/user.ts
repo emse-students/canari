@@ -18,7 +18,6 @@ import { forgetChannelNameMirror } from '$lib/utils/chat/channelNameMirror';
 import { resetCommunityRoster } from '$lib/utils/graine/communityRoster';
 import { resetNicknameListState } from '$lib/utils/graine/nicknameListState';
 import { resetOpenedNicknames } from '$lib/utils/graine/openedNicknames';
-import { resetWantedNicknames } from '$lib/utils/graine/wantedNicknames';
 import { forgetMailFacesMirror } from '$lib/mail/mailFacesMirror';
 import { forgetConversationPins } from '$lib/stores/pinStore.svelte';
 import { clearConversationAnchors } from '$lib/utils/chat/scrollAnchors';
@@ -210,7 +209,6 @@ export function clearUserLocally(options: { keepOwedMail?: boolean } = {}): Prom
   }
   // The sealed-nickname machinery's memory leaves with the account: the wanted re-seals, the opened
   // records and the rosters (names and roles of people the next account must not inherit).
-  resetWantedNicknames();
   resetOpenedNicknames();
   resetCommunityRoster();
   resetNicknameListState();

@@ -25,6 +25,7 @@ import {
   NICKNAME_TARGET_NOT_MEMBER,
   nicknameReportSubject,
   normalizeNickname,
+  nicknameStandsSql,
 } from './community-nicknames';
 import { journalModerationAct, type JournalEntry } from '../moderation/moderation-journal';
 
@@ -255,12 +256,13 @@ export class CommunityNicknamesService {
     }
   ): Promise<NicknameRow[] | null> {
     return this.memberRepo.manager.transaction(async (tx) => {
-      const locked: { nickname: string | null }[] = await tx.query(
-        `SELECT nickname FROM channel_members WHERE "workspaceId" = $1 AND "userId" = $2 FOR UPDATE`,
+      const locked: { stands: boolean }[] = await tx.query(
+        `SELECT ${nicknameStandsSql('m')} AS stands FROM channel_members m
+          WHERE m."workspaceId" = $1 AND m."userId" = $2 FOR UPDATE OF m`,
         [workspaceId, target]
       );
       // The nickname shown when the write took the lock: a clear of nothing is no act to journal.
-      const hadNickname = locked[0]?.nickname != null;
+      const hadNickname = locked[0]?.stands === true;
       if (opts.onlyIfReported) {
         // THE CLEAR OF A REPORTED VERSION IS CONDITIONAL, decided UNDER THE ROW LOCK: the version the
         // report names must still be the one shown, and the report still pending. A replace that

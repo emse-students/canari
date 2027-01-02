@@ -1815,6 +1815,9 @@
           messageReactions: globalMessaging.messageReactions,
           isSessionUp: () => globalSession.isLoggedIn,
           log: appendLog,
+          drawSalonRow: (salonId: string) =>
+            globalChannels.drawSalonFromRail(globalConvs.conversations, salonId, appendLog) ===
+            'drawn',
         }),
       discardLandingPreview: (reason: string, owner: number) =>
         globalConvs.discardLandingPreview(

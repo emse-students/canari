@@ -29,6 +29,10 @@ conversation, so nothing may stop serving the plaintext before the device can do
    - No verdict is final against a HELD roster (an unknown roster, a writer it does not list, one it lists without a grant: each may be stale): nothing is said, nothing is merged (a null merge would erase a record), and ONE coalesced list-level read fetches a fresh roster to judge. This is the one exception to "no roster fetch per signalled write". Against a fresh roster it is a WARN, not an error, because the reader cannot tell a demoted moderator from a member who never held a grant.
    - A one-member merge made after a list read's records request started survives that read's hold (merge marks taken before the request).
    - The signal path reads ONE member's record (`GET .../nickname-records?memberId=`) and judges its writer against the roster the device ALREADY HOLDS; with none held it applies nothing (warned), never fetching. **No store of members and their role grants existed on the client**, so one was made (`communityRoster.ts`) and is filled by the list-level read (from the community detail answer), reset at sign-out.
+3c. **The wanted nickname is durable (built the same day, reversible).** The in-memory entry of 2 and
+   3b left a follower tab's edit, a killed app and a write that failed before journaling unsealed. It
+   is now kept per account with the text sealed under the device key, and the resume seals it; the
+   end-of-intent listener is gone. Not a heal: it holds only this account's own answered edits.
 4. **E3 is scheduled one stable after the `1.12.5` floor, after the E2c production flip.** It does not
    ship before both.
 

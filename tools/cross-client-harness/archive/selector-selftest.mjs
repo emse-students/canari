@@ -231,7 +231,9 @@ function modalClaims(selector, modalSource) {
   if (!parts) return [`${selector} is not the "[role][data-attr] [aria-label]" shape this gate can read`];
   const [, role, attr, label] = parts;
   const markup = modalSource.slice(modalSource.indexOf('</script>'));
-  const tag = new RegExp(`<div\\s+role="${role}"[^>]*\\s${attr}[\\s>=]`).exec(markup);
+  // An attribute may be a `{...}` block whose body holds a `>` (an `{@attach f(() => x)}`), so the
+  // scan skips braces whole instead of stopping at the first `>`.
+  const tag = new RegExp(`<div\\s+role="${role}"(?:[^>{]|\\{[^}]*\\})*\\s${attr}[\\s>=]`).exec(markup);
   if (!tag) return [`no <div role="${role}" ${attr}> backdrop in Modal.svelte, so ${selector} matches nothing`];
   // The component declares the label either as a literal or as a Paraglide call; the selector names
   // the RENDERED French text, so a message key is resolved through fr.json.

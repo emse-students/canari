@@ -26,6 +26,7 @@ import { resealMailLocalCopy } from '$lib/mail/mailLocalCopy';
 import { resealPersonalLayer } from '$lib/timetable/personalLayerSync';
 import { resealMailOutbox } from '$lib/mail/mailOutbox.svelte';
 import { resealAnswersDrafts } from '$lib/forms/answersDraft';
+import { resealWantedNicknames } from '$lib/utils/graine/wantedNicknames';
 import { getStorage, type IStorage, type SealedPayloadSwap, type SealedStore } from '$lib/db';
 import {
   KeyChangeSupersededError,
@@ -391,6 +392,12 @@ export async function moveRememberedMailPassword(
     await resealAnswersDrafts(userId, oldDeviceKeyB64, newDeviceKeyB64, log);
   } catch (e) {
     log(`[DEVICEKEY_CHANGE] ERROR: the kept form answers were not re-sealed: ${String(e)}`);
+  }
+  // And the community nicknames still owed a sealed record (`utils/graine/wantedNicknames.ts`).
+  try {
+    await resealWantedNicknames(userId, oldDeviceKeyB64, newDeviceKeyB64, log);
+  } catch (e) {
+    log(`[DEVICEKEY_CHANGE] ERROR: the wanted nicknames were not re-sealed: ${String(e)}`);
   }
 }
 

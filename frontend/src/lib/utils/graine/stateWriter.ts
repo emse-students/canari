@@ -16,6 +16,7 @@
  * No timer decides anything: an intent is resumed at every boot ({@link resumeStateWrites}) and at
  * the next write of the same record, from the durable state alone. A lost response is a WIN when the
  * row the server names is this write's own session.
+ * A nickname is also KEPT as wanted (`wantedNicknames.ts`) until a record or an intent carries it.
  *
  * Only the LEADER tab writes (a seal mints and distributes with the leader's MLS state), and only
  * when the server's switch is on (`writerEnabled` of the records answer, read first: no client
@@ -73,6 +74,13 @@ import {
   stateIntentOf,
   type StateWriteIntent,
 } from './stateIntentJournal';
+import {
+  dropWantedNickname,
+  openWantedNickname,
+  saveWantedNickname,
+  wantedNicknamesOf,
+  type WantedNickname,
+} from './wantedNicknames';
 import { stateChannelIdOf, stateScopeOf, type NameStateScope, type StateScope } from './stateScope';
 import { noteOpenedStateSession, notedStateCounter } from './stateSeedNotes';
 
@@ -410,41 +418,169 @@ export function writeStateRecord(
   deps?: StateWriterDeps
 ): Promise<StateWriteOutcome> {
   const key = recordKey(request.workspaceId, request.scope);
-  return serialize(key, async () => {
-    try {
-      const d = deps ?? defaultStateWriterDeps();
-      if (request.expectedUserId !== undefined && d.userId !== request.expectedUserId) {
-        console.error(
-          `[STATE] ACCUSATION: a write decided for another account than the current one: refused, nothing is sealed`
-        );
-        return 'refused';
-      }
-      if (request.scope.kind === 'nickname' && request.scope.workspaceId !== request.workspaceId) {
-        console.error(
-          '[STATE] ACCUSATION: a nickname write names another community than its scope: refused, nothing is sealed'
-        );
-        return 'refused';
-      }
-      if (!d.isLeader() && d.handOver) {
-        console.info('[STATE] this tab is a follower: the record write goes to the leader tab');
-        return await d.handOver(request);
-      }
-      const first = await writeOne(request, d, 0);
-      if (!isTombstoneStale(first)) return first;
-      // A TOMBSTONE'S COUNTER FLOOR: a record erased with its minter keeps a counter no row shows, so
-      // the first counter is refused as stale and the 409 names the floor. ONE more attempt above it,
-      // never a loop. The floor travels in the OUTCOME of that one refusal: any other `lost` (another
-      // writer won, the plaintext moved) concedes, and is never retried over the winner.
-      console.info(
-        `[STATE] ${key.slice(0, 48)}: the record's counter floor is ${first.tombstoneFloor}, written again above it`
+  return serialize(key, () => writeSerialized(request, deps));
+}
+
+/** {@link writeStateRecord} inside the record's serialized section, which the caller holds. */
+async function writeSerialized(
+  request: StateWriteRequest,
+  deps?: StateWriterDeps
+): Promise<StateWriteOutcome> {
+  const key = recordKey(request.workspaceId, request.scope);
+  let d: StateWriterDeps | undefined;
+  let outcome: StateWriteOutcome;
+  try {
+    d = deps ?? defaultStateWriterDeps();
+    if (request.expectedUserId !== undefined && d.userId !== request.expectedUserId) {
+      console.error(
+        `[STATE] ACCUSATION: a write decided for another account than the current one: refused, nothing is sealed`
       );
-      const second = await writeOne(request, d, first.tombstoneFloor);
-      return isTombstoneStale(second) ? 'lost' : second;
-    } catch (e) {
-      console.error(`[STATE] write of ${key.slice(0, 48)} failed: ${String(e)}`);
-      return 'retry-later';
+      return 'refused';
     }
-  });
+    if (request.scope.kind === 'nickname' && request.scope.workspaceId !== request.workspaceId) {
+      console.error(
+        '[STATE] ACCUSATION: a nickname write names another community than its scope: refused, nothing is sealed'
+      );
+      return 'refused';
+    }
+    if (!d.isLeader() && d.handOver) {
+      console.info('[STATE] this tab is a follower: the record write goes to the leader tab');
+      return await d.handOver(request);
+    }
+    const first = await writeOne(request, d, 0);
+    if (!isTombstoneStale(first)) {
+      await settleWantedNickname(d.userId, request, first);
+      return first;
+    }
+    // A TOMBSTONE'S COUNTER FLOOR: a record erased with its minter keeps a counter no row shows, so
+    // the first counter is refused as stale and the 409 names the floor. ONE more attempt above it,
+    // never a loop. The floor travels in the OUTCOME of that one refusal: any other `lost` (another
+    // writer won, the plaintext moved) concedes, and is never retried over the winner.
+    console.info(
+      `[STATE] ${key.slice(0, 48)}: the record's counter floor is ${first.tombstoneFloor}, written again above it`
+    );
+    const second = await writeOne(request, d, first.tombstoneFloor);
+    outcome = isTombstoneStale(second) ? 'lost' : second;
+  } catch (e) {
+    console.error(`[STATE] write of ${key.slice(0, 48)} failed: ${String(e)}`);
+    // A nickname the server REFUSES to answer about (a 4xx) is not one a later event can write.
+    outcome = request.scope.kind === 'nickname' && isRefusal(e) ? 'refused' : 'retry-later';
+  }
+  if (d) await settleWantedNickname(d.userId, request, outcome);
+  return outcome;
+}
+
+/**
+ * A 4xx that a retry cannot change. A timeout and a throttle are not one, and neither is a 401: the
+ * session is to be renewed, which says nothing about the write.
+ */
+function isRefusal(e: unknown): boolean {
+  return (
+    e instanceof ChannelApiError &&
+    e.status >= 400 &&
+    e.status < 500 &&
+    e.status !== 401 &&
+    e.status !== 408 &&
+    e.status !== 429
+  );
+}
+
+/** The outcomes after which nothing is left to seal of the revision that was asked for. */
+const NICKNAME_SETTLED: ReadonlySet<StateWriteOutcome> = new Set<StateWriteOutcome>([
+  'confirmed',
+  'already-sealed',
+  'won-by-a-lost-response',
+  'writer-off',
+  'lost',
+  'refused',
+]);
+
+/**
+ * Ends the wanted nickname a write answered for, or keeps it for the resume. Kept only when no
+ * journaled intent carries its revision: an intent that does owns it, and sealing again would double
+ * it.
+ */
+async function settleWantedNickname(
+  userId: string,
+  request: StateWriteRequest,
+  outcome: StateWriteOutcome
+): Promise<void> {
+  if (request.scope.kind !== 'nickname') return;
+  const { memberId } = request.scope;
+  let upToRev = request.basedOnPlainRev;
+  if (!NICKNAME_SETTLED.has(outcome)) {
+    const intent = stateIntentOf(userId, request.workspaceId, stateChannelIdOf(request.scope));
+    if (!intent || intent.basedOnPlainRev < upToRev) {
+      console.info(
+        `[STATE] the nickname of member ${memberId.slice(0, 8)} stays wanted (${outcome}): the next resume seals it`
+      );
+      return;
+    }
+    upToRev = intent.basedOnPlainRev;
+  }
+  await dropWantedNickname(userId, request.workspaceId, memberId, upToRev);
+}
+
+/**
+ * A nickname was written in plaintext: it is KEPT as wanted (durably) before its record is asked for,
+ * so no tab, kill or early failure loses it, and written. Never rejects.
+ */
+export async function writeWantedNickname(
+  wanted: WantedNickname,
+  deps?: StateWriterDeps
+): Promise<StateWriteOutcome> {
+  let d: StateWriterDeps;
+  try {
+    d = deps ?? defaultStateWriterDeps();
+    // One spelling for the stored entry, the request and the journal that is matched against it.
+    wanted = { ...wanted, workspaceId: wanted.workspaceId.toLowerCase() };
+    await saveWantedNickname(d.userId, d.deviceKey, wanted);
+  } catch (e) {
+    console.error(`[STATE] a nickname record could not be asked for: ${String(e)}`);
+    return 'retry-later';
+  }
+  return writeStateRecord(nicknameRequest(wanted, d.userId), d);
+}
+
+function nicknameRequest(wanted: WantedNickname, userId: string): StateWriteRequest {
+  const { workspaceId, memberId, nickname, plainRev } = wanted;
+  return {
+    workspaceId,
+    scope: { kind: 'nickname', workspaceId, memberId },
+    content: { kind: 'nickname', nickname },
+    basedOnPlainRev: plainRev,
+    expectedUserId: userId,
+  };
+}
+
+/** Seals every wanted nickname no unended write stands before: one attempt each per resume. */
+async function sealWantedNicknames(d: StateWriterDeps): Promise<void> {
+  for (const { workspaceId, memberId } of wantedNicknamesOf(d.userId)) {
+    const scope = { kind: 'nickname', workspaceId, memberId } as const;
+    const stateChannelId = stateChannelIdOf(scope);
+    await serialize(recordKey(workspaceId, scope), async () => {
+      // Read INSIDE the section: a gesture's write that ran before this one may have settled it.
+      const wanted = await openWantedNickname(d.userId, d.deviceKey, workspaceId, memberId);
+      if (!wanted) return;
+      const intent = stateIntentOf(d.userId, workspaceId, stateChannelId);
+      if (intent) {
+        if (intent.basedOnPlainRev >= wanted.plainRev) {
+          await dropWantedNickname(d.userId, workspaceId, memberId, intent.basedOnPlainRev);
+        } else {
+          console.debug(
+            `[STATE] the nickname of member ${memberId.slice(0, 8)} waits for an earlier write`
+          );
+        }
+        return;
+      }
+      await writeSerialized(nicknameRequest(wanted, d.userId), d);
+    }).catch((e) =>
+      // One member's failure never stops the others of this pass.
+      console.error(
+        `[STATE] the wanted nickname of member ${memberId.slice(0, 8)} was not sealed: ${String(e)}`
+      )
+    );
+  }
 }
 
 /** The most a writer may raise a record's counter in one write (the server's bound). */
@@ -750,30 +886,19 @@ async function resumeIntent(
       if (code === codes.plainMoved) {
         return await end('lost', 'the plaintext moved under the write');
       }
-      if (
-        e instanceof ChannelApiError &&
-        e.status >= 400 &&
-        e.status < 500 &&
-        e.status !== 408 &&
-        e.status !== 429
-      ) {
+      if (isRefusal(e)) {
         return await end(
           'refused',
-          `the server refused the confirm (${e.status} ${code ?? 'no code'})`
+          `the server refused the confirm (${(e as ChannelApiError).status} ${code ?? 'no code'})`
         );
       }
       throw e;
     }
     return await finalize(deps, workspaceId, stateChannelId, intent, 'confirmed');
   } catch (e) {
-    if (
-      e instanceof ChannelApiError &&
-      e.status >= 400 &&
-      e.status < 500 &&
-      e.status !== 408 &&
-      e.status !== 429
-    ) {
-      return end('refused', `the server refused the write (${e.status} ${e.code ?? 'no code'})`);
+    if (isRefusal(e)) {
+      const { status, code } = e as ChannelApiError;
+      return end('refused', `the server refused the write (${status} ${code ?? 'no code'})`);
     }
     // A failure that is not a refusal (a network error, a 503, a distribution that cannot happen): kept
     // for a retry, UNLESS the server says writing is off, in which case no retry can ever succeed and
@@ -930,13 +1055,12 @@ async function resumeAll(d: StateWriterDeps): Promise<number> {
         return resumeIntent(d, workspaceId, stateChannelId, fresh);
       });
       // The heal frees a community's walk for ITS (names) intents only.
-      if (!stateIntentOf(d.userId, workspaceId, stateChannelId)) {
-        if (intent.kind !== 'nickname') intentEnded?.(d.userId, workspaceId);
-        else if (scope?.kind === 'nickname') {
-          nicknameIntentEnded?.(d.userId, workspaceId, scope.memberId);
-        }
+      if (intent.kind !== 'nickname' && !stateIntentOf(d.userId, workspaceId, stateChannelId)) {
+        intentEnded?.(d.userId, workspaceId);
       }
     }
+    // After the intents: a write that just ended no longer stands before a newer nickname.
+    await sealWantedNicknames(d);
     return intents.length;
   } catch (e) {
     console.error(`[STATE] the resume of the state writes failed: ${String(e)}`);
@@ -950,18 +1074,6 @@ let intentEnded: IntentEndedListener | null = null;
 /** The heal asks to be told when the resume ENDS a write of a community (it frees the community's walk). */
 export function setStateIntentEndedListener(listener: IntentEndedListener | null): void {
   intentEnded = listener;
-}
-
-type NicknameIntentEndedListener = (userId: string, workspaceId: string, memberId: string) => void;
-let nicknameIntentEnded: NicknameIntentEndedListener | null = null;
-
-/**
- * The nickname gesture asks to be told when the resume ENDS a write of a member's nickname record: a
- * newer edit made while that earlier write was unended got `earlier-unended` and is sealed then, from
- * the latest plaintext answer (N4 preparation). One listener; a null clears it.
- */
-export function setNicknameIntentEndedListener(listener: NicknameIntentEndedListener | null): void {
-  nicknameIntentEnded = listener;
 }
 
 let resumeInstalled = false;
