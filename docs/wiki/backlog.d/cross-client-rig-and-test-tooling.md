@@ -10,7 +10,7 @@ The web seat's startup decisions (`[BatchGate]` rounds, `[STATE] reading the ope
 
 ### P3 - RM-5: one run to confirm the classifier and the server partition (built 2026-12-31)
 
-The salon rows' seats now name their own overlay-stack and startup decision lines (`SEAT_BOOT_NARRATION`, pinned in `classify-selftest.mjs` with controls), and the row's server window is partitioned by the row's own users (`serverWindowSubjects`: a line naming only other users is reported under `foreign`, never gating). Owed: one run of `bun archive/salon.mjs --row RM-5` against dev; a line still unexplained is named the same way (a server line naming NO user, for example a mail round, is infrastructure and still has to be classified by shape). GRP-8's own lines were not touched. **Blocked on an alpha:** the closing check compares a leaf COUNT with the server's seats; once an alpha carries `window.__canariMlsLeaves`, compare the leaf identities one by one (the group's 23 rows were 12 of the subject, 11 stale pending among them, and 11 of the other accounts). Delete this entry when RM-5 reads PASS and the identity comparison is built.
+The salon rows' seats now name their own overlay-stack and startup decision lines (`SEAT_BOOT_NARRATION`, pinned in `classify-selftest.mjs` with controls), and the row's server window is partitioned by the row's own users (`serverWindowSubjects`: a line naming only other users is reported under `foreign`, never gating). Owed: one run of `bun archive/salon.mjs --row RM-5` against dev; a line still unexplained is named the same way (a server line naming NO user, for example a mail round, is infrastructure and still has to be classified by shape). GRP-8's own lines were not touched. The closing check now compares the leaf identities with the server's seats one by one (`leafSeatDiff`), so the run also owes that assertion its first reading. Delete this entry when RM-5 reads PASS.
 
 ### P3 - The GRP rows moved onto the standing bystanders: one run to confirm (built 2026-12-27)
 
@@ -18,12 +18,12 @@ The salon rows' seats now name their own overlay-stack and startup decision line
 
 ### The iOS rig adapter (#1284-#1286, #1290, #1291, #1303): no board row has a verdict on the iPhone yet
 
-Each board row needs its mechanical port to the iPhone. O3 and O6-O11 change phone state (airplane mode, force quit, reboot, reinstall) and wait for a dedicated session; the Return key was never pressed; `pymobiledevice3` is on no PATH (the env var `PYMOBILEDEVICE3` points to it). Order: [cross-client-ios](../cross-client-ios.md#the-observables).
+Each board row needs its mechanical port to the iPhone. **Not built, needs the bench iPhone:** the rows name `A1` throughout and call Android reads, so a port cannot be told right from wrong without `I1`; push rows are also refused by Firebase on a bench build ([why](../cross-client-ios.md#push-on-the-bench-build-is-refused-by-firebase)). O3 and O6-O11 change phone state (airplane mode, force quit, reboot, reinstall) and wait for a dedicated session; the Return key was never pressed; `pymobiledevice3` is on no PATH (the env var `PYMOBILEDEVICE3` points to it). Order: [cross-client-ios](../cross-client-ios.md#the-observables).
 
 ### P2 - The "owed a Welcome" fixture and the starting point are built: runs and the runner adoption are left (built 2026-12-31)
 
 - **Fixture** (`pendingfixture.mjs`, [README](../../../tools/cross-client-harness/README.md)): `bun archive/healnew.mjs --row 11|12|15 --owed` holds the fresh device's own commits through the amber-alone window; `bun archive/roster.mjs --row 9 --hold-pending` holds the owner client's commits so MULTI-9 has a pending device to send into (in that mode it no longer waits for the group or the activation before the peer sends). Pure parts pinned by `pendingfixture-selftest.mjs`. **Owed: one run of each of the four rows with its flag, against dev.** Readings to take: whether holding the device's own commits stalls a heal that needs one (the HEAL-NEW rows release the hold when the late responder is in place, to bound that), and whether `confirmEnrolment` under a hold still reports `enrolled` (MULTI-9).
-- **Starting point** (`startpoint.mjs`, `bun startpoint.mjs --device W1`): the entry point with an asserted postcondition. **Left, by rule 33:** every runner calling it (15 of 23 sampled assert nothing at their start) and `run.mjs`'s preflight becoming that contract per device change what each row's start reads, so they are taken as one campaign session with the re-runs (WP-T7 below). Contract: [the harness findings](../cross-client-harness-findings.md#one-named-starting-point-at-every-granularity).
+- **Starting point** (`startpoint.mjs`, `bun startpoint.mjs --device W1`): the entry point with an asserted postcondition. **Left, by rule 33:** every runner calling it (15 of 23 sampled assert nothing at their start) and `run.mjs`'s preflight becoming that contract per device change what each row's start reads, so they are taken as one campaign session with the re-runs (WP-T7 below); **blocked on that session**. Contract: [the harness findings](../cross-client-harness-findings.md#one-named-starting-point-at-every-granularity).
 
 ### P2 - Run the epoch-fork row MULTI-11 on the phone half (A1), the web half is read
 
@@ -31,11 +31,13 @@ The row is built (`tools/cross-client-harness/archive/multi.mjs`, verdict `epoch
 
 ### P3 - The checks-at-commit shape is carried to the four other repos, and the CI-only list shrinks (2026-11-15)
 
-Canari has the shape ([cicd](../cicd.md#checks-at-commit-at-push-and-in-ci-only)); three things are left:
+Canari has the shape ([cicd](../cicd.md#checks-at-commit-at-push-and-in-ci-only)); three things are left, none buildable from one Canari change: item 1 is in four other repositories, item 2 waits on a measurement on both systems, item 3 waits on the question below it.
 
 1. **Sky, MiGallery, Portail-etu and Le Cercle** keep their own hooks. Carry the same shape (one scope script and one command script that CI and the tracked hooks both call, a pre-push that merges `main` first, `core.hooksPath` on a tracked directory) once it has run here for a release ([ecosystem-convergence](../ecosystem-convergence.md#6-the-gates-and-whether-anything-runs-them)).
 2. **Three CI-only jobs** (`test-miconnect-blueprints`, `compile-android-app`, the PostgreSQL integration specs; `JOB_TIERS` in `.github/scripts/local-ci.sh`) move to the push tier the day each is measured green on Windows and Linux, or keep their reason in `JOB_TIERS`.
 3. **`deploy-rolling.test.sh` does not run under Docker Desktop** (one `ConnectionRefused` in 44502 POSTs across 450 reloads). Its DNS-name control (`v3m -> v3d`) asserts a failure ordered only by `sleep 2` and a fixed caller loop, so a quiet machine can miss it (one CI run did, 2026-11-13). Fix: make the witness event-ordered (hold one call open on the old replica through `rolling-fixture/api.mjs`, then stop that replica). Then read the `ConnectionRefused` case.
+
+   **Open question (2027-01-02):** a call held on the old replica is cut when that replica stops, by DNS name or through the mesh alike, so it would not show the gap the control exists to show. Recommended: fire the direct calls at the event `[DRAIN] v3m: SIGTERM` (the replica is busy 1.5 s there, so they queue in its accept queue and are reset) instead of after `sleep 2`.
 
 ### P3 - TWO out-of-tree directories are both called `canari-harness`, and a decoy `names.mjs` sits in the one the harness does not read (2026-09-04)
 
@@ -43,8 +45,10 @@ Lead work on the lead's workstation: merge the directories or delete the decoy `
 
 ### P3 - WP-T7, the test-tooling reform's last step: the rig change, one campaign session with its re-runs
 
-Done: the inventory (#2129), the ten byte-identical spec copies ([7.2](../test-suite-reform.md#72-the-declared-copies-deleted-2026-10-21)), the frontend desk items ([7.3](../test-suite-reform.md#73-the-frontend-desk-items-2026-10-21)). Left: WP-T7, the rig change, taken as one campaign session with its re-runs.
+Done: the inventory (#2129), the ten byte-identical spec copies ([7.2](../test-suite-reform.md#72-the-declared-copies-deleted-2026-10-21)), the frontend desk items ([7.3](../test-suite-reform.md#73-the-frontend-desk-items-2026-10-21)). Left: WP-T7, the rig change, **blocked on one campaign session**: by rule 33 it voids the converted runners' green rows, so it ships only with their re-runs.
 
 ### P3 - three DM/salon contract pairs owed on the rig (user, 2026-09-27: one contract for a salon and a conversation; re-read 2026-11-11)
 
 The same row run on a DM and on a salon, plaintext asserted on both: right after a membership change, a sender's first message, a new device. Only `NOTIF-2` / `NOTIF-19` exists as such a pair ([board](../cross-client-testing.md)). Part of the test-tooling reform.
+
+**Not built, two points undefined.** (1) A DM has no membership change of its own. Recommended: pair the salon's "a member is granted" with the DM's "one side adds a device", and fold the "new device" pair into it. (2) "First message" needs a DM that has never carried one, and the fixtures' DMs exist. Recommended: the first message of a freshly minted device, not deleting a DM.

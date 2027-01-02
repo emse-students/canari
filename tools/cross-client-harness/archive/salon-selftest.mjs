@@ -7,7 +7,7 @@
  *
  *   bun archive/salon-selftest.mjs
  */
-import { HELD_DEPARTURE_BUDGETS, HELD_DEPARTURE_HOLD_MS, NAMED, SALON_ROWS, heldDepartureFlow, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceNarration, kickRaceOrderOwn, kickRaceRefusals, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn } from '../salonrows.mjs';
+import { HELD_DEPARTURE_BUDGETS, HELD_DEPARTURE_HOLD_MS, NAMED, SALON_ROWS, heldDepartureFlow, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceNarration, kickRaceOrderOwn, kickRaceRefusals, leafSeatDiff, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn } from '../salonrows.mjs';
 
 let failures = 0;
 const ok = (label, cond) => {
@@ -107,19 +107,33 @@ ok('RM-5: a 409 kick fails - one race cannot outlast three retries', failing(kic
 ok('RM-5: a 409 kick not named fails twice', failing(kickRaceCycleOwn(1, { ...kicked, kick: 409, member: true, allowed: true, seated: true })) === 2);
 ok('RM-5: not held fails', failing(kickRaceCycleOwn(1, { ...kicked, held: false })) === 1);
 ok('RM-5: the cycle is named in every assertion', kickRaceCycleOwn(3, kicked).every((a) => a.what.startsWith('cycle 3')));
-const closed = { grantFirstCycles: 2, subjectRows: [{ deviceId: 'd1', status: 'active' }], loadedDeviceIds: ['d1'], readable: true, leaves: 3, seatedDevices: 3 };
+const seat = (userId, deviceId, status = 'active') => ({ userId, deviceId, status });
+const leafOf = (s) => `${s.userId}:${s.deviceId}`;
+const threeSeats = [seat(U1, 'd0'), seat(U4, 'd1'), seat(U5, 'd2', 'pending')];
+const closed = { grantFirstCycles: 2, subjectRows: [{ deviceId: 'd1', status: 'active' }], loadedDeviceIds: ['d1'], readable: true, leaves: threeSeats.map(leafOf), seatRows: threeSeats };
 ok('RM-5 closing: seated, read, one leaf per seated device passes', allOk(kickRaceClosingOwn(closed)));
 ok('RM-5 closing: no cycle had the grant first fails', failing(kickRaceClosingOwn({ ...closed, grantFirstCycles: 0 })) === 1);
-ok('RM-5 closing: a stale leaf beside the new one fails', failing(kickRaceClosingOwn({ ...closed, leaves: 4 })) === 1);
-ok('RM-5 closing: no leaf count read fails', failing(kickRaceClosingOwn({ ...closed, leaves: null })) === 1);
+ok('RM-5 closing: a stale leaf beside the new one fails', failing(kickRaceClosingOwn({ ...closed, leaves: [...closed.leaves, `${U4}:old`] })) === 1);
+ok('RM-5 closing: a second leaf of one device fails', failing(kickRaceClosingOwn({ ...closed, leaves: [...closed.leaves, `${U4}:d1`] })) === 1);
+// The case a count cannot see: one stray leaf cancelling a pending seat that holds none.
+const swapped = [`${U1}:d0`, `${U4}:d1`, `${U4}:old`];
+ok('RM-5 closing: a stray leaf cancelling a leafless pending seat fails', failing(kickRaceClosingOwn({ ...closed, leaves: swapped })) === 1);
+ok('leafSeatDiff names the stray and the missing one', leafSeatDiff(swapped, threeSeats).stray.join() === `${U4}:old` && leafSeatDiff(swapped, threeSeats).missing.join() === `${U5}:d2`);
+ok('leafSeatDiff ignores the case of the user id, not of the device', leafSeatDiff([`${U1.toUpperCase().replace(/1/g, 'A')}:d`], [seat(U1.replace(/1/g, 'a'), 'd')]).ok && !leafSeatDiff([`${U1}:D`], [seat(U1, 'd')]).ok);
+ok('leafSeatDiff: a row that is neither active nor pending holds no leaf', leafSeatDiff([`${U1}:d`], [seat(U1, 'd'), seat(U4, 'x', 'revoked')]).ok);
+ok('leafSeatDiff: a bare user leaf matches no seat', leafSeatDiff([U1], [seat(U1, 'd')]).stray.length === 1);
+ok('RM-5 closing: an unread tree fails', failing(kickRaceClosingOwn({ ...closed, leaves: null })) === 1);
+ok('RM-5 closing: an empty dump is unread, never nobody-holds-one', leafSeatDiff([], []).unread && !leafSeatDiff([], []).ok);
 ok('RM-5 closing: a duplicated device row fails', failing(kickRaceClosingOwn({ ...closed, subjectRows: [{ deviceId: 'd1', status: 'active' }, { deviceId: 'd1', status: 'active' }] })) === 1);
 ok('RM-5 closing: the loaded device left pending fails', failing(kickRaceClosingOwn({ ...closed, subjectRows: [{ deviceId: 'd1', status: 'pending' }] })) === 1);
 ok('RM-5 closing: kick-first does not require a grant to have landed', allOk(kickRaceClosingOwn({ ...closed, grantFirstCycles: 0, grantFirstRequired: false })));
 ok('RM-5 closing: no loaded device known fails', failing(kickRaceClosingOwn({ ...closed, loadedDeviceIds: [] })) === 1);
 // The 2026-12-23 read of 1.12.2-alpha.6: one loaded device, eleven abandoned ones pending, a leaf for each.
-const withStale = { ...closed, subjectRows: [{ deviceId: 'd1', status: 'active' }, ...Array.from({ length: 11 }, (_, i) => ({ deviceId: 'old' + i, status: 'pending' }))], leaves: 23, seatedDevices: 23 };
+const oldRows = Array.from({ length: 11 }, (_, i) => ({ deviceId: 'old' + i, status: 'pending' }));
+const manySeats = [...threeSeats, ...oldRows.map((r) => seat(U4, r.deviceId, 'pending'))];
+const withStale = { ...closed, subjectRows: [{ deviceId: 'd1', status: 'active' }, ...oldRows], leaves: manySeats.map(leafOf), seatRows: manySeats };
 ok('RM-5 closing: abandoned pending devices of the account no longer fail a clean run', allOk(kickRaceClosingOwn(withStale)));
-ok('RM-5 closing: a leaf beyond every seat still fails beside them', failing(kickRaceClosingOwn({ ...withStale, leaves: 24 })) === 1);
+ok('RM-5 closing: a leaf beyond every seat still fails beside them', failing(kickRaceClosingOwn({ ...withStale, leaves: [...withStale.leaves, `${U4}:extra`] })) === 1);
 ok('RM-5 closing: a revoked row of the subject fails', failing(kickRaceClosingOwn({ ...withStale, subjectRows: [...withStale.subjectRows, { deviceId: 'x', status: 'revoked' }] })) === 1);
 ok('RM-5 closing: unread fails', failing(kickRaceClosingOwn({ ...closed, readable: false })) === 1);
 ok('RM-5 closing: a thrown gesture fails', failing(kickRaceClosingOwn({ ...closed, error: 'x' })) === 1);

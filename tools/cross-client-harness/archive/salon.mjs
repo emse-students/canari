@@ -43,8 +43,8 @@ import { awaitUserRouting, channelIdOf, communityChannels, communityMemberIds, c
 import { COMMIT_POST, closeSeats, deviceIdOf, displayNameOf, observersOf, openSeats, userOf } from '../mlsrow.mjs';
 import { errorDetail, finishObserved, record } from '../results.mjs';
 import { composeVerdict, invariantDetail, rowGroupName } from '../rowkit.mjs';
-import { HELD_DEPARTURE_HOLD_MS, NAMED, SALON_ROWS, heldDepartureFlow, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceOrderOwn, kickRaceNarration, kickRaceRefusals, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn } from '../salonrows.mjs';
-import { PRIVACY_REFUSED_EXCEEDS_ACTOR_NARRATION, SEAT_BOOT_NARRATION, atLevels, consoleEntries, consoleLines } from '../watch.mjs';
+import { HELD_DEPARTURE_HOLD_MS, NAMED, SALON_ROWS, heldDepartureFlow, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceOrderOwn, kickRaceNarration, kickRaceRefusals, leafSeatDiff, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn } from '../salonrows.mjs';
+import { PRIVACY_REFUSED_EXCEEDS_ACTOR_NARRATION, SEAT_BOOT_NARRATION, atLevels, consoleEntries } from '../watch.mjs';
 
 const argv = process.argv.slice(2);
 const id = argv.includes('--row') ? argv[argv.indexOf('--row') + 1] : null;
@@ -136,6 +136,28 @@ function departedCount(groupId, userId) {
 async function seatIn(c, device) {
   await openChannel(seats.seat[device].cx, c.community, c.salon);
   return awaitUserRouting(c.channelId, c.user[device], true, 60_000);
+}
+
+/**
+ * The key group's tree as `cx` holds it beside the server's seats, re-read until they agree or 30 s
+ * pass (the tree follows the rows by a commit); the last read is judged either way. A build without the
+ * hook throws: the row cannot be judged on it, and a count read elsewhere would not stand in for the
+ * identities.
+ */
+async function treeAgainstSeats(cx, channelId) {
+  let seen = { leaves: null, seatRows: [] };
+  console.log(`[RM-5] closing: reading the key group's leaves against the server's seats`);
+  await pollFact(
+    async () => {
+      const dist = salonDistribution(channelId);
+      const leaves = await evaluate(cx, `typeof window.__canariMlsLeaves === 'function' ? window.__canariMlsLeaves(${JSON.stringify(dist.groupId)}) : null`);
+      if (leaves === null) throw new Error('this build has no window.__canariMlsLeaves (needs 1.12.3 or later)');
+      seen = { leaves, seatRows: dist.devices };
+      return leafSeatDiff(leaves, dist.devices).ok;
+    },
+    { timeoutMs: 30_000, everyMs: 1000 }
+  );
+  return seen;
 }
 
 /** A seat that is not the community's yet joins it by the row's link. */
@@ -361,8 +383,8 @@ const ACTIONS = {
     }
 
     // THE CLOSING UNCONTESTED GRANT (#2552): the subject back in, granted with no kick beside it, and
-    // the tree it joins read by its OWN roster check - the leaf count is the stale-leaf answer.
-    const closing = { grantFirstRequired: order !== 'kick-first', grantFirstCycles: cycles.filter((k) => typeof k.grant === 'number' && k.grant >= 200 && k.grant < 300).length, subjectRows: [], loadedDeviceIds: [], readable: false, leaves: null, seatedDevices: 0 };
+    // the tree it joins read leaf by leaf from its own client - the identities are the stale-leaf answer.
+    const closing = { grantFirstRequired: order !== 'kick-first', grantFirstCycles: cycles.filter((k) => typeof k.grant === 'number' && k.grant >= 200 && k.grant < 300).length, subjectRows: [], loadedDeviceIds: [], readable: false, leaves: null, seatRows: [] };
     try {
       if (!isCommunityMember(c.workspaceId, u)) await joinByLink(c, S);
       const G = seats.seat[spec.granter].cx;
@@ -371,21 +393,17 @@ const ACTIONS = {
       if (!salonDistribution(c.channelId).allowedUsers.some((x) => x.toLowerCase() === u.toLowerCase())) await grantChannelAccess(G, c.name(S));
       await clearOverlays(G);
       const subjectW = seats.seat[S].w;
-      const before = consoleLines(subjectW.cx).length;
       const routed = await seatIn(c, S);
       closing.subjectRows = routed.dist.devices.filter((d) => d.userId.toLowerCase() === u.toLowerCase()).map(({ deviceId, status }) => ({ deviceId, status }));
       // Only the devices THIS run drove must be active; the account's abandoned ones stay pending (see kickRaceClosingOwn).
       const loadedId = await deviceIdOf(subjectW.cx, u);
       closing.loadedDeviceIds = loadedId ? [loadedId] : [];
-      closing.seatedDevices = routed.dist.devices.filter((d) => d.status === 'active' || d.status === 'pending').length;
       console.log(`[RM-5] closing: loaded device ${loadedId ?? 'none'}; group rows ${routed.dist.devices.length} (${Object.entries(routed.dist.devices.reduce((m, d) => ({ ...m, [d.status]: (m[d.status] ?? 0) + 1 }), {})).map(([k, v]) => `${k}=${v}`).join(', ')})`);
       const marker = `RM5-close-${Date.now().toString(36)}`;
       await openChannel(seats.seat.W1.cx, c.community, c.salon);
       await send(seats.seat.W1.cx, marker);
       closing.readable = !!(await awaitMessage(seats.seat[S].cx, marker, 30_000));
-      const leafLine = new RegExp(`\\[GRAINE\\] salon ${c.channelId.slice(0, 8)} of \\S+ distribution group agrees with its roster - (\\d+) leaf`);
-      const counts = consoleLines(subjectW.cx).slice(before).map((l) => leafLine.exec(l)?.[1]).filter(Boolean);
-      closing.leaves = counts.length ? Number(counts.at(-1)) : null;
+      Object.assign(closing, await treeAgainstSeats(subjectW.cx, c.channelId));
     } catch (e) {
       closing.error = String(e?.message ?? e).slice(0, 200);
     }
