@@ -6,6 +6,8 @@
 
 use std::ffi::{c_char, CStr};
 
+use crate::commands::cookies::ESTATE_HOSTS;
+
 /// What the server's answer to one part means for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
@@ -20,8 +22,11 @@ pub enum PartVerdict {
 
 /// The first retry's delay, doubled by each one after it.
 const RETRY_BASE_SECS: u32 = 30;
-/// The longest wait between two tries; the upload ends on the server's refusal, never on a count.
+/// The longest wait between two tries.
 const RETRY_MAX_SECS: u32 = 3600;
+/// The tries after which a part is given up. An answer that is not the API's never says "over", so
+/// the count (kept in the task's description) and the ticket's end are what stop it.
+const RETRY_MAX_ATTEMPTS: u32 = 30;
 
 /// Whether `id` is a session id: it names a directory, so nothing else is accepted.
 pub fn is_upload_id(id: &str) -> bool {
@@ -32,9 +37,25 @@ pub fn is_upload_id(id: &str) -> bool {
         })
 }
 
-/// Whether the page's address may be sent a ticket: https, or plain http in a debug build.
+/// Whether the page's address may be sent a ticket: https on one of our estates, exactly (no port,
+/// no userinfo). A debug build also accepts a server on the machine itself.
 pub fn url_accepted(url: &str, debug: bool) -> bool {
-    url.starts_with("https://") || (debug && url.starts_with("http://"))
+    let authority = |rest: &str| {
+        rest.split(['/', '?', '#'])
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    if let Some(rest) = url.strip_prefix("https://") {
+        if ESTATE_HOSTS.contains(&authority(rest).as_str()) {
+            return true;
+        }
+    }
+    debug
+        && url
+            .strip_prefix("http://")
+            .map(authority)
+            .is_some_and(|a| matches!(a.split(':').next(), Some("localhost" | "127.0.0.1")))
 }
 
 /// The verdict of one PUT. The BODY says who answered: a captive portal's 200 holds nothing and its
@@ -49,11 +70,14 @@ pub fn part_verdict(status: i32, body: &str) -> PartVerdict {
     }
 }
 
-/// How long the try after `attempt` failed ones waits.
-pub fn retry_delay_secs(attempt: u32) -> u32 {
-    RETRY_BASE_SECS
+/// How long the try after `attempt` failed ones waits, or `None` when the part is given up: after
+/// [`RETRY_MAX_ATTEMPTS`], or when it would begin once the ticket has lapsed (`expires_secs`).
+pub fn next_retry_secs(attempt: u32, now_secs: u64, expires_secs: u64) -> Option<u32> {
+    let delay = RETRY_BASE_SECS
         .saturating_mul(1u32.checked_shl(attempt).unwrap_or(u32::MAX))
-        .min(RETRY_MAX_SECS)
+        .min(RETRY_MAX_SECS);
+    let begins = now_secs.saturating_add(u64::from(delay));
+    (attempt < RETRY_MAX_ATTEMPTS && begins < expires_secs).then_some(delay)
 }
 
 /// Reads a C string, empty when null.
@@ -93,10 +117,14 @@ pub unsafe extern "C" fn canari_away_part_verdict(status: i32, body: *const c_ch
     verdict as i32
 }
 
-/// [`retry_delay_secs`] for the iOS shell.
+/// [`next_retry_secs`] for the iOS shell: the delay, or -1 when the part is given up.
 #[no_mangle]
-pub extern "C" fn canari_away_retry_delay_secs(attempt: u32) -> u32 {
-    retry_delay_secs(attempt)
+pub extern "C" fn canari_away_next_retry_secs(
+    attempt: u32,
+    now_secs: u64,
+    expires_secs: u64,
+) -> i64 {
+    next_retry_secs(attempt, now_secs, expires_secs).map_or(-1, i64::from)
 }
 
 #[cfg(test)]
@@ -120,11 +148,26 @@ mod tests {
     }
 
     #[test]
-    fn a_ticket_goes_over_https_only_outside_a_debug_build() {
-        assert!(url_accepted("https://host.invalid/api", false));
-        assert!(!url_accepted("http://host.invalid/api", false));
-        assert!(url_accepted("http://host.invalid/api", true));
-        assert!(!url_accepted("file:///etc", true));
+    fn a_ticket_goes_to_our_estates_over_https_and_nowhere_else() {
+        for ok in [
+            "https://canari-emse.fr/api/media",
+            "https://dev.canari-emse.fr/api/media",
+        ] {
+            assert!(url_accepted(ok, false), "{ok}");
+        }
+        for bad in [
+            "https://host.invalid/api",
+            "https://canari-emse.fr.host.invalid/api",
+            "https://canari-emse.fr@host.invalid/api",
+            "https://canari-emse.fr:8443/api",
+            "http://canari-emse.fr/api",
+            "http://localhost:3000/api",
+            "file:///etc",
+        ] {
+            assert!(!url_accepted(bad, false), "{bad}");
+        }
+        assert!(url_accepted("http://localhost:3000/api", true));
+        assert!(!url_accepted("http://host.invalid/api", true));
     }
 
     #[test]
@@ -163,9 +206,19 @@ mod tests {
 
     #[test]
     fn a_retry_waits_twice_as_long_up_to_an_hour() {
-        assert_eq!(retry_delay_secs(0), 30);
-        assert_eq!(retry_delay_secs(1), 60);
-        assert_eq!(retry_delay_secs(7), 3600);
-        assert_eq!(retry_delay_secs(40), 3600);
+        let far = u64::MAX;
+        assert_eq!(next_retry_secs(0, 0, far), Some(30));
+        assert_eq!(next_retry_secs(1, 0, far), Some(60));
+        assert_eq!(next_retry_secs(7, 0, far), Some(3600));
+    }
+
+    #[test]
+    fn a_part_is_given_up_after_its_tries_or_with_its_ticket() {
+        assert_eq!(next_retry_secs(29, 0, u64::MAX), Some(3600));
+        assert_eq!(next_retry_secs(30, 0, u64::MAX), None);
+        assert_eq!(next_retry_secs(40, 0, u64::MAX), None);
+        assert_eq!(next_retry_secs(0, 100, 131), Some(30));
+        assert_eq!(next_retry_secs(0, 100, 130), None);
+        assert_eq!(next_retry_secs(0, 500, 100), None);
     }
 }

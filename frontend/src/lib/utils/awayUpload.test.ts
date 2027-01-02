@@ -73,12 +73,14 @@ describe('awayUpload on iOS', () => {
     answer = false;
     expect(await away.send('id', 3, 'secret', new Uint8Array([1]))).toBe(false);
     away.cancel('id');
+    away.done('id');
     eraseAwayUploads('signed out', win);
 
     expect(posted).toEqual([
       { m: 'part', uploadId: 'id', index: 2, url, ticket: 'secret', base64: 'AQID' },
       { m: 'part', uploadId: 'id', index: 3, url, ticket: 'secret', base64: 'AQ==' },
       { m: 'cancel', uploadId: 'id' },
+      { m: 'done', uploadId: 'id' },
       { m: 'cancelAll' },
     ]);
   });

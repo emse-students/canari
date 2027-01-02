@@ -272,7 +272,8 @@ CanariShareSweep canari_ios_sweep_shared_inboxes(const char *data_dir, const cha
 bool canari_away_is_upload_id(const char *id);
 bool canari_away_url_accepted(const char *url, bool debug);
 int32_t canari_away_part_verdict(int32_t status, const char *body);
-uint32_t canari_away_retry_delay_secs(uint32_t attempt);
+/// The delay before the next try, or -1 when the part is given up.
+int64_t canari_away_next_retry_secs(uint32_t attempt, uint64_t now_secs, uint64_t expires_secs);
 
 #ifdef __cplusplus
 }

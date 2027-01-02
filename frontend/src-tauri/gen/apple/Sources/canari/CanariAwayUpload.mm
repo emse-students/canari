@@ -9,14 +9,16 @@
 // the session's upload ticket; each is written to Library/Caches/upload-away/<session>/<index>.part
 // and given to a BACKGROUND URLSession, which the system runs with the app suspended or ended. A
 // session cannot be completed from here: the file is published when the app is opened again. A task
-// says what it is in its description, "<session>/<index>/<failed tries>", which outlives the process.
-// The decisions (verdict, ids, address, delay) are Rust's, `mobile::away_upload`.
+// says what it is in its description, "<session>/<index>/<failed tries>/<ticket end>", which outlives
+// the process. The decisions (verdict, ids, address, delay) are Rust's, `mobile::away_upload`.
 
 static NSString *const kCanariAwaySessionId = @"fr.emse.canari.upload-away";
 
 /// What `canari_away_part_verdict` answers.
 static const int32_t kCanariPartSent = 0;
 static const int32_t kCanariPartDrop = 1;
+/// The longest a ticket lives (`UPLOAD_TICKET_MAX_MS`): counted from the hand-off, an upper bound.
+static const uint64_t kCanariTicketSecs = 24 * 60 * 60;
 
 static NSURLSession *g_awaySession = nil;
 /// The system's handler of a background launch, called once every event is settled. Main queue only.
@@ -24,6 +26,8 @@ static void (^g_awaySystemDone)(void) = nil;
 /// Keeps the app running while the page hands its parts over. Main queue only.
 static UIBackgroundTaskIdentifier g_awayHold = 0;
 static BOOL g_awayHolding = NO;
+/// The sessions the page is still handing over; the hold ends with the last one. Main queue only.
+static NSMutableSet<NSString *> *g_awayHanding = nil;
 
 /// The one queue of the files and of the tasks' set, so that a write, a cancel and an answer are
 /// done in the order they were asked for. The session's delegate queue is another one, and never
@@ -82,12 +86,13 @@ static void CanariAwayCancelTasks(NSString *prefix) {
 
 /// Gives one part file to the session. On `CanariAwayQueue`.
 static void CanariAwayResume(NSURLRequest *request, NSString *uploadId, NSInteger index,
-                             NSUInteger attempt, NSTimeInterval delay) {
+                             NSUInteger attempt, uint64_t expires, NSTimeInterval delay) {
   NSURLSessionUploadTask *task =
       [CanariAwaySession() uploadTaskWithRequest:request
                                         fromFile:CanariAwayPartFile(uploadId, index)];
   task.taskDescription =
-      [NSString stringWithFormat:@"%@/%ld/%lu", uploadId, (long)index, (unsigned long)attempt];
+      [NSString stringWithFormat:@"%@/%ld/%lu/%llu", uploadId, (long)index, (unsigned long)attempt,
+                                 (unsigned long long)expires];
   if (delay > 0) task.earliestBeginDate = [NSDate dateWithTimeIntervalSinceNow:delay];
   [task resume];
 }
@@ -95,13 +100,14 @@ static void CanariAwayResume(NSURLRequest *request, NSString *uploadId, NSIntege
 /// What one ended task means for its part. On `CanariAwayQueue`.
 static void CanariAwaySettle(NSURLSessionTask *task, NSData *body, NSError *error) {
   NSArray<NSString *> *parts = [task.taskDescription componentsSeparatedByString:@"/"];
-  if (parts.count != 3 || !canari_away_is_upload_id(parts[0].UTF8String)) {
+  if (parts.count != 4 || !canari_away_is_upload_id(parts[0].UTF8String)) {
     NSLog(@"[UPLOAD-AWAY] a task that names no part ended, nothing done");
     return;
   }
   NSString *uploadId = parts[0];
   NSInteger index = parts[1].integerValue;
   NSUInteger attempt = (NSUInteger)parts[2].integerValue;
+  uint64_t expires = (uint64_t)parts[3].longLongValue;
   NSURL *file = CanariAwayPartFile(uploadId, index);
   if (![NSFileManager.defaultManager fileExistsAtPath:file.path]) {
     NSLog(@"[UPLOAD-AWAY] session %@ part %ld ended after its file was deleted", uploadId, (long)index); // log-safe: a random session id and an index
@@ -132,12 +138,17 @@ static void CanariAwaySettle(NSURLSessionTask *task, NSData *body, NSError *erro
     NSLog(@"[UPLOAD-AWAY] session %@ refused by the API, every part dropped", uploadId); // log-safe: a random session id
     CanariAwayDelete(CanariAwayDir(uploadId), @"a refused session");
     CanariAwayCancelTasks([uploadId stringByAppendingString:@"/"]);
-  } else if (task.originalRequest != nil) {
-    uint32_t delay = canari_away_retry_delay_secs((uint32_t)attempt);
-    NSLog(@"[UPLOAD-AWAY] session %@ part %ld asked again in %u s", uploadId, (long)index, delay); // log-safe: a random session id, an index, a delay
-    CanariAwayResume(task.originalRequest, uploadId, index, attempt + 1, delay);
   } else {
-    NSLog(@"[UPLOAD-AWAY] session %@ part %ld has no request left, the app sends it on return", uploadId, (long)index); // log-safe: a random session id and an index
+    int64_t delay = canari_away_next_retry_secs(
+        (uint32_t)attempt, (uint64_t)NSDate.date.timeIntervalSince1970, expires);
+    if (delay < 0 || task.originalRequest == nil) {
+      NSLog(@"[UPLOAD-AWAY] session %@ part %ld given up after %lu tries, the app sends it on return", uploadId, (long)index, (unsigned long)(attempt + 1)); // log-safe: a random session id, an index and a count
+      CanariAwayDelete(file, @"a given up part");
+      rmdir(CanariAwayDir(uploadId).fileSystemRepresentation);
+      return;
+    }
+    NSLog(@"[UPLOAD-AWAY] session %@ part %ld asked again in %lld s", uploadId, (long)index, (long long)delay); // log-safe: a random session id, an index, a delay
+    CanariAwayResume(task.originalRequest, uploadId, index, attempt + 1, expires, delay);
   }
 }
 
@@ -189,6 +200,8 @@ static NSURLSession *CanariAwaySession(void) {
     config.discretionary = NO;
     // `RESUMABLE_PARTS_IN_FLIGHT` of the page (`resumableUpload.ts`).
     config.HTTPMaximumConnectionsPerHost = 2;
+    // A task waiting for a network ends with its ticket, not after the default week.
+    config.timeoutIntervalForResource = kCanariTicketSecs;
     g_awaySession = [NSURLSession sessionWithConfiguration:config
                                                   delegate:[CanariAwaySessionDelegate new]
                                              delegateQueue:nil];
@@ -197,6 +210,7 @@ static NSURLSession *CanariAwaySession(void) {
 }
 
 static void CanariAwayRelease(NSString *why) {
+  [g_awayHanding removeAllObjects];
   if (!g_awayHolding) return;
   g_awayHolding = NO;
   NSLog(@"[UPLOAD-AWAY] background time given back: %@", why); // log-safe: a fixed word
@@ -205,14 +219,26 @@ static void CanariAwayRelease(NSString *why) {
 
 /// Asks for background time at the first part of a hand-off, so that the page is not suspended
 /// between two. The system ends it if the app does not.
-static void CanariAwayHoldApp(void) {
+static void CanariAwayHoldApp(NSString *uploadId) {
+  if (g_awayHanding == nil) g_awayHanding = [NSMutableSet new];
+  [g_awayHanding addObject:uploadId];
   if (g_awayHolding) return;
-  g_awayHolding = YES;
   g_awayHold = [UIApplication.sharedApplication
       beginBackgroundTaskWithName:@"canari-upload-away"
                 expirationHandler:^{
                   CanariAwayRelease(@"expired");
                 }];
+  if (g_awayHold == UIBackgroundTaskInvalid) {
+    NSLog(@"[UPLOAD-AWAY] ERROR no background time granted: the page may be suspended mid hand-off");
+    return;
+  }
+  g_awayHolding = YES;
+}
+
+/// `canariUpload.done` or a cancel: the page hands nothing more of this session over.
+static void CanariAwayHandedOver(NSString *uploadId) {
+  [g_awayHanding removeObject:uploadId];
+  if (g_awayHanding.count == 0) CanariAwayRelease(@"handed over");
 }
 
 /// `canariUpload.part`: writes the sealed part and gives it to the session; `reply` is `true` once
@@ -242,7 +268,7 @@ static void CanariAwayPart(NSDictionary *body, void (^reply)(id, NSString *)) {
     reply(@NO, nil);
     return;
   }
-  CanariAwayHoldApp();
+  CanariAwayHoldApp(uploadId);
   dispatch_async(CanariAwayQueue(), ^{
     BOOL kept = NO;
     NSData *bytes = [[NSData alloc] initWithBase64EncodedString:base64 options:0];
@@ -262,7 +288,8 @@ static void CanariAwayPart(NSDictionary *body, void (^reply)(id, NSString *)) {
       request.HTTPMethod = @"PUT";
       [request setValue:ticket forHTTPHeaderField:@"X-Upload-Ticket"];
       [request setValue:@"application/octet-stream" forHTTPHeaderField:@"Content-Type"];
-      CanariAwayResume(request, uploadId, index.integerValue, 0, 0);
+      uint64_t expires = (uint64_t)NSDate.date.timeIntervalSince1970 + kCanariTicketSecs;
+      CanariAwayResume(request, uploadId, index.integerValue, 0, expires, 0);
       NSLog(@"[UPLOAD-AWAY] session %@ part %ld given to the system", uploadId, (long)index.integerValue); // log-safe: a random session id and an index
       kept = YES;
     }
@@ -274,7 +301,11 @@ static void CanariAwayPart(NSDictionary *body, void (^reply)(id, NSString *)) {
 
 /// `canariUpload.cancel` (`uploadId`) and `cancelAll` (nil): the tasks end and the files go.
 static void CanariAwayCancel(NSString *uploadId) {
-  CanariAwayRelease(@"cancel");
+  if (uploadId != nil) {
+    CanariAwayHandedOver(uploadId);
+  } else {
+    CanariAwayRelease(@"cancel all");
+  }
   dispatch_async(CanariAwayQueue(), ^{
     CanariAwayCancelTasks(uploadId ? [uploadId stringByAppendingString:@"/"] : @"");
     CanariAwayDelete(uploadId ? CanariAwayDir(uploadId) : CanariAwayRoot(), @"cancelled parts");
@@ -301,6 +332,9 @@ static void CanariAwayCancel(NSString *uploadId) {
     replyHandler(@NO, nil);
   } else if ([method isEqualToString:@"part"]) {
     CanariAwayPart(body, replyHandler);
+  } else if ([method isEqualToString:@"done"] && uploadId != nil) {
+    CanariAwayHandedOver(uploadId);
+    replyHandler(@YES, nil);
   } else if ([method isEqualToString:@"cancel"] && uploadId != nil &&
              canari_away_is_upload_id(uploadId.UTF8String)) {
     CanariAwayCancel(uploadId);
@@ -340,10 +374,18 @@ static void CanariAwaySweep(void) {
       dispatch_semaphore_signal(done);
     }];
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-    NSArray<NSURL *> *dirs = [NSFileManager.defaultManager contentsOfDirectoryAtURL:CanariAwayRoot()
-                                                         includingPropertiesForKeys:nil
-                                                                            options:0
-                                                                              error:nil];
+    NSArray<NSURL *> *dirs = @[];
+    NSError *error = nil;
+    if ([NSFileManager.defaultManager fileExistsAtPath:CanariAwayRoot().path]) {
+      dirs = [NSFileManager.defaultManager contentsOfDirectoryAtURL:CanariAwayRoot()
+                                         includingPropertiesForKeys:nil
+                                                            options:0
+                                                              error:&error];
+      if (dirs == nil) {
+        NSLog(@"[UPLOAD-AWAY] ERROR the parts directory cannot be listed, nothing swept, code=%ld", (long)error.code); // log-safe: a system error code
+        return;
+      }
+    }
     NSUInteger swept = 0;
     for (NSURL *dir in dirs) {
       if (![live containsObject:dir.lastPathComponent]) {
@@ -361,16 +403,21 @@ void CanariAwayUploadStart(void) {
                       object:nil
                        queue:NSOperationQueue.mainQueue
                   usingBlock:^(__unused NSNotification *note) {
-                    // A launch in the background is the system telling what the tasks did: their
-                    // directories are settled, not swept.
-                    if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
-                    CanariAwaySweep();
+                    // So that what the tasks did while the process was gone is told at once.
+                    CanariAwaySession();
                   }];
   [center addObserverForName:UIApplicationDidBecomeActiveNotification
                       object:nil
                        queue:NSOperationQueue.mainQueue
                   usingBlock:^(__unused NSNotification *note) {
                     CanariAwayRelease(@"active");
+                    // On the first activation and not at launch: a user launch on the scene
+                    // lifecycle may report Background, and a push launch is opened only later.
+                    static dispatch_once_t swept;
+                    dispatch_once(&swept, ^{
+                      NSLog(@"[UPLOAD-AWAY] first activation: sweeping orphaned sessions");
+                      CanariAwaySweep();
+                    });
                   }];
 }
 

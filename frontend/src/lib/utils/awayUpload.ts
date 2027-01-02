@@ -27,6 +27,8 @@ export interface AwayUploadShell {
     base64: string
   ): Promise<boolean>;
   cancel(uploadId: string): void;
+  /** No further part of this session follows. iOS only: it ends its background time. */
+  done?(uploadId: string): void;
   /** Ends every upload the phone holds and deletes its parts. */
   cancelAll(): void;
 }
@@ -58,6 +60,7 @@ function shellOf(win: AwayUploadWindow | undefined): AwayUploadShell | undefined
     part: async (uploadId, index, url, ticket, base64) =>
       (await ios.postMessage({ m: 'part', uploadId, index, url, ticket, base64 })) === true,
     cancel: (uploadId) => fire({ m: 'cancel', uploadId }),
+    done: (uploadId) => fire({ m: 'done', uploadId }),
     cancelAll: () => fire({ m: 'cancelAll' }),
   };
 }
@@ -87,6 +90,8 @@ export interface AwayUpload {
   send(uploadId: string, index: number, ticket: string, bytes: Uint8Array): Promise<boolean>;
   /** Ends the shell's work for a session and deletes what it was given. */
   cancel(uploadId: string): void;
+  /** Says that the hand-off of a session is over, whole or not. */
+  done(uploadId: string): void;
 }
 
 /**
@@ -115,5 +120,6 @@ export function awayUpload(
     send: async (uploadId, index, ticket, bytes) =>
       born === erasures && shell.part(uploadId, index, absolute(), ticket, toBase64(bytes)),
     cancel: (uploadId) => shell.cancel(uploadId),
+    done: (uploadId) => shell.done?.(uploadId),
   };
 }

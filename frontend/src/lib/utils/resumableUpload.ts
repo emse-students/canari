@@ -475,18 +475,26 @@ export async function uploadResumable(
           );
           log(`[UPLOAD-AWAY] session ${uploadId}: handing ${missing.length} part(s) to the phone`);
           handed = true;
-          for (const i of missing) {
-            const bytes = await sealRange(i * partBytes, Math.min(totalBytes, (i + 1) * partBytes));
-            // The app may have returned, or left anew, while it was sealed.
-            if (over()) return;
-            // One at a time, each acknowledged: a low-memory phone never holds the file in base64.
-            if (!(await opts.away!.send(uploadId, i, ticket, bytes))) {
-              log(
-                `[UPLOAD-AWAY] session ${uploadId}: part ${i} not kept, the rest waits for the app`
+          try {
+            for (const i of missing) {
+              const bytes = await sealRange(
+                i * partBytes,
+                Math.min(totalBytes, (i + 1) * partBytes)
               );
-              return;
+              // The app may have returned, or left anew, while it was sealed.
+              if (over()) return;
+              // One at a time, each acknowledged: a low-memory phone never holds the file in base64.
+              if (!(await opts.away!.send(uploadId, i, ticket, bytes))) {
+                log(
+                  `[UPLOAD-AWAY] session ${uploadId}: part ${i} not kept, the rest waits for the app`
+                );
+                return;
+              }
+              if (over()) return;
             }
-            if (over()) return;
+          } finally {
+            // A newer hand-off of this session is still at work.
+            if (handOffs === mine) opts.away!.done(uploadId);
           }
         };
         handing = handing

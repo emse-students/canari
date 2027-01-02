@@ -164,11 +164,14 @@ behind it wait for the app.
 The page is the same; the shell is `webkit.messageHandlers.canariUpload` (`CanariAwayUpload.mm`), which
 writes each part to `Library/Caches/upload-away/<session>/` and gives it to a background
 `URLSession` as one upload task. The system runs the tasks with the app suspended or ended and wakes it
-through `handleEventsForBackgroundURLSession`; a task names its session, part and failed tries in its
-description. The verdict, ids, address and retry delay are Rust's (`mobile::away_upload`, covered by
-`cargo test`): a `RETRY` is a new task that begins after 30 s, doubled up to one hour, and the upload
-ends on the API's refusal. A background-time request keeps the page running while it hands over. A
-launch to the foreground deletes the directories no task will send.
+through `handleEventsForBackgroundURLSession`; a task names its session, part, failed tries and ticket
+end in its description. The verdict, ids, address and retry delay are Rust's (`mobile::away_upload`,
+covered by `cargo test`): the ticket goes over https to one of our estates only. A `RETRY` is a new
+task that begins after 30 s, doubled up to one hour; the part is given up after 30 tries or when the
+ticket's 24 h (counted from the hand-off) are over, so an answer that is never the API's (a proxy's
+error page) ends too. A background-time request keeps the page running while it hands over, and ends
+when the page says `done`. The first activation of a process deletes the directories no task will
+send.
 
 Two limits of the platform, neither measured: the system **cancels the tasks when the user swipes the
 app away** (the page resumes on the next open), and it may treat a task created while the app is
