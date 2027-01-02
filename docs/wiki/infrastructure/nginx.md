@@ -132,11 +132,22 @@ Mechanics and rules:
 - **The referer goes through `$logged_http_referer`**: a referer naming a join token, a receipt or callback query, or a `token` key logs as `<origin>/redacted`; an absent referer logs `"-"` (a map's empty value would log `""`).
 - **Every rule is linear in its input**, because a request line or Referer is client-chosen up to 8 kB and a rule with two repetitions over the same characters backtracks quadratically (PCRE, JIT off: the match limit makes nginx log `"-"` and an alert). Origin groups end at a lookahead delimiter, join tails start with `/`, query repetitions stop at `&`. The gate runs every rule on 16 000-character adversarial inputs with a 25 ms budget (a proxy for PCRE).
 - **The policy map is `$capability_referrer_policy`**, sent by `@ssr` and `@app_shell`, keyed on `$request_uri`. `/login` is covered because a join page sends a signed-out reader there with the invite in `returnTo`.
-- **`strict-origin`, not `no-referrer`, for the join, callback and login pages**, because the app never reloads its document and `no-referrer` can make later non-GET requests carry `Origin: null`, which every service logs as a refused CORS origin. `strict-origin` sends no path or token and keeps the real `Origin`. Cost: the referer path is absent from this log for the rest of that tab. The receipt page keeps `no-referrer`.
+- **`strict-origin`, not `no-referrer`, for the join, callback and login pages**, because the app never reloads its document and `no-referrer` can make a later native form post carry `Origin: null` ([measured](#who-sends-origin-null)), which a service logs as a refused CORS origin. `strict-origin` sends no path or token and keeps the real `Origin`. Cost: the referer path is absent from this log for the rest of that tab. The receipt page keeps `no-referrer`.
 - The same policy is also a `<meta name="referrer">` on those pages, because Tauri has no nginx, a dev server sends no header, and a client-side navigation gets no response header.
 - `%` is written `%%` in the Dockerfile (`printf`); the gate reads it back as one.
 
 **What this config does not govern**: only the container's own access log and its response headers. The host proxy, the Cloudflare log and the school's logs see the full URL and belong to the host ([estate-migration](estate-migration.md)); that is why presence ids moved into a body rather than only out of this log.
+
+### Who sends `Origin: null`
+
+Measured 2027-01-02 on Chromium, Firefox 162 and WebKit 18.0 (Playwright's, not Safari), from a same-origin page under each policy:
+
+| Request | `no-referrer` page | `strict-origin` page |
+| --- | --- | --- |
+| `fetch()` POST, with or without `referrerPolicy: 'no-referrer'` | real origin | real origin |
+| native `<form method=post>` (`Sec-Fetch-Mode: navigate`) | `null` | real origin |
+
+Fetch nulls the origin by referrer policy only when the request mode is not `cors`. The app posts with `fetch` only, so **a `CORS DENIED origin "null"` line is not one of our pages calling**: it is a sandboxed frame, a foreign page's form post, or a client that is not a browser. The refusal is correct and `null` is never listed. The line names the request, `Sec-Fetch-Site` and `Sec-Fetch-Mode` (both `absent`: no browser), once per process (`cors-origins.ts`). The one such line of the `1.7.0` day named none of this, so its sender is not knowable.
 
 ## Compression
 

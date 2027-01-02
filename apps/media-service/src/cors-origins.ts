@@ -134,6 +134,48 @@ export function describeCorsRequest(req: CorsRequest): string {
   return `${req.method ?? 'UNKNOWN'} ${segments.length === 0 ? '(no path)' : shape}`;
 }
 
+/** The `Sec-Fetch-*` values a browser can send. Anything else is client-written text, never logged. */
+const FETCH_SITES = ['same-origin', 'same-site', 'cross-site', 'none'];
+const FETCH_MODES = ['cors', 'navigate', 'no-cors', 'same-origin', 'websocket'];
+
+/**
+ * The two facts that tell the senders of `Origin: null` apart, which the origin itself cannot: a
+ * navigating form post (`navigate`), a foreign page (`cross-site`), or no browser at all (both
+ * `absent`). The headers are client-chosen, so only their known values are written.
+ */
+export function describeFetchMetadata(req: CorsRequest): string {
+  const read = (name: string, known: string[]) => {
+    const value = req.headers?.[name];
+    if (value === undefined) return 'absent';
+    return typeof value === 'string' && known.includes(value) ? value : 'unrecognised';
+  };
+  return (
+    `Sec-Fetch-Site=${read('sec-fetch-site', FETCH_SITES)}, ` +
+    `Sec-Fetch-Mode=${read('sec-fetch-mode', FETCH_MODES)}`
+  );
+}
+
+/**
+ * What a denial line says after the request it names. `null` is an OPAQUE origin, not a client
+ * nobody wrote down: our pages send their real origin on every `fetch` (measured on Chromium,
+ * Firefox and WebKit, `no-referrer` pages included), and listing it would let any sandboxed frame
+ * read credentialed responses. So it must never carry the advice to add it to a list.
+ */
+function explainDenial(origin: string, allowed: Set<string>, fetchMetadata: string): string {
+  if (origin === 'null') {
+    return (
+      `(${fetchMetadata}) - an opaque origin: a sandboxed frame, a form post from a no-referrer page, ` +
+      `or a client that is not a browser. No Canari fetch sends it; never add "null" to a list.`
+    );
+  }
+  return (
+    `- no Access-Control-Allow-Origin was sent, so a browser client sees a bare network failure ` +
+    `(WebKit: "Load failed") and a preflight answers 404. If this is a Canari client, its origin ` +
+    `belongs in TAURI_WEBVIEW_ORIGINS in all four services, or in this estate's own list. ` +
+    `Allowed here: ${[...allowed].join(', ')}.`
+  );
+}
+
 /**
  * Builds the `cors.origin` delegate for `app.enableCors`.
  *
@@ -156,11 +198,13 @@ export function describeCorsRequest(req: CorsRequest): string {
  *   names no failure.
  * @param request - The request's method and path ({@link describeCorsRequest}), written into the
  *   denial line so a refusal names the page that made it, not only its origin.
+ * @param fetchMetadata - {@link describeFetchMetadata} of the request, written for `null` only.
  */
 export function corsOriginDelegate(
   allowed: Set<string>,
   edgeOwned = false,
-  request = 'unknown request'
+  request = 'unknown request',
+  fetchMetadata = 'Sec-Fetch unknown'
 ): (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => void {
   return (origin, callback) => {
     if (isAllowedOrigin(origin, allowed)) {
@@ -175,10 +219,7 @@ export function corsOriginDelegate(
     ) {
       deniedOrigins.add(origin);
       logger.warn(
-        `CORS DENIED origin "${origin}" on ${request} - no Access-Control-Allow-Origin was sent, so a browser ` +
-          `client sees a bare network failure (WebKit: "Load failed") and a preflight answers 404. ` +
-          `If this is a Canari client, its origin belongs in TAURI_WEBVIEW_ORIGINS in all four ` +
-          `services, or in this estate's own list. Allowed here: ${[...allowed].join(', ')}.`
+        `CORS DENIED origin "${origin}" on ${request} ${explainDenial(origin, allowed, fetchMetadata)}`
       );
     }
     callback(null, false);
@@ -216,7 +257,8 @@ export function corsOptions(
       origin: corsOriginDelegate(
         allowed,
         isEdgeOwnedCorsPath(req.originalUrl ?? req.url),
-        describeCorsRequest(req)
+        describeCorsRequest(req),
+        describeFetchMetadata(req)
       ),
       credentials: true,
       maxAge: CORS_PREFLIGHT_MAX_AGE_S,
@@ -225,9 +267,10 @@ export function corsOptions(
   };
 }
 
-/** The part of the HTTP request {@link corsOptions} reads: the method and the path, before and after Nest's prefix. */
+/** The part of the HTTP request {@link corsOptions} reads: the method, the path before and after Nest's prefix, and the headers. */
 export interface CorsRequest {
   method?: string;
   originalUrl?: string;
   url?: string;
+  headers?: Record<string, string | string[] | undefined>;
 }
