@@ -59,7 +59,7 @@ iOS-specific claim in the wiki is a claim about source until it is run on hardwa
 - A backup (`pymobiledevice3 backup2 backup --full`, unencrypted, about 30 s, 300-330 MB) shows `mls.bin` and
   `push_context.json` kept and `graine_seeds.json` and `fcm_message_cache.ndjson` excluded; a file absent from a
   manifest proves nothing unless known to exist. Delete the backup afterwards.
-- Known harmless: `[LOUDNESS] ... a stream on WebKit is not routed` on launch.
+- Expected, once per session at info: `[LOUDNESS] a WebKit stream is not routed through Web Audio`.
 
 ## WebDriverAgent
 

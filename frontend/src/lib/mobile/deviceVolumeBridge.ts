@@ -111,9 +111,9 @@ export function attachDeviceVolumeBridge(): () => void {
   iosHandlerAbsentSaid = false;
   pullDeviceVolume();
   // iOS only: the shell may register its handler AFTER this first pull (a cold launch whose WebView
-  // is not found yet), and `outputVolume` is reliably delivered only while the audio session is
-  // active (WebKit activates it for playback). So the page asks again where it matters: when a video
-  // starts to play (`play` does not bubble, hence the capture) and when the app returns to view.
+  // is not found yet), and the shell reads nothing while a call holds its audio session (which it
+  // activates itself; WebKit's is another process's). So the page asks again where it matters: when a
+  // media starts to play (`play` does not bubble, hence the capture) and when the app returns to view.
   const repull = (why: string) => () => {
     Log.d('VIDEO', `device volume re-pull on ${why}`);
     pullDeviceVolume();

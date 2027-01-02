@@ -278,6 +278,7 @@ before every rule above (`DOMAudioSessionEnabled`, status mature, on by default 
   what WebKit already put there. The caller's ringback plays in `calling`, when the microphone is already
   open (`setupMedia` runs before the ring), so its category is the one it always had.
 - **Only on iOS** (the user agent, or "Macintosh" with more than one touch point - an iPad): no other system has a silent switch, so elsewhere nothing is set and nothing is said. `window.webkit.messageHandlers` is NOT the test - WebKitGTK (Linux Tauri) and older macOS have it, without the API.
+- **The one native category** is the APP process's `ambient`, activated only to read the device volume; it is not the session WebKit plays and records in ([video-player](modules/video-player.md#the-sound-state)).
 - **An engine without the API** (an iPhone before 16.4) keeps WebKit's own choice; the page says so
   ONCE, `[AUDIO] navigator.audioSession is absent`, at warn. A `type` the engine refuses
   (`InvalidStateError`) is said at error level and retried on the next change.

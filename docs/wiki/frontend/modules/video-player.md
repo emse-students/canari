@@ -499,10 +499,14 @@ like the theme: not per account, not wiped by a sign-out.
   (Initial option, main queue) pushes the same event; the page's pull is a message
   (`webkit.messageHandlers.canariDeviceVolume`) the shell answers with one event. The handler is
   registered at `didBecomeActive` and at page load, and the page re-pulls on every video `play` and
-  on return to view. **The limit**: `outputVolume` is delivered reliably only while the audio session
-  is active (WebKit, for playback); native code NEVER calls `setActive` (it would fight the call
-  category), so a paused video may show a stale glyph until its first `play`. Shape pinned by
-  `iosDeviceVolume.test.ts`; the reading is in the backlog entry `video-sound-sync-and-playback`.
+  on return to view.
+- **The shell activates its own audio session**. WebKit
+  plays on its own processes' session (bug
+  [205192](https://bugs.webkit.org/show_bug.cgi?id=205192)), so the app's was never active and
+  `outputVolume` stayed 0 (observed; Apple documents none of it). It sets **ambient**
+  (mixes, interrupts nothing) once per stretch, off the main thread; leaves it alone in background,
+  under CallKit and with a call at the ear (released then, so proximity reads the route as before).
+  A refusal logs `ERROR device volume unreadable`, never sends 0.
 - **One volume LEVEL, and a desktop slider** (owner, 2026-11-11). `videoSound.level` is the last
   NON-ZERO level in (0, 1], stored under `canari-video-volume` (every read and write in try/catch) and
   applied to every video's `volume` (`VideoPlayer`'s effect, `LiveViewer`'s, `followVideoSound` for
@@ -538,7 +542,7 @@ like the theme: not per account, not wiped by a sign-out.
     chat video. Tests: `volumeSlider.svelte.test.ts`, `volumeSlider.twoPlayers.svelte.test.ts`.
 - **Not yet: the device volume.** No WebView exposes the system volume; following it (the struck
   glyph at volume 0, as Instagram does) needs a native bridge on each phone - owed in
-  [backlog](../../backlog.d/video-sound-sync-and-playback.md#p3---the-video-speaker-follows-the-device-volume-both-producers-built-owed-the-phones-readings).
+  [backlog](../../backlog.d/video-sound-sync-and-playback.md#p3---the-video-speaker-follows-the-device-volume-android-built-ios-failed-once-fixed-owed-the-next-alphas-reading).
 - Tests: `videoSound.svelte.test.ts`.
 
 ## Loudness
@@ -601,11 +605,11 @@ GainNode -> destination`, on ONE `AudioContext` for the app.
 | Once routed, an element sounds only through the graph | a new measurement only changes the gain (none = unity); a routed `play` whose context is not `running` after `resume()`, or a source left on a closed context, is logged at `error`: `routed and SILENT` |
 | `element.volume` and `muted` | applied by the engine BEFORE the source node, so the reader's mute silences the graph and the shared level of PR #3372 multiplies with the gain; nothing on this route writes them |
 | A blob source | same-origin, routed |
-| A STREAM on WebKit (`ManagedMediaSource` / MSE) | NOT routed (review of #3378): it may play silent through Web Audio with no exception. It takes only the fallback's attenuation, said once per element, until the iPhone 12 reading below proves sound |
+| A STREAM on WebKit (`ManagedMediaSource` / MSE) | NOT routed, by design (review of #3378): it may play silent through Web Audio with no exception. No raise above unity; a lowering goes through `element.volume`: the PRIMARY path, said once at `info` |
 | Unmount | the source and the gain are disconnected: the graph keeps no element alive |
 
 **The fallback, and it is one** (`warn`, `[LOUDNESS] FALLBACK: <cause>`): no Web Audio, a source node
-the engine refuses, a context that stays suspended, a WebKit stream. A LOWERING then goes through
+the engine refuses, a context that stays suspended. A LOWERING then goes through
 `element.volume`; a raise cannot (a volume stops at 1) and the video plays as is. The written volume
 is READ BACK: iOS ignores it, and the line says so. **ONE rule decides an element's volume, in
 `utils/videoVolume.ts` (#3372's one place for `video.volume`): `applyVideoLevel` writes the reader's
@@ -633,7 +637,8 @@ after a swipe), and its `interrupted` state after a background.
   +x / -y dB`, and they sound alike - on the feed after the tap, in CanaReels, inline in a chat and in
   the conversation viewer;
 - **iPhone 12, the gate that would route WebKit streams:** a STREAMED (segmented) reel, routed by hand
-  on a bench build, has sound; until then `stream on WebKit is not routed` is the expected line;
+  on a bench build, has sound; until then a stream plays at unity at most and
+  `a WebKit stream is not routed` is the expected info line, once. No backlog entry owns this: it waits on a decision to route streams;
 - the next reel after a swipe on the iPhone: no `routed and SILENT` line, sound present;
 - a routed video after the app went to the background and back: sound present; and on the Mi 9T,
   `dumpsys audio` shows no started AAudio stream for the app while it is in the background;
