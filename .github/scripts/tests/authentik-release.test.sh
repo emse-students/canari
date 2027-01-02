@@ -56,13 +56,13 @@ pin_of() {
   ak_pin_image "$tmp/digest.yml" 2>/dev/null
 }
 eq "a version with its digest is a pin" "$(pin_of "g/s:2026.8.5@$da")" "g/s:2026.8.5@$da"
-for bad in "g/s@$da" "g/s:2026.8.5@sha256:ab" "reg:5000/g/s@$da"; do
+for bad in "g/s@$da" "g/s:2026.8.5@sha256:ab" "reg:5000/g/s@$da" "g/s:1@junk@$da"; do
   if pin_of "$bad" >/dev/null; then fail "$bad is accepted as a pin"; else pass "a pin without a version, or with no whole digest, is refused ($bad)"; fi
 done
 eq "what follows the ':' is read through a registry port, digest included" "$(ak_tag_of "reg:5000/a/b:2026.8.5@$da")" "2026.8.5@$da"
 eq "a digest alone is no tag" "$(ak_tag_of "reg:5000/a/b@$da")" ""
 if ak_is_version "2026.8.5@$da" && ! ak_is_version "latest@$da"; then pass "a digest is not part of the version"; else fail "the version is not read apart from the digest"; fi
-if ak_version_gt "2026.8.6@$da" "2026.8.5@$db" && ! ak_version_gt "2026.8.5@$da" "2026.8.5@$db"; then pass "versions are ordered, never digests"; else fail "a digest changes the order"; fi
+if ak_version_gt "2026.8.6@$da" "2026.8.5@$db" && ! ak_version_gt "2026.8.5@$da" "2026.8.5@$db" && ! ak_version_gt "2026.8.5@$db" "2026.8.5@$da"; then pass "versions are ordered, never digests"; else fail "a digest changes the order"; fi
 D="$P@$da"
 eq "running the version without the digest: upgrade, so the digest is what runs" "$(ak_decide "$D" "$P" "$P" 2026.8.5)" upgrade
 eq "another digest of the same version: upgrade, never a downgrade" "$(ak_decide "$D" "$P@$db" "$P@$db" "2026.8.5@$db")" upgrade

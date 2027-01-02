@@ -42,6 +42,9 @@ caller's environment override `.env`.
    file nor `deploy-stack.sh` had to change. Versions are ordered with the digest left out
    (`ak_is_version`, `ak_version_gt`, `ak_rehearsal_verdict`); the same version under another digest,
    or by tag alone, is an UPGRADE (dump, recreate, checks), because what runs differs from the pin.
+   So a digest-only bump recreates `server` and `worker` at the next release (dump first, about a minute of
+   sign-in down). The weekly scan keys its issues by the exact image name: one opened under a version-only
+   name never closes by itself once the pin carries a digest (none was open at the switch).
 2. **Everything that can fail without touching the stack** (this is `deploy-stack.sh preflight`, read
    only): `docker compose config --images` with the new tag names the pin; **a dry run asked with the
    tag each container already runs must leave both `Running`**, else the host's compose file or `.env`

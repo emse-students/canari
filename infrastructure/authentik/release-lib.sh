@@ -43,7 +43,7 @@ ak_pin_image() {
   # after a `:`, so `<version>@sha256:<digest>` renders the pinned reference with no change to it. A
   # digest with no tag leaves nothing to write there, nor a version to order.
   case "$server" in *@*)
-    if [ -z "$(ak_tag_of "$server")" ] || ! [[ "$server" =~ @sha256:[0-9a-f]{64}$ ]]; then
+    if ! [[ "$server" =~ ^[^@]+:[^@/:]+@sha256:[0-9a-f]{64}$ ]]; then
       echo "the authentik pin ($server) is not <repository>:<version>@sha256:<64 hex>" >&2
       return 1
     fi

@@ -481,4 +481,5 @@ updates:
       authentik:
         patterns:
           - "*goauthentik/server"
-        update-types: ["major", "minor", "patch"]
+        # NO `update-types`: a digest-only bump of the same tag is no semver level, and a group that
+        # lists levels leaves it out (dependabot-core, `semver_grouping_rules.rb`).
