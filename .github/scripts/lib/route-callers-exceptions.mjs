@@ -142,6 +142,18 @@ export const EXCEPTIONS = [
       'the one-off classification pass an operator runs with the internal secret (docs/wiki/runbooks/media-reclaim-switch-on.md)',
   },
   {
+    route: 'POST /api/internal/media/drain-outbox',
+    category: 'operations-tool',
+    reason:
+      'the on-demand drain of the media delete outbox an operator runs with the internal secret, dry run by default (docs/wiki/services/media-reclaim-and-erasure.md)',
+  },
+  {
+    route: 'POST /api/internal/media/reclaim-public-images',
+    category: 'operations-tool',
+    reason:
+      'the on-demand reclaim of unreferenced public images an operator runs with the internal secret, dry run by default (docs/wiki/services/media-reclaim-and-erasure.md)',
+  },
+  {
     route: 'POST /api/media/internal/reclaim-orphans',
     category: 'operations-tool',
     reason:
