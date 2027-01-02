@@ -8,7 +8,7 @@ Machines are named generically on purpose: the repository is public, and the rea
 
 | Data set | Source machine | Copy location | Schedule | Retention | What reports a failure |
 | --- | --- | --- | --- | --- | --- |
-| Canari database archive (`backup.sh`) | production host | local disk (plain), then the NAS (encrypted with a public key, private key held off-host) | nightly | 7 days local, 14 days offsite | the daily report (`backup-report.sh`), which also reads the nightly restore test's verdict ([backup](backup.md#the-nightly-restore-test-2026-12-25)) |
+| Canari database archive (`backup.sh`) | production host | local disk (plain), then the NAS (encrypted with a public key, private key held off-host) | nightly | 7 days local, 14 days offsite | the daily report (`backup-report.sh`), which first runs the nightly restore test and reads its verdict ([backup](backup.md#the-nightly-restore-test-2026-12-25)) |
 | Canari media (restic, Garage blobs) | production host | local restic repository, then a mirror on the NAS | nightly | 14d/8w/0m | the daily report |
 | Le Cercle archive | production host | local disk, then the NAS (encrypted `.gpg` copy and a nightly restore test built in Le Cercle !59, pending its deploy) | nightly | its own wiki | the daily report (accepts the plain or the `.gpg` offsite name; reads its restore-test verdict) |
 | Sky | production host | the NAS (encrypted `.gpg` copy and a nightly restore test, released in Sky `v1.10.0`; the restore test waits for its crontab line) | nightly | its own wiki | the daily report: archive, `.gpg` copy and restore-test verdict, once the `SKY_BACKUP_*` crontab lines are set |

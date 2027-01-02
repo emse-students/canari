@@ -1,9 +1,0 @@
-# THE CRONTAB LINE THAT SCHEDULES THE NIGHTLY RESTORE TEST (a template: installing it is a HOST action
-# for the account whose crontab already runs backup.sh; nothing here installs itself).
-#
-# 05:00 is after every archive of the night (backup.sh 03:30, backup-objects.sh 04:00, Le Cercle 04:15)
-# and before the daily backup report, so the report reads a fresh verdict. Replace <repo> with the
-# checkout the backup.sh line already uses, and BACKUP_DIR with the value of that line (the report reads
-# the directory from the crontab, so it must be written the same way).
-# Until it is installed, backup-report.sh prints a NOTICE that the test never ran.
-0 5 * * * cd <repo> && BACKUP_DIR=<backup-dir> ./infrastructure/backup/restore-test.sh >> <backup-dir>/restore-test.log 2>&1

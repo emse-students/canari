@@ -22,7 +22,8 @@
 # AND on failure, atomically: `backup-report.sh` reads it and says when the last archive restored.
 # A script that dies before writing leaves the previous result to age, which the report then names.
 #
-# SCHEDULING is the host's (a crontab line after the 03:30 archive, a host action, never this file).
+# SCHEDULING is the `backups` job of scheduled.yml, through run-restore-test.sh (daily, before the
+# report), which also keeps this script's output on the host.
 # Variables: BACKUP_DIR (the archives), RESTORE_TEST_ARCHIVE (one named archive, else the newest),
 # RESTORE_TEST_PG_IMAGE, RESTORE_TEST_REQUIRED_TABLES, MICONNECT_PG_CONTAINER (empty = no Authentik
 # member expected), the same as the other backup scripts.

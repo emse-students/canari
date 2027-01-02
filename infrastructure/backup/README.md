@@ -50,7 +50,7 @@ une cle PUBLIQUE gpg (`BACKUP_GPG_RECIPIENT_FILE`, `~/.config/canari/backup-reci
 notre propre image (`Dockerfile.gpg`), rien n est installe sur l hote. La cle privee est gardee hors
 de l hote ; sans cle publique valable la copie est REFUSEE et la sauvegarde echoue, jamais de copie en
 clair. Le fichier offsite est `canari-backup-<date>.tar.gz.gpg` ; la copie locale reste en clair.
-Test de restauration nocturne : `restore-test.sh` restaure la derniere archive dans une base jetable (sans reseau, ni volume) et compare les lignes de chaque table au dump ; le rapport quotidien lit son verdict (docs/wiki/infrastructure/backup.md).
+Test de restauration nocturne : `restore-test.sh` restaure la derniere archive dans une base jetable (sans reseau, ni volume) et compare les lignes de chaque table au dump ; le rapport quotidien lit son verdict (docs/wiki/infrastructure/backup.md). Il est planifie par le job `backups` de `scheduled.yml` (`run-restore-test.sh`), pas par la crontab.
 
 Restauration : `RESTORE_GPG_KEY_FILE=<cle privee> ./restore.sh --latest-from-mitv --yes`
 ([backup](../../docs/wiki/infrastructure/backup.md#encrypted-offsite-copy-2026-12-24)).

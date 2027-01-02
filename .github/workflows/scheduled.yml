@@ -155,7 +155,8 @@ jobs:
   #
   # ON THE SELF-HOSTED RUNNER because the artefacts are local files and the runner account IS the
   # one whose crontab runs the backups, so it reads exactly what they wrote and asks the offsite
-  # host with the same key. It reads only - restic without a lock - so it cannot block a backup.
+  # host with the same key. The report reads only - restic without a lock - so it cannot block a
+  # backup; the restore test before it reads the archive into a throwaway container.
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   backups:
     name: Last night's backups
@@ -164,8 +165,9 @@ jobs:
       (github.event_name == 'workflow_dispatch' &&
       contains(fromJSON('["all", "backups"]'), inputs.job))
     runs-on: self-hosted
-    timeout-minutes: 15
-    # Its own group, at the job level, for the reason `hosts` gives: a read-only report queued
+    # The restore test loads the whole database into a scratch container before the report reads.
+    timeout-minutes: 45
+    # Its own group, at the job level, for the reason `hosts` gives: a report queued
     # behind the dev refresh would only be late.
     concurrency:
       group: backup-report
@@ -173,7 +175,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # THE RESTORE TEST IS SCHEDULED HERE, not in a host crontab: nothing to install on a shared
+      # host. Its output never reaches this public log (it may quote rows): the verdict file is read
+      # by the report below (docs/wiki/infrastructure/backup.md).
+      - name: Restore the newest archive into a scratch database
+        run: bash infrastructure/backup/run-restore-test.sh
+
       - name: Read the artefacts and judge them
+        # A failed restore must not silence the report, which is what says why.
+        if: ${{ !cancelled() }}
         # A repository VARIABLE, not a secret: a directory on the offsite host. Empty = skipped.
         env:
           HYPERVISOR_MIRROR_DIR: ${{ vars.HYPERVISOR_MIRROR_DIR }}

@@ -166,6 +166,26 @@ cron_var() {
     END { if (has) print val; else print "<unset>" }'
 }
 
+# `load_backup_env TAB` gives this shell the variables the backup line runs with: the crontab-wide
+# ones applied as cron applies them, then the shared defaults, then the .env of the checkout that
+# line `cd`s into - the order backup.sh itself reads them in. Shared with run-restore-test.sh.
+load_backup_env() {
+  local tab="$1" line dir=""
+  while IFS= read -r line; do
+    [ -n "$line" ] && export "${line?}"
+  done <<<"$(cron_env "$tab")"
+  # shellcheck source=backup-config.sh
+  . "$SCRIPT_DIR/backup-config.sh"
+
+  read -r _ _ _ dir <<<"$(cron_of "$tab" infrastructure/backup/backup.sh)"
+  if [ -n "$dir" ] && [ -r "$dir/infrastructure/.env" ]; then
+    set -a
+    # shellcheck disable=SC1090,SC1091  # the production checkout's .env: secrets, never in the tree
+    . "$dir/infrastructure/.env"
+    set +a
+  fi
+}
+
 # `verdict_facts PREFIX FILE` prints the facts of a restore-test verdict file (key=value: epoch,
 # archive, status, detail): state is absent (no file), ok, failed or unreadable (any other status, or
 # a file that is there and cannot be read: that is not a test that never ran).
@@ -303,24 +323,11 @@ gather() {
   now="$(date +%s)"
   tab="$(crontab -l 2>/dev/null)"
 
-  # THE VARIABLES THE CRONTAB SETS, applied as cron applies them, then the shared defaults, then the
-  # checkout's .env - the order backup.sh itself reads them in, so this checks where it WRITES.
-  local line
-  while IFS= read -r line; do
-    [ -n "$line" ] && export "${line?}"
-  done <<<"$(cron_env "$tab")"
-  # shellcheck source=backup-config.sh
-  . "$SCRIPT_DIR/backup-config.sh"
+  load_backup_env "$tab"
 
-  local b_min="" b_hour="" b_daily="" b_dir="" o_min="" o_hour="" o_daily=""
-  read -r b_min b_hour b_daily b_dir <<<"$(cron_of "$tab" infrastructure/backup/backup.sh)"
+  local b_min="" b_hour="" b_daily="" o_min="" o_hour="" o_daily=""
+  read -r b_min b_hour b_daily _ <<<"$(cron_of "$tab" infrastructure/backup/backup.sh)"
   read -r o_min o_hour o_daily _ <<<"$(cron_of "$tab" infrastructure/backup/backup-objects.sh)"
-  if [ -n "$b_dir" ] && [ -r "$b_dir/infrastructure/.env" ]; then
-    set -a
-    # shellcheck disable=SC1090,SC1091  # the production checkout's .env: secrets, never in the tree
-    . "$b_dir/infrastructure/.env"
-    set +a
-  fi
 
   local backup_expected=0 objects_expected=0
   [ "$b_daily" = "yes" ] && backup_expected="$(last_fire "$b_min" "$b_hour" "$now")"
