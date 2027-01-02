@@ -330,7 +330,7 @@ service answers the preflight an `Authorization` header raises from the three We
 (`cors-origins.ts` in the Nest services, `chat_gateway_cors_layer`), measured from the Android origin for the
 whole cold start (0 warnings, every read answered). A cross-origin client sees only the safelisted response
 headers plus the exposed ones: the reads consume `Content-Type` and `Content-Length` (safelisted),
-`X-History-Head` and `Date` (exposed by chat-delivery, and read by the MLS client, which keeps its own plugin `fetch`; `Date` is the server's clock a group row read states, `GroupMeta.serverNow`) and
+`X-History-Head`, the pull cursor headers, `X-Canari-Api` and `Date` (exposed by chat-delivery and read by the MLS client; `Date` is the server's clock a group row read states, `GroupMeta.serverNow`) and
 `Content-Disposition` (the XLSX exports, exposed by social-service with this change). A new response header a
 read depends on must be added to its service's `exposedHeaders`, or the phone reads `null`.
 
@@ -347,12 +347,36 @@ Not covered by this repository: a 502 made by the HOST proxy in front of the con
 own nginx, the Cloudflare edge) while this container itself is down, which still reaches a native read as a
 transport failure.
 
-**Left on the plugin:** JSON writes (their responses are small), third-party hosts, and `TauriMlsService`'s
-delivery client, which imports the plugin's `fetch` directly and so still pays the chunk loop on history
-pages (F7's remaining half). **Not verified:** the iPhone (`Origin: tauri://localhost`, allowed everywhere and
+**Left on the plugin:** JSON writes (their responses are small) and third-party hosts. **Not verified:**
+the iPhone (`Origin: tauri://localhost`, allowed everywhere and
 already carrying the refresh POST natively; whether WKWebView would have refused the gateway's `*` was not
 seen either way), and the preflight's cost on a slow link: measured on Wi-Fi the native head was 189-256 ms
 against the plugin's 246-779 ms, which also builds a new `reqwest` client per call.
+
+### The delivery client's reads are the WebView's too (2027-01-02)
+
+`TauriMlsService` handed `MlsDeliveryApi` the plugin's `fetch`, outside the rule above. The plugin has no HTTP
+cache, so no phone or desktop read of the `private, no-cache` per-group routes ever answered 304
+([figures](../services/chat-delivery-api.md#per-group-reads-revalidate-and-what-that-saves-measured-2027-01-02)),
+and history pages still paid the chunk loop (F7's second half). It now builds its `fetch` with
+`createRoutedFetch`, the same rule as `window.fetch`: a read of a Canari origin is the WebView's, a write
+stays on the plugin (`TauriMlsService.conformedFetch.test.ts`). Two consequences: the WebView's cache now
+holds the answers of these reads in app storage (below); and its pooled sockets can be ones the OS killed
+during a suspension, so a GET of `MlsDeliveryApi` that brings no bound of its own lives under the
+`read` deadline and the [stuck-read re-send](offline-and-weak-network.md) (`boundedReads`,
+`mlsDeliveryApi.boundedReads.test.ts`; the `revoked-leaves` GET asks for both through `trackedFetch`).
+The key-package peek and claim and the prekey count pass their own `signal`: bounded by their own
+deadline, never re-sent. A `keepOnPlugin` read stays on the plugin and is never re-sent:
+the two key-package claims, which spend a package, and the `no-store` pull, which keeps its own stall ladder.
+**Not read on a device yet.**
+
+**Erasing that cache.** `caches.delete` does not reach it, and Tauri's `clearAllBrowsingData` is the
+cache alone on Android but every WebView store elsewhere (`utils/webViewHttpCache.ts`). So: a factory
+wipe clears it on every app (outside Android the erasure may finish after the call answers, so nothing
+is promised to happen before or after it); every sign-out (`clearAuth`) and an
+account's wipe clear it on Android; **on iOS and desktop a sign-out or an account's wipe leaves it** in the app's sandbox, as a browser does on the web. It is never
+reused without asking the server (`no-cache`), which answers each caller for itself. Clearing the cache
+alone on iOS needs a native call, not built.
 
 ### A relative `/api/` path is dead on mobile, and it fails as a SUCCESS
 

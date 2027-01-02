@@ -16,6 +16,7 @@ import { forgetPlaceSeen } from '$lib/navigation/placeSeen.svelte';
 import { clearConversationAnchors } from '$lib/utils/chat/scrollAnchors';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { purgeMediaCachesOfAccount } from '$lib/utils/accountMediaCachePurge';
+import { clearWebViewHttpCache } from '$lib/utils/webViewHttpCache';
 import { caseCollisionEvidence, reportCaseCollisionOnce } from '$lib/utils/caseCollisionReport';
 import { otherAccountOnInstall } from '$lib/utils/installAccounts';
 import {
@@ -444,6 +445,10 @@ export async function wipeDeletedAccountLocalData(
   await step('the media caches', async () => {
     await purgeMediaCachesOfAccount(userId, tag);
   });
+
+  // Its answers name accounts by URL. Android only: elsewhere clearing would take the other
+  // accounts' stores with it.
+  await step('the HTTP cache', () => clearWebViewHttpCache(false));
 
   await step('the per-account local keys', async () => {
     // A keystore entry that survived keeps the device id it is named by, or the resume could never
