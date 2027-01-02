@@ -1611,7 +1611,8 @@ fenced-then-late, replay, the reset/fence race, legacy) and `pinReset.test.ts`.
   | the WebView databases | the three named by B |
   | every keystore entry | B's alias `<userId>_<deviceId>`, named by B's device id and B's at-rest marker - both left in place by the session end for exactly this (round 7) |
   | `localStorage` / `sessionStorage` | B's per-account keys, B's vault slot, B's upload marks and session metadata |
-  | the in-app log, the HTTP cache, notification avatars, `fcm_token.txt`, `keystore_aliases.xml`, the Share Extension's share | LEFT: nothing in them names an account, and A reads them |
+  | the HTTP cache on Android ([elsewhere left](../mobile.md#the-delivery-clients-reads-are-the-webviews-too-2027-01-02)) | cleared |
+  | the in-app log, notification avatars, `fcm_token.txt`, `keystore_aliases.xml`, the Share Extension's share | LEFT: nothing in them names an account, and A reads them |
   | `graine_seeds.json` (sealed at rest) | B's entries only, BY LABEL (2026-11-07, [below](#the-seed-mirror-labels-each-entry-with-its-writers-2026-11-07)): an entry B alone wrote goes, one A also wrote keeps A, one written before the label is left (it may be A's). `channel_keys.json` no longer exists: every start deletes the one an older build left (`native_cache::remove_legacy_channel_keys`) |
 
   **Nothing on the revoked path can refuse any more**: it used to begin with the PIN reset's
