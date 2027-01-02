@@ -681,16 +681,16 @@ export async function readAppLog(): Promise<AppLogSnapshot> {
 /**
  * Empties the log and stops writing it for the rest of this process. The device wipe calls it
  * before deleting every `CanariDB*` database: an open connection would BLOCK that delete, and a
- * flush after it would re-create the database the survey is about to look for. Resolves once the
- * connection is closed, a write already running included: a delete asked before that is `blocked`.
+ * flush after it would re-create the database the survey is about to look for. A write still
+ * running is aborted, so the delete that follows is not `blocked` by it.
  */
-export function discardAppLog(): Promise<void> {
+export function discardAppLog(): void {
   persistence = 'discarded';
   pending = [];
   pendingSeqs = [];
   pendingDroppedFront = 0;
   pendingChars = 0;
-  return logDb.close();
+  void logDb.close({ discard: true });
 }
 
 /** Says once that the marker is unusable; its absence would silence the unclean-end report. */
@@ -1012,6 +1012,11 @@ async function foldSpillIntoRing(): Promise<void> {
       `[APPLOG] native hand-off folded into the log: ${recovered} lines in ${stored} of ${total} record(s)${bad > 0 ? `, ${bad} unreadable` : ''}`
     );
   } catch (error) {
+    // The wipe discarded the log under this fold: its lines were asked to go, nothing failed.
+    if (writerEnded()) {
+      console.debug('[APPLOG] the native hand-off fold stopped: the log was discarded');
+      return;
+    }
     // The records stay native and are tried again at the next boot.
     dropConnection();
     console.warn(`[APPLOG] the native hand-off could not be folded into the log: ${String(error)}`);

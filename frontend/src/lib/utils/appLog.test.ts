@@ -118,21 +118,34 @@ const nextTask = (): Promise<void> => new Promise((resolve) => setTimeout(resolv
 const ON_SCREEN_KEY = 'canari_applog_on_screen';
 
 /**
- * The first write hangs until the test rejects it; every later one aborts at once. Faked on the
- * connection (same module registry as the log under test), not on the database: a pending promise is
- * not an IDBTransaction.
+ * The first write runs on a REAL transaction, kept open by requests of its own until the test aborts
+ * it; every later one aborts at once.
  */
-async function stallFirstTransaction(
-  reached: () => void,
-  takeReject: (reject: (e: unknown) => void) => void
-): Promise<void> {
-  const { IdbConnection } = await import('$lib/db/idbConnection');
+function stallFirstTransaction(reached: () => void, takeAbort: (abort: () => void) => void): void {
+  const real = FakeDatabase.prototype.transaction;
   let first = true;
-  vi.spyOn(IdbConnection.prototype, 'transaction').mockImplementation(() => {
-    if (!first) return Promise.reject(new DOMException('Transaction aborted', 'AbortError'));
+  vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementation(function (
+    this: IDBDatabase,
+    ...args: Parameters<IDBDatabase['transaction']>
+  ) {
+    if (!first) throw new DOMException('Transaction aborted', 'AbortError');
     first = false;
-    reached();
-    return new Promise<IDBTransaction>((_resolve, reject) => takeReject(reject));
+    const tx = real.apply(this, args);
+    let stalling = true;
+    // Said from a request's answer: the writer has placed its own requests by then.
+    const keepOpen = () => {
+      if (!stalling) return;
+      tx.objectStore('chunks').count().onsuccess = () => {
+        reached();
+        keepOpen();
+      };
+    };
+    keepOpen();
+    takeAbort(() => {
+      stalling = false;
+      tx.abort();
+    });
+    return tx;
   });
 }
 
@@ -764,6 +777,25 @@ describe('the device wipe', () => {
     expect(outcome).toBe('deleted');
     const dbs = await indexedDB.databases();
     expect(dbs.map((d) => d.name)).not.toContain('CanariDBLog');
+    expect((await appLog.readAppLog()).persistence).toBe('discarded');
+  });
+
+  it('aborts a write still running, so the delete that follows waits for nothing', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    appLog.captureConsoleLine('log', ['[A] before']);
+    await appLog.flushAppLog(); // the connection is open from here on
+    let reached: () => void = () => {};
+    const inFlight = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    // Never stopped by the test: only the discard can end this write.
+    stallFirstTransaction(reached, () => {});
+    appLog.captureConsoleLine('log', ['[A] during']);
+    const write = appLog.flushAppLog();
+    await inFlight;
+    appLog.discardAppLog();
+    await write;
+    expect(error).not.toHaveBeenCalled();
     expect((await appLog.readAppLog()).persistence).toBe('discarded');
   });
 
@@ -1539,12 +1571,12 @@ describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alp
     appLog.captureConsoleLine('log', ['[API] taken one']);
     appLog.captureConsoleLine('log', ['[API] taken two']);
     // The leave write takes the batch, then is cut short LATER (WebKit delivers the abort on resume).
-    let abort: (e: unknown) => void = () => {};
+    let abort: () => void = () => {};
     let reached: () => void = () => {};
     const inFlight = new Promise<void>((resolve) => {
       reached = resolve;
     });
-    await stallFirstTransaction(reached, (reject) => (abort = reject));
+    stallFirstTransaction(reached, (stop) => (abort = stop));
     screen.change(false);
     await inFlight; // the write has opened its transaction and is waiting on it
     // While it is in flight, more than the memory bound arrives: its own front is dropped.
@@ -1552,7 +1584,7 @@ describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alp
     for (let i = 0; i < Math.ceil(appLog.MAX_PENDING_CHARS / 380) + 50; i++) {
       appLog.captureConsoleLine('log', [`[B] ${i} ${big}`]);
     }
-    abort(new DOMException('Transaction aborted', 'AbortError'));
+    abort();
     await holdsSettled();
     await appLog.flushAppLog();
     // The re-queued batch now holds [taken one, taken two, ...arrived tail]: a hole between them.
@@ -1601,18 +1633,18 @@ describe('the leave-screen hand-off to the native process (iPhone 12, 1.10.3-alp
     spill.available = false;
     appLog.installAppLogFlushTriggers();
     for (let i = 0; i < 20; i++) appLog.captureConsoleLine('log', [`[API] line ${i}`]);
-    let abort: (e: unknown) => void = () => {};
+    let abort: () => void = () => {};
     let reached: () => void = () => {};
     const inFlight = new Promise<void>((resolve) => {
       reached = resolve;
     });
-    await stallFirstTransaction(reached, (reject) => (abort = reject));
+    stallFirstTransaction(reached, (stop) => (abort = stop));
     screen.change(false);
     await inFlight;
     spill.available = true;
     debug.mockClear();
     spill.invokes = 0;
-    abort(new DOMException('Transaction aborted', 'AbortError'));
+    abort();
     await holdsSettled();
     await appLog.flushAppLog();
     expect(spill.invokes).toBeLessThanOrEqual(1);

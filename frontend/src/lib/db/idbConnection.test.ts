@@ -266,24 +266,70 @@ describe('IdbConnection', () => {
   });
 });
 
-describe('close() and a transaction still running', () => {
-  it('resolves only once the transaction has committed, even asked a second time', async () => {
-    const connection = new IdbConnection({
-      name: 'CanariDB_close-waits',
+describe('closing with a transaction still running', () => {
+  function logLike(name: string): IdbConnection {
+    return new IdbConnection({
+      name,
       version: 1,
       upgrade: (db) => void db.createObjectStore('s', { autoIncrement: true }),
     });
-    const tx = await connection.transaction('s', 'readwrite');
-    const ended: string[] = [];
-    let writes = 0;
-    const step = () => {
-      if (++writes < 20) tx.objectStore('s').add(writes).onsuccess = step;
+  }
+
+  /** A transaction that never ends by itself: each answer places the next request. */
+  async function neverEnding(conn: IdbConnection): Promise<{ tx: IDBTransaction; stop(): void }> {
+    const tx = await conn.transaction('s', 'readwrite');
+    let on = true;
+    const next = () => {
+      if (on) tx.objectStore('s').count().onsuccess = next;
     };
-    step();
-    tx.addEventListener('complete', () => ended.push('committed'));
-    const first = connection.close().then(() => ended.push('closed'));
-    const second = connection.close().then(() => ended.push('closed again'));
-    await Promise.all([first, second]);
-    expect(ended).toEqual(['committed', 'closed', 'closed again']);
+    next();
+    return { tx, stop: () => void (on = false) };
+  }
+
+  const ending = (tx: IDBTransaction): Promise<string> =>
+    new Promise((resolve) => {
+      tx.addEventListener('complete', () => resolve('committed'));
+      tx.addEventListener('abort', () => resolve('aborted'));
+    });
+
+  it('a plain close never waits for it, and lets it commit', async () => {
+    const conn = logLike('CanariDB_close-plain');
+    const held = await neverEnding(conn);
+    const end = ending(held.tx);
+    await conn.close(); // times the test out if it waited
+    held.stop();
+    await expect(end).resolves.toBe('committed');
+  });
+
+  it('a discard aborts it at once, and refuses every later transaction until a readmit', async () => {
+    const conn = logLike('CanariDB_close-discard');
+    const held = await neverEnding(conn);
+    const end = ending(held.tx);
+    void conn.close({ discard: true });
+    held.stop();
+    await expect(end).resolves.toBe('aborted');
+    await expect(conn.transaction('s', 'readonly')).rejects.toMatchObject({ reason: 'discarded' });
+    conn.readmit();
+    await expect(conn.transaction('s', 'readonly')).resolves.toBeDefined();
+  });
+
+  it('a discard after a transaction aborted by its owner has nothing left to abort', async () => {
+    const conn = logLike('CanariDB_close-aborted');
+    const tx = await conn.transaction('s', 'readwrite');
+    const end = ending(tx);
+    tx.abort();
+    await end;
+    const abort = vi.spyOn(tx, 'abort');
+    await conn.close({ discard: true });
+    expect(abort).not.toHaveBeenCalled();
+  });
+
+  it('a discard while the open is in flight refuses the transaction waiting on it', async () => {
+    const conn = logLike('CanariDB_close-opening');
+    const racing = conn.transaction('s', 'readonly').catch((e: unknown) => e);
+    await conn.close({ discard: true });
+    expect(await racing).toMatchObject({ name: 'IdbConnectionClosedError' });
+    expect(conn.isOpen).toBe(false);
+    await expect(conn.transaction('s', 'readonly')).rejects.toMatchObject({ reason: 'discarded' });
   });
 });

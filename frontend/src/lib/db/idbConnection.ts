@@ -48,8 +48,26 @@ import { Log } from '$lib/utils/Log';
  *   refusing the store, not merely suspending the page.
  * - `closed-by-owner`: the owner's `close()` landed while this transaction was being begun.
  * - `deleted`: another document deleted the database; nothing reopens it until a readmit.
+ * - `discarded`: the owner closed it with {@link IdbCloseOptions.discard}; nothing reopens it until
+ *   a readmit.
  */
-export type IdbClosedReason = 'closed' | 'closed-again' | 'closed-by-owner' | 'deleted';
+export type IdbClosedReason =
+  | 'closed'
+  | 'closed-again'
+  | 'closed-by-owner'
+  | 'deleted'
+  | 'discarded';
+
+/** How an owner closes a connection. */
+export interface IdbCloseOptions {
+  /**
+   * The database is about to be deleted: ABORT the transactions still running, and refuse every
+   * later open. A closed connection stays open until its transactions end, and a `deleteDatabase`
+   * asked meanwhile is `blocked` (read in Chrome 159); an aborted one blocks nothing, so the delete
+   * may follow at once, with nothing waited for.
+   */
+  readonly discard?: boolean;
+}
 
 /**
  * A `db.transaction()` was refused because the connection is closed (or closing), classified at the
@@ -159,10 +177,13 @@ export class IdbConnection {
   private live: IDBDatabase | null = null;
   /** Bumped by every owner `close()`: a transaction begun under an older value raced it. */
   private ownerCloses = 0;
-  /** Another document deleted the database (answered `end`): no open until {@link readmit}. */
-  private ended = false;
-  /** The end (commit or abort) of every transaction begun here and still running. */
-  private readonly running = new Set<Promise<void>>();
+  /**
+   * Why no open is allowed until {@link readmit}: another document deleted the database (answered
+   * `end`), or the owner discarded it. `null` while opens are allowed.
+   */
+  private ended: 'deleted' | 'discarded' | null = null;
+  /** The transactions begun here that have neither committed nor aborted. */
+  private readonly running = new Set<IDBTransaction>();
 
   constructor(private readonly spec: IdbConnectionSpec) {}
 
@@ -176,9 +197,9 @@ export class IdbConnection {
     return this.live !== null;
   }
 
-  /** Whether another document deleted the database and this connection refuses to reopen it. */
+  /** Whether the database was deleted or discarded and this connection refuses to reopen it. */
   get isEnded(): boolean {
-    return this.ended;
+    return this.ended !== null;
   }
 
   /**
@@ -188,16 +209,16 @@ export class IdbConnection {
   readmit(): void {
     if (!this.ended) return;
     Log.i('idbConnection.readmit', { db: idbLogName(this.spec.name) });
-    this.ended = false;
+    this.ended = null;
   }
 
   /**
    * The cached connection, opening one when none is cached or the cached one was dropped.
-   * @throws IdbConnectionClosedError (`deleted`) once a delete ended this connection
+   * @throws IdbConnectionClosedError (`deleted`, `discarded`) once this connection has ended
    */
   open(): Promise<IDBDatabase> {
     if (this.ended) {
-      return Promise.reject(new IdbConnectionClosedError(this.spec.name, 'deleted', null));
+      return Promise.reject(new IdbConnectionClosedError(this.spec.name, this.ended, null));
     }
     if (this.pending) return this.pending;
     Log.d('idbConnection.open', { db: idbLogName(this.spec.name), version: this.spec.version });
@@ -244,7 +265,7 @@ export class IdbConnection {
           });
           if (answer === 'keep') return;
           // Ended BEFORE the drop, so nothing the drop wakes can reopen in between.
-          if (answer === 'end') this.ended = true;
+          if (answer === 'end') this.ended = 'deleted';
           this.drop(db);
         };
         this.live = db;
@@ -271,7 +292,8 @@ export class IdbConnection {
   /**
    * A transaction on the live connection. A connection the SYSTEM closed, found AT THE THROW, is
    * dropped and reopened ONCE; the fresh one refusing too surfaces `closed-again`. A close by the
-   * owner during the call (`closed-by-owner`) and a delete (`deleted`) are refused, never reopened.
+   * owner during the call (`closed-by-owner`, `discarded`) and a delete (`deleted`) are refused,
+   * never reopened.
    */
   async transaction(
     stores: string | string[],
@@ -285,7 +307,7 @@ export class IdbConnection {
       return this.begin(first, stores, mode, options);
     } catch (e) {
       if (!(e instanceof IdbConnectionClosedError)) throw e;
-      if (this.ended) throw new IdbConnectionClosedError(this.spec.name, 'deleted', e);
+      if (this.ended) throw new IdbConnectionClosedError(this.spec.name, this.ended, e);
       if (this.ownerCloses !== generation) {
         Log.d('idbConnection.closedByOwner', { db: idbLogName(this.spec.name), mode });
         throw new IdbConnectionClosedError(this.spec.name, 'closed-by-owner', e);
@@ -313,53 +335,34 @@ export class IdbConnection {
   }
 
   /**
-   * Releases the connection; a later call opens a new one. Safe on a connection never opened.
-   *
-   * RESOLVES ONCE THE CONNECTION IS REALLY CLOSED. `IDBDatabase.close()` only marks it
-   * close-pending: it stays open until its running transactions end, and a `deleteDatabase` asked
-   * meanwhile fires `blocked` (read in Chrome: the in-app log's own write at a device wipe). So this
-   * awaits them; IndexedDB ends every transaction with `complete` or `abort`.
+   * Releases the connection; a later call opens a new one, unless `discard` ended it. Safe on a
+   * connection never opened. NEVER WAITS FOR A TRANSACTION: IndexedDB gives no bound on one ending,
+   * and this runs on the sign-out and revocation paths.
    */
-  async close(): Promise<void> {
+  async close({ discard = false }: IdbCloseOptions = {}): Promise<void> {
+    // Before anything else, and synchronous: a caller that does not await gets both.
+    if (discard) {
+      this.ended ??= 'discarded';
+      this.abortRunning();
+    }
     // Counted even with nothing cached: a transaction between its open and its begin holds a handle.
     this.ownerCloses++;
     const pending = this.pending;
-    // Nothing cached, but a connection closed earlier may still be running its transactions.
-    if (!pending) return this.settled();
-    Log.d('idbConnection.close', {
-      db: idbLogName(this.spec.name),
-      running: this.running.size,
-    });
+    if (!pending) return;
+    Log.d('idbConnection.close', { db: idbLogName(this.spec.name) });
     this.pending = null;
     const db = this.live;
     this.live = null;
     if (db) {
       db.close();
       this.spec.onDrop?.();
-      return this.settled();
+      return;
     }
     // An open in flight: it sees the dropped cache on success and closes itself.
     await pending.then(
       () => undefined,
       () => undefined
     );
-    await this.settled();
-  }
-
-  /** Waits for the transactions running now. */
-  private async settled(): Promise<void> {
-    await Promise.all(this.running);
-  }
-
-  /** Keeps `tx` in {@link running} until it commits or aborts. */
-  private track(tx: IDBTransaction): IDBTransaction {
-    const end = new Promise<void>((resolve) => {
-      tx.addEventListener('complete', () => resolve(), { once: true });
-      tx.addEventListener('abort', () => resolve(), { once: true });
-    });
-    this.running.add(end);
-    void end.then(() => this.running.delete(end));
-    return tx;
   }
 
   /**
@@ -374,12 +377,38 @@ export class IdbConnection {
     options?: IDBTransactionOptions
   ): IDBTransaction {
     try {
-      return this.track(db.transaction(stores, mode, options));
+      const tx = db.transaction(stores, mode, options);
+      this.running.add(tx);
+      const ended = () => void this.running.delete(tx);
+      tx.addEventListener('complete', ended, { once: true });
+      tx.addEventListener('abort', ended, { once: true });
+      return tx;
     } catch (e) {
       if (!isClosedConnectionThrow(e)) throw e;
       this.drop(db);
       throw new IdbConnectionClosedError(this.spec.name, 'closed', e);
     }
+  }
+
+  /** Aborts every transaction still running: their writes are part of what is being discarded. */
+  private abortRunning(): void {
+    if (this.running.size === 0) return;
+    Log.d('idbConnection.abortRunning', {
+      db: idbLogName(this.spec.name),
+      running: this.running.size,
+    });
+    for (const tx of this.running) {
+      try {
+        tx.abort();
+      } catch (e) {
+        // Already committing or finished, its event not delivered yet: nothing left to abort.
+        Log.d('idbConnection.abortRefused', {
+          db: idbLogName(this.spec.name),
+          error: String(e),
+        });
+      }
+    }
+    this.running.clear();
   }
 
   /** Forgets `db` if it is still the cached connection, and closes it. A stale event is ignored. */

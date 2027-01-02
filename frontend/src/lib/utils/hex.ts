@@ -275,8 +275,8 @@ const _mlsDbs = new Map<string, IdbConnection>();
  * device its owner had declared lost kept its MLS store. Measured on prod by HEAL-REVOKE-5,
  * 2026-08-29; every other surface said the wipe had worked.
  *
- * Resolves once the running transactions have ended: until then the delete that follows would be
- * `blocked` ({@link IdbConnection.close}).
+ * `close()` returns immediately and the connection ends once its open transactions finish: what the
+ * caller needs is that no NEW transaction can be started, which dropping the cache guarantees.
  */
 export async function closeMlsDb(): Promise<void> {
   const held = [..._mlsDbs.values()];
