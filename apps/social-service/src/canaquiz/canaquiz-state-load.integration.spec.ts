@@ -49,7 +49,8 @@ class RecordingEvents extends CanaquizEvents {
 maybe('CanaQuiz state reads of a full room against PostgreSQL', () => {
   const schema = `canaquiz_state_it_${Math.random().toString(36).slice(2, 10)}`;
   const host = randomUUID();
-  const players: string[] = [];
+  let players: string[] = [];
+  let quizId: string;
   let admin: Client;
   let ds: DataSource;
   let clock: FakeClock;
@@ -122,14 +123,21 @@ maybe('CanaQuiz state reads of a full room against PostgreSQL', () => {
         config: { correct: true },
       }))
     );
+    quizId = quiz.id;
+  });
+
+  /** A room of its own for each test, so its membership memo is cold and any test passes alone. */
+  beforeEach(async () => {
     const rights = jest.spyOn(games as never, 'mayActFor' as never);
-    const created = await games.createGame(host, quiz.id, undefined, { guestsAllowed: true });
+    const created = await games.createGame(host, quizId, undefined, { guestsAllowed: true });
     rights.mockRestore();
     gameId = created.gameId;
+    players = [];
     for (let i = 0; i < PLAYERS; i++) {
       const joined = await games.joinGuest(created.code, `player ${i}`, `192.0.2.${i}`);
       players.push(joined.playerId);
     }
+    events.seen = [];
   });
 
   afterAll(async () => {
@@ -148,8 +156,12 @@ maybe('CanaQuiz state reads of a full room against PostgreSQL', () => {
   }
 
   it('reads one row per screen the first time it asks, and no more after', async () => {
-    const { cost } = await wholeRoomAsks();
-    expect(cost).toBeLessThanOrEqual(PLAYERS + TWO_LOADS);
+    const cold = await wholeRoomAsks();
+    expect(cold.cost).toBeLessThanOrEqual(PLAYERS + TWO_LOADS);
+    for (let round = 0; round < 2; round++) {
+      const { cost } = await wholeRoomAsks();
+      expect(cost).toBeLessThanOrEqual(TWO_LOADS);
+    }
   });
 
   it('refuses a stranger without loading the room', async () => {
@@ -162,7 +174,19 @@ maybe('CanaQuiz state reads of a full room against PostgreSQL', () => {
     expect(statements - before).toBeLessThanOrEqual(3);
   });
 
+  it('refuses a remembered player or host whose rows no longer say so', async () => {
+    const guestPlayerId = players[0];
+    await games.stateFor(gameId, { guestPlayerId });
+    await games.stateFor(gameId, host);
+    // What an account erasure does to a live game.
+    await ds.query(`DELETE FROM quiz_players WHERE "id" = $1`, [guestPlayerId]);
+    await ds.query(`UPDATE quiz_games SET "hostId" = $2 WHERE "id" = $1`, [gameId, randomUUID()]);
+    await expect(games.stateFor(gameId, { guestPlayerId })).rejects.toThrow(NotFoundException);
+    await expect(games.stateFor(gameId, host)).rejects.toThrow(NotFoundException);
+  });
+
   it('costs two loads, not one per player, when a question opens', async () => {
+    await wholeRoomAsks();
     await games.start(gameId, host);
     const { states, cost } = await wholeRoomAsks();
     expect(states.every((s) => s.status === 'question' && s.me?.answered === false)).toBe(true);
@@ -170,6 +194,8 @@ maybe('CanaQuiz state reads of a full room against PostgreSQL', () => {
   });
 
   it('gives each screen its own result out of the shared load, at the same cost', async () => {
+    await wholeRoomAsks();
+    await games.start(gameId, host);
     clock.t += 5000;
     // Even players answer right, odd ones wrong.
     await Promise.all(
@@ -188,8 +214,8 @@ maybe('CanaQuiz state reads of a full room against PostgreSQL', () => {
   });
 
   it('closes an expired question ONCE for the whole room', async () => {
-    await games.next(gameId, host, 'reveal');
-    await games.next(gameId, host, 'ranking');
+    await wholeRoomAsks();
+    await games.start(gameId, host);
     events.seen = [];
     clock.t += 60_000;
     const { states, cost } = await wholeRoomAsks();

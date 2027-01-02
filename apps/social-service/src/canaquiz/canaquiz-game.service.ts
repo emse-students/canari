@@ -309,9 +309,10 @@ export class CanaquizGameService {
   /** One load of a game's data for all the screens asking at once (see {@link NextBatch}). */
   private readonly snapshots = new NextBatch<GameSnapshot>((id) => this.loadSnapshot(id));
   /**
-   * The (game, actor) pairs seen in their game. Only a YES is kept, and it never turns false while the
-   * game lives (a host does not change, a removed player keeps its row); {@link renderState} judges
-   * the loaded rows anyway, so this only decides whether a load is worth starting. Bounded, oldest out.
+   * The (game, actor) pairs seen in their game. NEVER AUTHORITATIVE: a yes can go stale (an account
+   * erasure deletes player rows and rewrites `hostId`). {@link renderState} is the check, on the rows
+   * of the load; this only decides whether a load is worth starting. Only a yes is kept, bounded,
+   * oldest out.
    */
   private readonly inGame = new Set<string>();
 
