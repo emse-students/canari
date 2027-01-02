@@ -8,6 +8,12 @@ target: 1.12.6
 
 **Blocked: a reading (the lead, on the first alpha carrying this).** Built 2026-12-26: a consumed bundle's deletion now always reaches the saved state, and the load line states the key package count ([key-package-pool](../protocols/key-package-pool.md#a-consumed-bundle-reaches-the-saved-state-and-the-pile-is-now-a-number-2026-12-26)). Mi 9T `1.12.3`: under about 79 bundles. **Left:** read the exact `N key packages` of the load line on the first alpha carrying it, web and Mi 9T; if the pile still grows, the fix is on the mint and publish side. "Drop what the server no longer lists" and a claim ledger stay refuted; the sealed bundle segment and a shorter Welcome TTL are an [open question](../open-questions.md#decision-owed---should-the-keypackage-pile-leave-the-blob-every-checkpoint-rewrites), not work.
 
+### P2 - Old-format key packages: the server can stop serving them (switch built 2027-01-01, off)
+
+**Left (the lead), owner decision 2027-01-02** ("count, then dev, then production"): take the read-only count, set the switch on dev and read it on the Mi 9T, then set it on production, with the figures before and after. Known cost: until a device reconnects, the switch makes it unreachable ([open question, answered](../open-questions.md#decision-owed---retire-the-old-key-packages-server-side-parked-2027-01-01-the-lead-did-not-flip)). `KEY_PACKAGE_KIND_FILTER=1` stops serving packages lacking the conversation-kind type; no row is deleted ([kind filter](../protocols/key-package-pool-kind-filter.md)).
+
+**Before and after (the lead, read-only on production):** `BEGIN TRANSACTION READ ONLY; \i tools/read-only-sql/key-package-kind-served.sql; ROLLBACK;`. Read the `old` / `new` counts per table and the `device` lines: `old_only` is a LOWER BOUND of the devices the switch drops from DM and group creation, and `kept_by_one_time_only` ones drop as their pools drain. Last count (2026-12-30): one-time 52993 of 54319 old, fallback 969 of 1071.
+
 ### P2 - Community key groups: no periodic leaf refresh and no revoked-device removal yet (2026-10-22, re-decided 2026-10-23)
 
 Conversations refresh their leaves and drop revoked devices ([mls-protocol](../protocols/mls-protocol.md#the-periodic-leaf-refresh)); two halves are deferred for key groups.

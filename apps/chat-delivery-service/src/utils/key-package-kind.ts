@@ -7,19 +7,22 @@ import { readMlsOpaque } from './mls-tls';
 export const CONVERSATION_KIND_EXTENSION_TYPE = 0xf1ca;
 
 /**
- * THE SERVER'S GATE for the conversation-kind marker (decision 2 of the design,
- * `docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md`): while `true`, a claim never hands
- * out a KeyPackage whose leaf does not list {@link CONVERSATION_KIND_EXTENSION_TYPE}, because a
- * marked group cannot admit one and the adder would meet an untyped refusal. SHUT (`false`) it serves
- * exactly as before. **DO NOT OPEN IT BEFORE THE MARKER, OR BEFORE THE BULK CLAIM SERVES LEGACY WHILE
- * THE MARKER IS SHUT** (review of #5608, 2027-01-01): `getUserDevices` (the claim behind every DM
- * and group creation) drops a device with no servable package, ~90% of devices have only a legacy
- * static row, so a dormant user becomes unreachable; and opening it republishes nothing (the remint
- * runs on connect either way). The gate is the `it.failing` test in
- * `devices.controller.kind-filter.spec.ts`. It is the twin of the client's
- * `CONVERSATION_KIND_MARKER_OPEN`, changed by a pull request, never by an environment variable.
+ * THE SERVER'S SWITCH for the conversation-kind filter (decision 2 of the design,
+ * `docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md`), OFF BY DEFAULT: `1` in
+ * `KEY_PACKAGE_KIND_FILTER` opens it, nothing else. While open, a claim never hands out a KeyPackage
+ * whose leaf does not list {@link CONVERSATION_KIND_EXTENSION_TYPE} (the OLD format), because a
+ * marked group cannot admit one. Nothing is deleted: the row stays and expires on its own.
+ *
+ * **WHAT OPENING IT COSTS TODAY** (review of #5608, 2027-01-01): `getUserDevices` (the claim behind
+ * every DM and group creation) drops a device with no servable package, so a device that has not
+ * reconnected since its build lists the type is unreachable until it does; and opening it
+ * republishes nothing (the client's remint runs on connect either way). The `it.failing` test in
+ * `devices.controller.kind-filter.spec.ts` names that cost. Read
+ * `tools/read-only-sql/key-package-kind-served.sql` before flipping.
  */
-export const KEY_PACKAGE_KIND_FILTER_OPEN = false;
+export function keyPackageKindFilterEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.KEY_PACKAGE_KIND_FILTER === '1';
+}
 
 /** What a serialized KeyPackage says about the marker type. `unreadable` is never "lacks". */
 export type KeyPackageKindVerdict = 'lists' | 'lacks' | 'unreadable';

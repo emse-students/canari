@@ -81,7 +81,7 @@ describe('DevicesController - the conversation-kind filter on a claim', () => {
     };
   }
 
-  async function build(open: boolean) {
+  async function build(open: boolean | 'from-env') {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [DevicesController],
       providers: [
@@ -122,7 +122,7 @@ describe('DevicesController - the conversation-kind filter on a claim', () => {
       .useValue({ canActivate: () => true })
       .compile();
     controller = module.get(DevicesController);
-    Object.assign(controller, { kindFilterOpen: open });
+    if (open !== 'from-env') Object.assign(controller, { kindFilterOpen: open });
     warn = jest.spyOn(controller['logger'], 'warn').mockImplementation(() => undefined);
   }
 
@@ -134,6 +134,35 @@ describe('DevicesController - the conversation-kind filter on a claim', () => {
     registered = [];
   });
   afterEach(() => warn?.mockRestore());
+
+  // THE SWITCH ITSELF, read as production reads it: nothing here sets the field.
+  describe('KEY_PACKAGE_KIND_FILTER', () => {
+    const saved = process.env.KEY_PACKAGE_KIND_FILTER;
+    afterEach(() => {
+      if (saved === undefined) delete process.env.KEY_PACKAGE_KIND_FILTER;
+      else process.env.KEY_PACKAGE_KIND_FILTER = saved;
+    });
+
+    it.each([
+      [undefined, 'off', LEGACY],
+      ['0', 'off', LEGACY],
+      ['1', 'on', 'lacks_conversation_kind'],
+    ])('%s: boots %s, says so, and a legacy static row answers %s', async (value, mode, answer) => {
+      if (value === undefined) delete process.env.KEY_PACKAGE_KIND_FILTER;
+      else process.env.KEY_PACKAGE_KIND_FILTER = value;
+      staticRow = LEGACY;
+      await build('from-env');
+      const log = jest.spyOn(controller['logger'], 'log').mockImplementation(() => undefined);
+      controller.onModuleInit();
+      expect(log).toHaveBeenCalledWith(expect.stringContaining(`filter mode=${mode}`));
+      const claimed = await controller.getDeviceKeyPackage('u1', 'd1').then(
+        (out) => out.keyPackage,
+        (refused: { response: { reason: string } }) => refused.response.reason
+      );
+      expect(claimed).toBe(answer);
+      log.mockRestore();
+    });
+  });
 
   // THE SHUT PATH IS THE OLD ONE, query included: the claim's contract (lock, skip locked rows,
   // nearest expiry first, one row) must not drift while the filter is added around it.
@@ -256,14 +285,13 @@ describe('DevicesController - the conversation-kind filter on a claim', () => {
     expect(lines[1]).toContain('refusal #10');
   });
 
-  // THE GATE THAT MUST PASS BEFORE KEY_PACKAGE_KIND_FILTER_OPEN IS EVER FLIPPED (deep review of #5608,
-  // 2027-01-01). The bulk claim behind every DM and group creation (GET mls/devices/:userId, claim
-  // mode) drops a device with nothing servable, so with the filter open and the marker still shut a
-  // dormant user whose only row is a legacy static package is unreachable ("peer-has-no-device") or
-  // left out with no pending row - while no group is marked yet, so the package would have joined
-  // fine. It is `it.failing` because the behaviour it asks for does not exist: when the bulk claim
-  // serves legacy while the marker is shut, this starts passing, jest then reports it, and the
-  // `.failing` is removed in the same change that may flip the constant.
+  // WHAT OPENING `KEY_PACKAGE_KIND_FILTER` COSTS (deep review of #5608, 2027-01-01). The bulk claim
+  // behind every DM and group creation (GET mls/devices/:userId, claim mode) drops a device with
+  // nothing servable, so with the filter open and the marker still shut a dormant user whose only row
+  // is a legacy static package is unreachable ("peer-has-no-device") or left out with no pending row,
+  // while no group is marked yet. It is `it.failing` because the behaviour it asks for does not
+  // exist: when the bulk claim serves legacy while the marker is shut, this starts passing, jest
+  // reports it, and the `.failing` is removed in the same change.
   it.failing(
     'OPEN, marker shut: the bulk claim still lists a device whose only row is a legacy static package',
     async () => {

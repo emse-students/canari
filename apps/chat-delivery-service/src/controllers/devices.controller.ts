@@ -61,7 +61,7 @@ import { banAndPurgeDevice } from '../utils/device-ban';
 import { parseSessionId } from '../utils/session-id';
 import { RepeatCounter } from '../utils/log-repeat';
 import {
-  KEY_PACKAGE_KIND_FILTER_OPEN,
+  keyPackageKindFilterEnabled,
   kindFilterServes,
   keyPackageKindVerdict,
 } from '../utils/key-package-kind';
@@ -103,7 +103,7 @@ export type KeyPackageRefusal =
   | 'unregistered'
   | 'expired'
   /**
-   * The conversation-kind filter is open (`KEY_PACKAGE_KIND_FILTER_OPEN`) and the only package left
+   * The conversation-kind filter is open (`KEY_PACKAGE_KIND_FILTER`) and the only package left
    * to serve lacks the marker type, so no marked group can admit it. Said in the 404 body like the
    * others; a client that does not know the reason reads `unrecognized` and KEEPS the invitation, so
    * nothing retires on it. Temporary: the device publishes a current package once it updates.
@@ -123,10 +123,10 @@ export class DevicesController {
   /** Legacy one-time packages a claim passed over, per device, said at each power of ten. */
   private readonly legacyPackageSkips = new RepeatCounter();
   /**
-   * The conversation-kind filter (`KEY_PACKAGE_KIND_FILTER_OPEN`, shut: see its warning). An instance field only
-   * so a test can open it; production reads the constant and nothing else sets it.
+   * The conversation-kind filter, read once at boot from `KEY_PACKAGE_KIND_FILTER`
+   * ({@link keyPackageKindFilterEnabled}, which says what opening it costs).
    */
-  protected readonly kindFilterOpen: boolean = KEY_PACKAGE_KIND_FILTER_OPEN;
+  protected readonly kindFilterOpen: boolean = keyPackageKindFilterEnabled();
 
   constructor(
     @InjectRepository(KeyPackage)
@@ -145,6 +145,13 @@ export class DevicesController {
     private readonly messagingService: MessagingService,
     private readonly deviceSignatureKeys: DeviceSignatureKeysService
   ) {}
+
+  /** Says which mode the conversation-kind filter booted in, so a log answers it without the host. */
+  onModuleInit(): void {
+    this.logger.log(
+      `[KP] conversation-kind filter mode=${this.kindFilterOpen ? 'on' : 'off'} (KEY_PACKAGE_KIND_FILTER)`
+    );
+  }
 
   /**
    * Counts the devices of `userId` that are ALIVE, which is what {@link MAX_DEVICES_PER_USER}
@@ -251,7 +258,7 @@ export class DevicesController {
    * static row, a presence answer - elapsed in that one case, so no caller may build a Welcome on
    * it; an adder claims.
    *
-   * **WITH THE KIND FILTER OPEN (`KEY_PACKAGE_KIND_FILTER_OPEN`) THE PEEK AND THE CLAIM DIFFER ON
+   * **WITH THE KIND FILTER OPEN (`KEY_PACKAGE_KIND_FILTER`) THE PEEK AND THE CLAIM DIFFER ON
    * PURPOSE.** A claim never hands out a package lacking the marker type (it passes legacy one-time
    * rows over and refuses a legacy static row with `lacks_conversation_kind`); a peek does not
    * judge the type and still answers `published` for a device whose only packages are legacy. A peek
@@ -330,7 +337,7 @@ export class DevicesController {
         }
         const found = await query.getOne();
         if (!found) return null;
-        // THE CONVERSATION-KIND FILTER (shut today, `KEY_PACKAGE_KIND_FILTER_OPEN`): a marked group
+        // THE CONVERSATION-KIND FILTER (off unless `KEY_PACKAGE_KIND_FILTER=1`): a marked group
         // cannot admit a package whose leaf lacks the marker type, so one is PASSED OVER - never
         // deleted (the server's copy is the device's pool, expiring on its own) and never served.
         // Bounded: a pool of nothing but legacy packages falls through to the static row's own judge.
