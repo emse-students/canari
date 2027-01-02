@@ -74,6 +74,24 @@ moves, never into "absent". The preview lives in the envelope (`linkPreview`), t
 salon unsent ledger, so a retry, a reload and the native mirror seal the same bytes. The card is
 `LinkPreviewCard`'s `sealed` prop; the feed's public posts pass none and keep fetching.
 
+## The live check on dev, 2027-01-02
+
+Web, dev on `1.12.6-alpha.6`, two test accounts in one direct conversation, both the unsafe test address
+`https://testsafebrowsing.appspot.com/s/phishing.html` and `https://example.com/`, each tapped by sender and receiver.
+
+- **What left the device: PASS.** Each tap made one `POST /api/mls/link-safety/hashes` whose body held `prefixes`
+  only (6 for the test address, 1 for `example.com`), no address. Answered 201.
+- **Google's verdict: NOT TAKEN.** All 4 answers were `{"hashes":[],"answered":false}` and the server logged
+  `[LINK_SAFETY_HASHES] no answer from Google (unconfigured)` 4 times: the `development` environment holds no
+  `DEV_GOOGLE_SAFE_BROWSING_API_KEY`. The unsafe test address opened with no confirmation, as did `example.com`.
+  The request shape is still unproven against the live endpoint.
+- **A missing key writes no `[SAFE_BROWSING]` ERROR** and is not in the daily `refusals=N`: a check of this route
+  reads the `no answer from Google` WARN.
+- **Sender-side preview: PASS.** The sender made one `GET /api/mls/link-preview` per link while composing; the
+  receiver made 0 while displaying both messages, and drew the `example.com` card with its title.
+- A message from a build older than `1.12.6` carries no preview field, so its reader still asks the relay (above):
+  that is the documented behaviour, not a bare host card, and it was not exercised here.
+
 ## See also
 
 - [chat-delivery security, PIN and link endpoints](chat-delivery-security-and-link-preview.md)
