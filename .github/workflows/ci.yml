@@ -1836,6 +1836,11 @@ jobs:
           # Two commits: the tested one and its first parent, which the upgraded leg starts from.
           fetch-depth: 2
 
+      # The sign-in pages' layout check (tools/miconnect-layout) runs on bun, with the runner's Chrome.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
       # Production is never fresh: it carries main's blueprints, and a rename entry only runs there.
       # "MAIN" IS THE TESTED COMMIT'S FIRST PARENT, NEVER A FETCH OF THE BRANCH. On a pull request
       # `github.sha` is the merge commit, whose first parent is the main it was merged onto; on a push

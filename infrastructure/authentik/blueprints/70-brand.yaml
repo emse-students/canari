@@ -317,6 +317,56 @@ entries:
             text-align: left;
         }
 
+        /* The sign-in page's own sentence under its title ("Selectionner une des options...")
+         * is a bare `<p>` of the identification stage's form, not the header's description: the
+         * rule above left it aligned left under a centred title at 360, 768 and 1280 px, and the
+         * `.pf-c-login__main-header-desc` rule written for it matches nothing there (measured on a
+         * test instance, 2026.11.1). `:host()` reaches it in the stage's own root.
+         */
+        :host(ak-stage-identification) .pf-c-form > p {
+            text-align: center;
+        }
+
+        /* A field's label sits above its field, on the field's left edge: it inherited the card's
+         * centring, so "Mot de passe" was centred over a left-aligned box while the second-factor
+         * label was not (2026-12-13 audit, measured at 360 px).
+         */
+        .pf-c-form__label {
+            display: block;
+            text-align: left !important;
+        }
+
+        /* The language selector, in the page corner at every width. Authentik places it in the grid
+         * area of the card, so between 600 and 1200 px it floated beside the card, away from the
+         * corner it takes at 360 and 1280 px (measured at 768 px).
+         */
+        ak-locale-select {
+            grid-area: auto !important;
+            top: 1rem;
+            left: 1rem;
+        }
+
+        /* The admin interface says that a hand edit does not last (owner, 2026-11-23): every stable
+         * re-applies the blueprints of Canari's repository over this instance. Drawn at the foot of
+         * the admin's sidebar, which is the only place that needs no change of layout and covers no
+         * content. `ak-sidebar` is the admin's alone, and `:host()` keeps the sheet's other roots
+         * untouched.
+         */
+        :host(ak-sidebar)::after {
+            content: "Configuration gérée par le dépôt Canari : une modification faite ici est écrasée à la prochaine version stable.";
+            display: block;
+            flex: none;
+            margin: 0.5rem;
+            padding: 0.75rem;
+            border: 1px solid #ffb74d;
+            border-radius: 8px;
+            color: #ffe0b2;
+            background: #3e2a05;
+            font-size: 13px;
+            line-height: 1.4;
+            white-space: normal;
+        }
+
         /* --- The source list: a card that never outgrows its column (2026-12-13) ---
          * The identification stage renders its sign-in buttons inside a `<fieldset
          * class="pf-c-form__group">` in the stage's OWN shadow root. Three things made the

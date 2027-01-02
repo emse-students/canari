@@ -193,11 +193,22 @@ file, the pre-release dry-run prints the change, the stable applies it, then che
   frame goes and content sits on the page with a 24 px gutter. The logo is `img.branding-logo`; the header
   is a fixed 120 px.
 
-- **The description is centred** under the title by its own bare rule (the group rule alone left it
-  left-aligned in the audit); pinned in `brand-css-alignment.test.mjs`.
-
-Open: the consent, MFA and recovery stages and a screenshot check that guards the layout
-([backlog](../backlog.d/authentik-and-identity-provider-operations.md)).
+- **The sentence under the title is a bare `<p>` of the identification form**, not the header
+  description, so it takes `:host(ak-stage-identification)`; field labels are left aligned and the
+  language selector is pinned to the page corner. Pinned in `brand-css-alignment.test.mjs`.
+- **The admin says a hand edit is overwritten**: `:host(ak-sidebar)::after` draws a notice at the foot of
+  the admin's sidebar (the brand sheet reaches its shadow root; a recovery-link session disables custom
+  branding, a normal one does not).
+- **Every stage is read in a browser** by `tools/miconnect-layout` at 360, 768 and 1280 px, at the end of
+  `test-blueprints.sh`: public, second factor, terms, refusal, first sign-in and TOTP setup, through the
+  gate, with sessions made by `test-layout-states.py`. The verdict is geometry (nothing off the screen or
+  the card, nothing clipped, labels on their field, selector in the corner, sentence centred, the 404 in
+  French), never pixels; `MICONNECT_LAYOUT_OUT=<dir>` keeps screenshots. MiConnect has no recovery flow.
+  The brand is cached: after a CSS apply, the first page may still carry the previous sheet.
+- **The 404 and other server-rendered error pages** have hard-coded English titles upstream, so
+  `custom-templates/if/error.html` overrides authentik's file with French ones. The release does NOT copy
+  it: copy it beside each stack's compose file and restart `server`. `test-blueprints.sh` fails when
+  authentik's own file changes.
 
 ## How to verify
 
