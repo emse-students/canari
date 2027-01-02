@@ -466,18 +466,31 @@ export function isEnqueueQuotaFailure(e: unknown): boolean {
   );
 }
 
+/** The closed-connection error under a refused enqueue's blob write, or `null`. */
+function enqueueConnectionFailure(e: unknown): IdbConnectionClosedError | null {
+  if (!(e instanceof OutboxEnqueueError) || !(e.cause instanceof OutboxBlobWriteError)) return null;
+  return e.cause.cause instanceof IdbConnectionClosedError ? e.cause.cause : null;
+}
+
 /**
  * True when an enqueue failed because the local store's connection was closed and could not be
- * reopened (the blob write's cause is an {@link IdbConnectionClosedError}): the member's browser
- * storage is the fault and a restart is the cure, so the composer says that and not the generic
- * line. Read from the TYPE of the cause chain, never from a message.
+ * used again (the blob write's cause is an {@link IdbConnectionClosedError} other than
+ * `server-lost`): the member's browser storage is the fault and a restart is the cure, so the
+ * composer says that and not the generic line. Read from the TYPE of the cause chain, never from a
+ * message.
  */
 export function isEnqueueStorageClosedFailure(e: unknown): boolean {
-  return (
-    e instanceof OutboxEnqueueError &&
-    e.cause instanceof OutboxBlobWriteError &&
-    e.cause.cause instanceof IdbConnectionClosedError
-  );
+  const failure = enqueueConnectionFailure(e);
+  return failure !== null && failure.reason !== 'server-lost';
+}
+
+/**
+ * True when the browser lost its storage server DURING the blob write (`server-lost`): the
+ * connection is already dropped and the next write reopens it, so the composer says to try again,
+ * not to restart.
+ */
+export function isEnqueueStorageLostFailure(e: unknown): boolean {
+  return enqueueConnectionFailure(e)?.reason === 'server-lost';
 }
 
 /**

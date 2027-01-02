@@ -153,14 +153,14 @@ describe('IdbConnection', () => {
     const failure = await done.catch((e: unknown) => e);
 
     expect(failure).toBeInstanceOf(IdbConnectionClosedError);
-    expect((failure as IdbConnectionClosedError).reason).toBe('closed');
+    expect((failure as IdbConnectionClosedError).reason).toBe('server-lost');
     expect((failure as IdbConnectionClosedError).cause).toBe(boom);
     expect(warn).toHaveBeenCalledWith('idbConnection.serverLost', expect.anything());
     expect(await conn.open()).not.toBe(first);
     expect(await get(conn, 'a')).toBe(1);
   });
 
-  it('keeps the connection, and the raw error, for any other request failure', async () => {
+  it('negative guard: any other request failure keeps the connection and the raw error', async () => {
     const conn = connection();
     await put(conn, 'a', 1);
     const first = await conn.open();

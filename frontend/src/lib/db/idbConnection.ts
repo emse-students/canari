@@ -43,8 +43,9 @@ import { Log } from '$lib/utils/Log';
  * Why a connection refused a transaction - a type the caller branches on, never a message.
  *
  * - `closed`: found closed at the throw; the cache is dropped and the NEXT call reopens.
- *   {@link IdbConnection.transaction} answers it itself by reopening once. Also what
- *   {@link classifyIdbFailure} answers for a server lost AFTER the transaction began.
+ *   {@link IdbConnection.transaction} answers it itself by reopening once.
+ * - `server-lost`: WebKit lost its IndexedDB server during a transaction already begun
+ *   ({@link classifyIdbFailure}); that operation failed, the NEXT one reopens.
  * - `closed-again`: the one reopen was closed too, before its first transaction - the system is
  *   refusing the store, not merely suspending the page.
  * - `closed-by-owner`: the owner's `close()` landed while this transaction was being begun.
@@ -54,6 +55,7 @@ import { Log } from '$lib/utils/Log';
  */
 export type IdbClosedReason =
   | 'closed'
+  | 'server-lost'
   | 'closed-again'
   | 'closed-by-owner'
   | 'deleted'
@@ -162,7 +164,7 @@ function isServerLost(e: unknown): boolean {
  * {@link IdbConnection} that began the transaction, not here.
  */
 export function classifyIdbFailure(error: unknown, dbName: string): unknown {
-  return isServerLost(error) ? new IdbConnectionClosedError(dbName, 'closed', error) : error;
+  return isServerLost(error) ? new IdbConnectionClosedError(dbName, 'server-lost', error) : error;
 }
 
 /**
