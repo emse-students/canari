@@ -7,7 +7,7 @@
 /// docs/wiki/services/media-streaming-upload.md). Every function is called on the main thread.
 
 /// Recreates the background URLSession at each launch, so that what it finished meanwhile is told,
-/// and deletes the parts no task will send. Called once, from `canari_ios_bootstrap`.
+/// and, on a launch to the foreground, deletes the parts no task will send. Called once, from `canari_ios_bootstrap`.
 void CanariAwayUploadStart(void);
 
 /// Answers `webkit.messageHandlers.canariUpload` on this WebView; nothing on the one already done.

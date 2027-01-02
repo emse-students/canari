@@ -168,7 +168,7 @@ through `handleEventsForBackgroundURLSession`; a task names its session, part an
 description. The verdict, ids, address and retry delay are Rust's (`mobile::away_upload`, covered by
 `cargo test`): a `RETRY` is a new task that begins after 30 s, doubled up to one hour, and the upload
 ends on the API's refusal. A background-time request keeps the page running while it hands over. A
-launch deletes the directories no task will send.
+launch to the foreground deletes the directories no task will send.
 
 Two limits of the platform, neither measured: the system **cancels the tasks when the user swipes the
 app away** (the page resumes on the next open), and it may treat a task created while the app is

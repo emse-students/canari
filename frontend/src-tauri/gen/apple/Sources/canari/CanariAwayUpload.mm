@@ -361,6 +361,9 @@ void CanariAwayUploadStart(void) {
                       object:nil
                        queue:NSOperationQueue.mainQueue
                   usingBlock:^(__unused NSNotification *note) {
+                    // A launch in the background is the system telling what the tasks did: their
+                    // directories are settled, not swept.
+                    if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
                     CanariAwaySweep();
                   }];
   [center addObserverForName:UIApplicationDidBecomeActiveNotification
