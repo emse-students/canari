@@ -7,13 +7,14 @@ shipped ([admin-platform-redesign](../frontend/admin-platform-redesign.md), [dec
 removed: `live_replays_mode`, `checkpoint_skip_mode`, `call_answer_unlock_mode`, `group_calls_mode`; `push_mode`
 retired earlier). Nothing is left to BUILD today.
 
-### Reading owed - the doubled-font re-read of the admin hubs on the next alpha
+### Reading owed - the doubled-font re-read and a desktop look at the admin hubs on the next alpha
 
 The look at the hub and two sections passed in light and dark on the Mi 9T on 2027-01-02. The doubled-font look
 (Android `font_scale` 2.0) failed there: the header icon tile of /admin and /admin/platform was squashed into a
 sliver, and row descriptions and breadcrumbs were cut. Fixed since
 ([as built](../frontend/admin-platform-redesign.md#3-as-built)). The lead's reading on the next pre-release: at
-`font_scale` 2.0, /admin, /admin/platform and one section. PASS: square icon tile, nothing cut.
+`font_scale` 2.0, /admin, /admin/platform and one section, plus one desktop look at the hub and two sections (not yet
+taken). PASS: square icon tile, nothing cut, and the desktop layout holds.
 
 ### The one rollout switch left
 

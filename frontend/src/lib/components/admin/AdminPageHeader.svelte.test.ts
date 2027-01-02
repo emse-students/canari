@@ -58,17 +58,42 @@ describe('AdminPageHeader', () => {
   });
 });
 
+/**
+ * The class lists of the `span`/`div` icon tiles (a centred square flex box) that a flex row may
+ * squash. Positioned tiles are out of the flow, so they cannot be.
+ */
+function squashableTiles(body: string): string[] {
+  return [...body.matchAll(/<(?:span|div)\b[^>]*?\sclass="([^"]*)"/g)]
+    .map((match) => match[1].replace(/\s+/g, ' ').trim())
+    .filter((cls) => {
+      const words = cls.split(' ');
+      const square = /(?:^| )(?:size-(?:[89]|1\d)|h-([89]|1\d) w-\1)(?: |$)/.test(cls);
+      const centred = ['items-center', 'justify-center'].every((w) => words.includes(w));
+      return square && centred && !words.includes('shrink-0') && !words.includes('absolute');
+    });
+}
+
 describe('the admin hubs', () => {
   const source = (path: string) =>
     withoutComments(
       svelteSources('src/lib', 'src/routes').find((f) => f.path.endsWith(path))!.text
     );
 
-  it('no admin page draws its own icon tile header', () => {
-    const own = svelteSources('src/routes/admin')
-      .filter((f) => /<header class="flex items-start gap-3">/.test(withoutComments(f.text)))
-      .map((f) => f.path);
-    expect(own).toEqual([]);
+  it('no fixed-size icon tile under the admin tree may shrink', () => {
+    const offenders = svelteSources('src/routes/admin', 'src/lib/components/admin').flatMap((f) =>
+      squashableTiles(withoutComments(f.text)).map((cls) => `${f.path}: ${cls}`)
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it('the tile guard catches the sliver, whatever the size is written as', () => {
+    const tile = (cls: string) => `<span\n  class="${cls}"\n>x</span>`;
+    expect(squashableTiles(tile('flex h-9 w-9 items-center justify-center'))).toHaveLength(1);
+    expect(squashableTiles(tile('inline-flex size-10 items-center justify-center'))).toHaveLength(
+      1
+    );
+    expect(squashableTiles(tile('flex h-9 w-9 shrink-0 items-center justify-center'))).toEqual([]);
+    expect(squashableTiles(tile('h-8 w-8 animate-spin rounded-full'))).toEqual([]);
   });
 
   it.each(['navigation/SectionHub.svelte', 'navigation/Breadcrumb.svelte'])(

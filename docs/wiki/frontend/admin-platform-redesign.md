@@ -222,4 +222,4 @@ release of its own), no look at `/admin` itself.
 
 ## 4. Owed
 
-Light and dark passed on the Mi 9T on 2027-01-02; the doubled-font look is owed again ([entry](../backlog.d/admin-platform-redesign.md)).
+Light and dark passed on the Mi 9T on 2027-01-02; the doubled-font look is owed again, and the desktop look is still owed ([entry](../backlog.d/admin-platform-redesign.md)).
